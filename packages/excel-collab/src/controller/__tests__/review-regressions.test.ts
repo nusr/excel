@@ -35,15 +35,18 @@ describe('controller review regressions', () => {
     controller.addFirstSheet();
     const initial = controller.getSheetViewSize();
     const rowReads = vi.spyOn(controller.model, 'getRow');
+    const sizeBuilds = vi.spyOn(util.AxisSizes, 'fromCustomItems');
     controller.setRowHeight(1, 60);
     controller.setColWidth(1, 120);
-    expect(rowReads).not.toHaveBeenCalled();
+    expect(sizeBuilds).not.toHaveBeenCalled();
     const resized = controller.getSheetViewSize();
     expect(resized).toEqual({ width: initial.width + 44, height: initial.height + 38 });
-    expect(rowReads).toHaveBeenCalledTimes(controller.getSheetInfo()!.rowCount);
+    expect(sizeBuilds).toHaveBeenCalledTimes(2);
     resized.width = -1;
     expect(controller.getSheetViewSize().width).toBe(initial.width + 44);
-    expect(rowReads).toHaveBeenCalledTimes(controller.getSheetInfo()!.rowCount);
+    expect(sizeBuilds).toHaveBeenCalledTimes(2);
+    // Without a filter the size is derived from custom sizes only, not every row.
+    expect(rowReads).not.toHaveBeenCalled();
     controller.destroy();
   });
 

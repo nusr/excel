@@ -113,10 +113,28 @@ export function readSheet(sheet: TypedMap<SharedSheet>): WorksheetType {
   };
 }
 
+const docVersions = new WeakMap<Doc, { version: number }>();
+function trackDocVersion(doc: Doc) {
+  let state = docVersions.get(doc);
+  if (!state) {
+    const created = { version: 0 };
+    // beforeTransaction (not afterTransaction) so observers that run before afterTransaction
+    // never read a snapshot cached from the previous document state.
+    doc.on('beforeTransaction', () => {
+      created.version++;
+    });
+    docVersions.set(doc, created);
+    state = created;
+  }
+  return state;
+}
+
 export class SharedRoot {
   private typeListener?: (type: SharedType) => void;
   private cellFacades = new Map<string, CellMap>();
+  private snapshotCache?: { version: number; json: ModelJSON };
   constructor(readonly doc: Doc) {
+    trackDocVersion(doc);
     const meta = doc.getMap('excel:meta');
     const version = meta.get('version');
     if (version === 2) upgradeDocument(doc);
@@ -487,6 +505,19 @@ export class SharedRoot {
     }
     const id = order?.get(index);
     return id === undefined ? undefined : `${sheetId}_${id}`;
+  }
+
+  /**
+   * Cached `toJSON()` result shared until the document changes. Callers must treat it as
+   * read-only. Inside an open transaction a fresh, uncached result is returned.
+   */
+  snapshot(): ModelJSON {
+    if (this.doc._transaction) return this.toJSON();
+    const { version } = trackDocVersion(this.doc);
+    if (this.snapshotCache?.version !== version) {
+      this.snapshotCache = { version, json: this.toJSON() };
+    }
+    return this.snapshotCache.json;
   }
 
   toJSON(): ModelJSON {

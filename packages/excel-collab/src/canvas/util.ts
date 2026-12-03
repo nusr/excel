@@ -249,6 +249,16 @@ export function renderBorderItem(
 }
 
 type TextItem = { str: string; width: number; height: number };
+let graphemeSegmenter: Intl.Segmenter | null | undefined;
+function getGraphemeSegmenter() {
+  if (graphemeSegmenter === undefined) {
+    graphemeSegmenter =
+      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter([], { granularity: 'grapheme' })
+        : null;
+  }
+  return graphemeSegmenter;
+}
 function splitLongWords(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   textList: TextItem[],
@@ -257,12 +267,10 @@ function splitLongWords(
 ): TextItem[] {
   return textList.flatMap((item) => {
     if (item.str === '\n' || item.width <= maxWidth) return [item];
-    const graphemes =
-      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
-        ? [...new Intl.Segmenter([], { granularity: 'grapheme' }).segment(item.str)].map(
-            ({ segment }) => segment,
-          )
-        : [...item.str];
+    const segmenter = getGraphemeSegmenter();
+    const graphemes = segmenter
+      ? [...segmenter.segment(item.str)].map(({ segment }) => segment)
+      : [...item.str];
     return graphemes.map((grapheme) => {
       const size = measureText(ctx, grapheme);
       return {

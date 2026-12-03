@@ -780,7 +780,7 @@ export interface IBaseModel
   canUndo(): boolean;
   undo(): void;
   redo(): void;
-  transaction<T>(fn: () => T, origin?: any): T;
+  transaction<T>(fn: () => T, origin?: SYNC_FLAG): T;
   clearHistory(): void;
 }
 

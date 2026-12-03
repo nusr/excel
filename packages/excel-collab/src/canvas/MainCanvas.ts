@@ -6,15 +6,26 @@ import type {
   ResponseRender,
   RequestRender,
   IWindowSize,
+  ModelJSON,
 } from '../types';
 import { dpr } from '../util';
 import { getTheme } from '../theme';
 import { transfer, proxy } from 'comlink';
 
+function pickSheet<T>(data: Record<string, T>, sheetId: string, pattern: RegExp) {
+  const prefix = `${sheetId}_`;
+  const result: Record<string, T> = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key.startsWith(prefix) && pattern.test(key.slice(prefix.length))) result[key] = value;
+  }
+  return result;
+}
+
 export class MainCanvas implements MainView {
   static instance: MainCanvas | undefined;
   private readonly controller: IController;
   private readonly canvas: HTMLCanvasElement;
+  private lastSent: { snapshot: ModelJSON; sheetId: string } | undefined;
   constructor(controller: IController, canvas: HTMLCanvasElement) {
     this.controller = controller;
     this.canvas = canvas;
@@ -68,16 +79,8 @@ export class MainCanvas implements MainView {
       return;
     }
     const copyRange = controller.getCopyRange();
-    const jsonData = controller.toJSON();
+    const snapshot = controller.model.getRoot().snapshot();
     const filter = controller.getFilter(currentId);
-    if (filter) {
-      const end =
-        filter.range.rowCount === 0 ? sheetInfo.rowCount : filter.range.row + filter.range.rowCount;
-      for (let row = filter.range.row + 1; row < end; row++) {
-        const size = controller.getRow(row, currentId);
-        if (size.isHide) jsonData.customHeight[`${currentId}_${row}`] = size;
-      }
-    }
     const eventData: RequestRender = {
       changeSet: data.changeSet,
       theme: getTheme(),
@@ -88,11 +91,26 @@ export class MainCanvas implements MainView {
       range: controller.getActiveRange().range,
       copyRange,
       currentMergeCells: controller.getMergeCellList(currentId),
-      customHeight: jsonData.customHeight,
-      customWidth: jsonData.customWidth,
-      sheetData: jsonData.worksheets,
-      autoFilter: jsonData.autoFilter[currentId],
+      autoFilter: filter,
     };
+    // Sheet data only changes with the document, so skip re-sending it on scroll/selection.
+    if (this.lastSent?.snapshot !== snapshot || this.lastSent.sheetId !== currentId) {
+      const customHeight = pickSheet(snapshot.customHeight, currentId, /^\d+$/);
+      if (filter) {
+        const end =
+          filter.range.rowCount === 0
+            ? sheetInfo.rowCount
+            : filter.range.row + filter.range.rowCount;
+        for (let row = filter.range.row + 1; row < end; row++) {
+          const size = controller.getRow(row, currentId);
+          if (size.isHide) customHeight[`${currentId}_${row}`] = size;
+        }
+      }
+      eventData.customHeight = customHeight;
+      eventData.customWidth = pickSheet(snapshot.customWidth, currentId, /^\d+$/);
+      eventData.sheetData = pickSheet(snapshot.worksheets, currentId, /^\d+_\d+$/);
+      this.lastSent = { snapshot, sheetId: currentId };
+    }
 
     return this.controller.getHooks().worker.render(
       eventData,

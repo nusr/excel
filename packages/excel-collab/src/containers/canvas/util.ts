@@ -42,12 +42,30 @@ function updateStore<T>(store: StoreApi<T>, patch: Partial<T>) {
   });
 }
 
-function getChartData(
-  range: IRange,
-  controller: IController,
-): Pick<FloatElementItem, 'labels' | 'datasets'> {
+type ChartData = Pick<FloatElementItem, 'labels' | 'datasets'>;
+// Keyed by the document snapshot, so entries are reused until the document changes and are
+// garbage-collected together with stale snapshots.
+const chartDataCache = new WeakMap<object, Map<string, ChartData>>();
+
+function getChartData(range: IRange, controller: IController): ChartData {
+  const snapshot = controller.model.getRoot().snapshot();
+  let cache = chartDataCache.get(snapshot);
+  if (!cache) {
+    cache = new Map();
+    chartDataCache.set(snapshot, cache);
+  }
+  const key = JSON.stringify([range.sheetId, range.row, range.col, range.rowCount, range.colCount]);
+  let data = cache.get(key);
+  if (!data) {
+    data = computeChartData(range, controller);
+    cache.set(key, data);
+  }
+  return data;
+}
+
+function computeChartData(range: IRange, controller: IController): ChartData {
   const { row, col, rowCount, colCount, sheetId } = range;
-  const result: Pick<FloatElementItem, 'labels' | 'datasets'> = {
+  const result: ChartData = {
     labels: [],
     datasets: [],
   };

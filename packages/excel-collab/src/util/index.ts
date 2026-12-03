@@ -18,3 +18,4 @@ export * from './EventEmitter';
 export * from './image';
 export * from './split';
 export * from './formula';
+export * from './axisSize';

@@ -22,7 +22,7 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "format": "oxfmt",
-    "prepare": "husky && npm run build",
+    "prepare": "husky",
     "install-font": "mkdir -p \"$HOME/.fonts\" && cp ./scripts/SourceCodePro-VariableFont_wght.ttf \"$HOME/.fonts/\" && fc-cache -fv \"$HOME/.fonts\"",
     "release:major": "lerna version major --conventional-commits --no-private --no-push --yes --no-git-tag-version",
     "release:minor": "lerna version minor --conventional-commits --no-private --no-push --yes --no-git-tag-version",
@@ -30,7 +30,8 @@
     "e2e": "playwright test",
     "e2e:ui": "npm run e2e -- --ui",
     "start:e2e": "lerna run start:e2e --scope=frontend",
-    "check:dependencies": "check-dependency-version-consistency . --dep-type=dependencies,devDependencies"
+    "check:dependencies": "check-dependency-version-consistency . --dep-type=dependencies,devDependencies",
+    "check:dts-deps": "node scripts/check-dts-deps.mjs packages/excel-collab"
   },
   "devDependencies": {
     "@codecov/vite-plugin": "^2.0.1",

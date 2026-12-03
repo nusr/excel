@@ -67,6 +67,7 @@ git clone https://github.com/nusr/excel.git
 cd excel
 
 yarn install
+npm run build # 构建 packages/excel-collab/lib，示例后端依赖该产物
 npm run start
 ```
 

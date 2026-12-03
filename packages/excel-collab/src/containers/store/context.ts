@@ -1,11 +1,21 @@
 import { createContext, useContext } from 'react';
 import { IController, ICollaborationProvider } from '../../types';
-import { type Awareness } from 'y-protocols/awareness';
+
+/**
+ * The subset of y-protocols' `Awareness` used by the editor. Declared structurally so the
+ * published types do not depend on y-protocols; an `Awareness` instance satisfies it.
+ */
+export interface CollaborationAwareness {
+  getStates(): Map<number, { [key: string]: any }>;
+  on(name: 'update', handler: (...args: any[]) => void): unknown;
+  off(name: 'update', handler: (...args: any[]) => void): unknown;
+  setLocalStateField(field: string, value: any): void;
+}
 
 export type StateContextValue = {
   controller: IController;
   provider?: Partial<ICollaborationProvider>;
-  awareness?: Awareness;
+  awareness?: CollaborationAwareness;
   whenSynced?: Promise<void>;
   collaborative?: boolean;
 };

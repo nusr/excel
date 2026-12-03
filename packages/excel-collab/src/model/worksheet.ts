@@ -32,20 +32,64 @@ import {
 import { numberFormat } from '../formula';
 import { proxy } from 'comlink';
 import { v4 } from 'uuid';
-import type { CellMap } from '../protocol';
+import type { CellMap, SharedType } from '../protocol';
+import type { Transaction } from 'yjs';
+
+// Shared types whose changes can never alter formula results.
+const FORMULA_IRRELEVANT_KEYS = [
+  'customHeight',
+  'customWidth',
+  'drawings',
+  'autoFilter',
+  'mergeCells',
+] as const;
+
+function rootType(type: SharedType): SharedType {
+  let current = type;
+  while (current._item) current = current._item.parent as SharedType;
+  return current;
+}
 
 export class Worksheet implements IWorksheet {
   private model: IModel;
   private worker: IHooks['worker'];
   private computation = 0;
   private disposed = false;
+  // Bumped whenever a transaction may change formula inputs; formulas are only recomputed
+  // when it differs from the version of the last applied computation.
+  private formulaInputVersion = 1;
+  private computedInput: { version: number; sheetId: string } | undefined;
+  private inFlight: Promise<boolean> | undefined;
+  private followUp: Promise<boolean> | undefined;
+  private readonly trackFormulaInputs = (transaction: Transaction) => {
+    if (transaction.origin === SYNC_FLAG.FORMULA_RESULT) return;
+    const root = this.model.getRoot();
+    const irrelevant = new Set<SharedType>(FORMULA_IRRELEVANT_KEYS.map((key) => root.get(key)));
+    const known = new Set<SharedType>([
+      root.get('workbook'),
+      root.get('worksheets'),
+      root.get('definedNames'),
+      root.anchors,
+      root.formulas,
+    ]);
+    for (const [type, keys] of transaction.changed) {
+      const top = rootType(type);
+      if (irrelevant.has(top)) continue;
+      // Remaining root maps are per-cell maps (or metadata): only cell content matters.
+      if (top === type && !known.has(type) && !keys.has('content')) continue;
+      this.formulaInputVersion++;
+      return;
+    }
+  };
   constructor(model: IModel, worker: IHooks['worker']) {
     this.model = model;
     this.worker = worker;
+    model.getRoot().doc.on('afterTransaction', this.trackFormulaInputs);
   }
   destroy() {
     this.disposed = true;
     this.computation++;
+    this.model.getRoot().doc.off('afterTransaction', this.trackFormulaInputs);
   }
 
   private get worksheets() {
@@ -190,7 +234,7 @@ export class Worksheet implements IWorksheet {
     if (!this.worksheets) {
       return result;
     }
-    for (const [key, value] of Object.entries(this.model.getRoot().toJSON().worksheets)) {
+    for (const [key, value] of Object.entries(this.model.getRoot().snapshot().worksheets)) {
       const data = convertWorksheetKey(key);
       if (!data) {
         continue;
@@ -484,11 +528,38 @@ export class Worksheet implements IWorksheet {
     }
     return check;
   }
-  async computeFormulas(): Promise<boolean> {
+  /**
+   * Requests made while the worker is still computing are coalesced into a single follow-up
+   * computation against the latest document state.
+   */
+  computeFormulas(): Promise<boolean> {
+    if (!this.inFlight) return this.computeFormulasNow();
+    this.followUp ??= this.inFlight
+      .catch(() => false)
+      .then(() => {
+        this.followUp = undefined;
+        return this.computeFormulas();
+      });
+    return this.followUp;
+  }
+  private async computeFormulasNow(): Promise<boolean> {
+    const currentSheetId = this.model.getCurrentSheetId();
+    const input = { version: this.formulaInputVersion, sheetId: currentSheetId };
+    if (
+      this.computedInput?.version === input.version &&
+      this.computedInput.sheetId === input.sheetId
+    ) {
+      return false;
+    }
     const version = ++this.computation;
-    const sheetData = this.model.getRoot().toJSON().worksheets;
-    if (!sheetData || isEmpty(sheetData)) {
-      return Promise.resolve(false);
+    const sheetData = this.model.getRoot().snapshot().worksheets;
+    const formulaCells: RequestFormulas['worksheets'] = {};
+    for (const [key, value] of Object.entries(sheetData ?? {})) {
+      if (value.formula) formulaCells[key] = { ...value };
+    }
+    if (isEmpty(formulaCells)) {
+      this.computedInput = input;
+      return false;
     }
     const definedNames: RequestFormulas['definedNames'] = {};
     for (const item of this.model.getDefineNameList()) {
@@ -497,37 +568,40 @@ export class Worksheet implements IWorksheet {
     const data: RequestFormulas = {
       worksheets: sheetData,
       definedNames,
-      currentSheetId: this.model.getCurrentSheetId(),
+      currentSheetId,
       workbook: this.model.getSheetList(),
     };
-
-    const expected: RequestFormulas = {
-      ...data,
-      worksheets: Object.fromEntries(
-        Object.entries(sheetData).map(([key, value]) => [key, { ...value }]),
-      ),
-    };
-    return this.worker.computeFormulas(
-      data,
-      proxy((result: ResponseFormulas) => {
-        if (
-          this.disposed ||
-          version !== this.computation ||
-          !deepEqual(expected.worksheets, this.model.getRoot().toJSON().worksheets) ||
-          !deepEqual(expected.workbook, this.model.getSheetList()) ||
-          !deepEqual(
-            expected.definedNames,
-            Object.fromEntries(
-              this.model.getDefineNameList().map((item) => [item.name, item.range]),
-            ),
+    const expected: RequestFormulas = { ...data, worksheets: formulaCells };
+    let answered = false;
+    const run = Promise.resolve(
+      this.worker.computeFormulas(
+        data,
+        proxy((result: ResponseFormulas) => {
+          answered = true;
+          // Only one computation is ever in flight, so this answer always belongs to it.
+          this.inFlight = undefined;
+          if (
+            this.disposed ||
+            version !== this.computation ||
+            input.version !== this.formulaInputVersion
           )
-        )
-          return false;
-        return this.model.transaction(
-          () => this.computeFormulasCallback(result, expected),
-          SYNC_FLAG.FORMULA_RESULT,
-        );
-      }),
+            return false;
+          const changed = this.model.transaction(
+            () => this.computeFormulasCallback(result, expected),
+            SYNC_FLAG.FORMULA_RESULT,
+          );
+          this.computedInput = input;
+          return changed;
+        }),
+      ),
     );
+    if (!answered) {
+      this.inFlight = run;
+      const clear = () => {
+        if (this.inFlight === run) this.inFlight = undefined;
+      };
+      run.then(clear, clear);
+    }
+    return run;
   }
 }

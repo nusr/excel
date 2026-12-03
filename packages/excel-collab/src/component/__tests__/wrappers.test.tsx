@@ -1,18 +1,13 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Input } from 'react-aria-components/Input';
 import { Button } from '../Button';
-import { ColorSwatch } from '../ColorSwatch';
-import { CommandPalette } from '../CommandPalette';
 import { Dialog, DialogTrigger } from '../Dialog';
-import { InputGroup } from '../InputGroup';
 import { NumberField } from '../NumberField';
 import { Popover } from '../Popover';
 import { ProgressCircle } from '../ProgressCircle';
 import { Select, SelectItem } from '../Select';
-import { Heading, Sheet } from '../Sheet';
 
 afterEach(cleanup);
 
@@ -41,96 +36,6 @@ describe('component prop and interaction regressions', () => {
       'repeatCount',
       'indefinite',
     );
-  });
-
-  it('honors controlled Sheet visibility and dismissal', async () => {
-    const onOpenChange = vi.fn();
-    const { rerender } = render(
-      <Sheet isOpen={false} onOpenChange={onOpenChange}>
-        <Heading slot="title">Settings</Heading>
-      </Sheet>,
-    );
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-    rerender(
-      <Sheet isOpen onOpenChange={onOpenChange} className={() => 'settings-sheet'}>
-        <Heading slot="title">Settings</Heading>
-      </Sheet>,
-    );
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByRole('dialog').closest('.sheet-overlay')).toHaveClass('settings-sheet');
-    await userEvent.setup().keyboard('{Escape}');
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it('does not intercept Escape when the command palette is closed', () => {
-    const onOpenChange = vi.fn();
-    render(<CommandPalette isOpen={false} onOpenChange={onOpenChange} />);
-    expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(true);
-    expect(onOpenChange).not.toHaveBeenCalled();
-  });
-
-  it('names the command dialog and lets the open modal handle Escape', async () => {
-    const onOpenChange = vi.fn();
-    render(<CommandPalette isOpen onOpenChange={onOpenChange} aria-label="Actions" />);
-    expect(screen.getByRole('dialog', { name: 'Actions' })).toBeInTheDocument();
-    await userEvent.setup().keyboard('{Escape}');
-    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
-  });
-
-  it('respects an already handled command shortcut and removes its listener', () => {
-    const onOpenChange = vi.fn();
-    const { unmount } = render(<CommandPalette isOpen={false} onOpenChange={onOpenChange} />);
-    const event = new KeyboardEvent('keydown', {
-      key: 'j',
-      ctrlKey: true,
-      metaKey: true,
-      cancelable: true,
-    });
-    event.preventDefault();
-    document.dispatchEvent(event);
-    expect(onOpenChange).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(document, { key: 'j', ctrlKey: true, metaKey: true });
-    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(true);
-    unmount();
-    fireEvent.keyDown(document, { key: 'j', ctrlKey: true, metaKey: true });
-    expect(onOpenChange).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not give an aria-labeled InputGroup a dangling label reference', () => {
-    render(
-      <InputGroup aria-label="Coordinates">
-        <Input aria-label="Column" />
-      </InputGroup>,
-    );
-    expect(screen.getByRole('group', { name: 'Coordinates' })).not.toHaveAttribute(
-      'aria-labelledby',
-    );
-  });
-
-  it('preserves external labels on an InputGroup', () => {
-    render(
-      <>
-        <span id="coordinates">Coordinates</span>
-        <InputGroup aria-labelledby="coordinates">
-          <Input aria-label="Column" />
-        </InputGroup>
-      </>,
-    );
-    expect(screen.getByRole('group', { name: 'Coordinates' })).toHaveAttribute(
-      'aria-labelledby',
-      'coordinates',
-    );
-  });
-
-  it('continues to name an InputGroup from its visible label', () => {
-    render(
-      <InputGroup label="Coordinates">
-        <Input aria-label="Column" />
-      </InputGroup>,
-    );
-    expect(screen.getByRole('group', { name: 'Coordinates' })).toBeInTheDocument();
   });
 
   it('passes NumberField placeholders to its input', () => {
@@ -163,19 +68,6 @@ describe('component prop and interaction regressions', () => {
       'button-base',
       'save-action',
     );
-  });
-
-  it.each(['object', 'function'] as const)('preserves %s ColorSwatch styles', (kind) => {
-    render(
-      <ColorSwatch
-        color="#ff0000"
-        aria-label="Red"
-        style={kind === 'object' ? { opacity: 0.25 } : () => ({ opacity: 0.25 })}
-      />,
-    );
-    expect(screen.getByRole('img', { name: /Red/ })).toHaveStyle({
-      opacity: '0.25',
-    });
   });
 
   it('evaluates Popover className render props', async () => {

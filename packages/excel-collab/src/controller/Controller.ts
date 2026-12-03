@@ -10,51 +10,28 @@ import {
   type ScrollValue,
   type IRange,
   type ResultType,
-  type ClipboardData,
   type DrawingElement,
   type IPosition,
   type DefinedNameItem,
   type WorksheetData,
   type EMergeCellType,
-  type CustomClipboardData,
   type AutoFilterItem,
   type CanvasOverlayPosition,
   SYNC_FLAG,
   type ControllerEventEmitterType,
 } from '../types';
 import {
-  PLAIN_FORMAT,
-  HTML_FORMAT,
-  generateHTML,
-  convertToCssString,
-  parseHTML,
-  parseText,
   ROW_TITLE_HEIGHT,
   COL_TITLE_WIDTH,
-  convertPxToPt,
-  isSheet,
-  isRow,
-  isCol,
-  isSameRange,
-  CUSTOM_FORMAT,
-  convertFileToTextOrBase64,
-  getImageSize,
-  convertBase64toBlob,
-  extractImageType,
-  IMAGE_FORMAT,
-  formatCustomData,
-  parseCustomData,
-  extractCustomData,
   controllerLog,
-  copyOrCut,
-  paste,
   EventEmitter,
   modelToChangeSet,
 } from '../util';
 import type { Transaction } from 'yjs';
-import { numberFormat, isDateFormat, convertDateToNumber } from '../formula';
+import { isDateFormat, convertDateToNumber } from '../formula';
 import { transaction } from './decorator';
-import { v4 } from 'uuid';
+import { Clipboard } from './clipboard';
+import { SheetGeometry } from './geometry';
 import i18n from '../i18n';
 
 const defaultScrollValue: Omit<ScrollValue, 'row' | 'col'> = {
@@ -69,13 +46,11 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   readonly model: IModel;
   private changeSet = new Set<ChangeEventType>();
   private floatElementUuid = '';
-  private copyRange: IRange | undefined = undefined;
-  private isCut = false;
-  private clipboardId = '';
-  private copiedFloatElementUuid = '';
-  private pasteVersion = 0;
+  private readonly clipboard: Clipboard;
+  private readonly geometry: SheetGeometry;
   private readonly hooks: IHooks;
   private disposed = false;
+  private formulaRun: Promise<boolean> | undefined;
   private readonly handleTransaction = (transaction: Transaction) => {
     if (transaction.local) return;
     for (const key of modelToChangeSet(transaction)) this.changeSet.add(key);
@@ -93,6 +68,29 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     super();
     this.model = model;
     this.hooks = hooks;
+    this.geometry = new SheetGeometry(this);
+    this.clipboard = new Clipboard({
+      model,
+      getActiveRange: (r) => this.getActiveRange(r),
+      setActiveRange: (range) => this.setActiveRange(range),
+      getSheetInfo: (sheetId) => this.getSheetInfo(sheetId),
+      getCurrentSheetId: () => this.getCurrentSheetId(),
+      getDrawingList: (sheetId) => this.getDrawingList(sheetId),
+      addDrawing: (...data) => this.addDrawing(...data),
+      getCellSize: (range) => this.getCellSize(range),
+      getRow: (row, sheetId) => this.getRow(row, sheetId),
+      getCol: (col, sheetId) => this.getCol(col, sheetId),
+      validateRange: (range) => this.validateRange(range),
+      getReadOnly: () => this.readonly,
+      emitChange: () => this.emitChange(),
+      transaction: (fn) => this.transaction(fn),
+      isDisposed: () => this.disposed,
+      getFloatElementUuid: () => this.floatElementUuid,
+      setFloatElementUuid: (uuid) => {
+        this.floatElementUuid = uuid;
+      },
+      markChanged: (key) => this.changeSet.add(key),
+    });
     hooks.doc.on('afterTransaction', this.handleTransaction);
   }
   destroy() {
@@ -114,25 +112,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     return { ...this.canvasSize };
   }
   private setSheetViewSize() {
-    const headerSize = this.getHeaderSize();
-    const sheetInfo = this.getSheetInfo();
-    if (!sheetInfo) {
-      this.sheetViewSize = null;
-      return;
-    }
-    let { width, height } = headerSize;
-    for (let i = 0; i < sheetInfo.colCount; i++) {
-      const t = this.getCol(i);
-      width += t.isHide ? 0 : t.len;
-    }
-    for (let i = 0; i < sheetInfo.rowCount; i++) {
-      const t = this.getRow(i);
-      height += t.isHide ? 0 : t.len;
-    }
-    this.sheetViewSize = {
-      width,
-      height,
-    };
+    this.sheetViewSize = this.geometry.getSheetViewSize();
   }
   getSheetViewSize() {
     if (!this.sheetViewSize) {
@@ -177,7 +157,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   getSheetInfo(sheetId?: string) {
     return this.model.getSheetInfo(sheetId);
   }
-  transaction = <T>(fn: () => T, origin?: any): T => {
+  transaction = <T>(fn: () => T, origin?: SYNC_FLAG): T => {
     return this.model.transaction(fn, origin);
   };
   private invalidateViewSize(changeSet: Set<ChangeEventType>) {
@@ -206,30 +186,36 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       changeSet.has('definedNames') ||
       changeSet.has('currentSheetId')
     ) {
-      this.model
-        .computeFormulas()
-        .then((result) => {
-          if (result && !this.disposed) {
-            controllerLog('computeFormulas');
-            const formulaChanges = new Set<ChangeEventType>(['worksheets']);
-            this.invalidateViewSize(formulaChanges);
-            this.emit('renderChange', { changeSet: formulaChanges });
-          }
-        })
-        .catch((cause: unknown) => {
-          if (this.disposed) return;
-          console.error('Formula computation failed', cause);
-          this.emit('toastMessage', {
-            type: 'error',
-            message: i18n.t('formula-computation-failed', {
-              message: cause instanceof Error ? cause.message : String(cause),
-            }),
-          });
-        });
+      void this.scheduleFormulas();
     }
     if (changeSet.size > 0) {
       controllerLog('emitChange', changeSet);
       this.emit('renderChange', { changeSet });
+    }
+  }
+  private async scheduleFormulas() {
+    // The model coalesces requests made while a computation is in flight into one shared
+    // follow-up run; only handle each shared result once.
+    const run = this.model.computeFormulas();
+    if (run === this.formulaRun) return;
+    this.formulaRun = run;
+    try {
+      const result = await run;
+      if (result && !this.disposed) {
+        controllerLog('computeFormulas');
+        const formulaChanges = new Set<ChangeEventType>(['worksheets']);
+        this.invalidateViewSize(formulaChanges);
+        this.emit('renderChange', { changeSet: formulaChanges });
+      }
+    } catch (cause: unknown) {
+      if (this.disposed) return;
+      console.error('Formula computation failed', cause);
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('formula-computation-failed', {
+          message: cause instanceof Error ? cause.message : String(cause),
+        }),
+      });
     }
   }
   getActiveRange(r?: IRange) {
@@ -365,9 +351,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction(SYNC_FLAG.SKIP_UNDO_REDO)
   fromJSON(json: ModelJSON): void {
-    this.pasteVersion++;
-    this.clearCopyState();
-    this.clipboardId = '';
+    this.clipboard.reset();
     this.floatElementUuid = '';
     this.scrollValue = {};
     this.changeSet.add('currentSheetId');
@@ -498,77 +482,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.emitChange();
   }
   getCellSize(range: IRange): IWindowSize {
-    return this.getRangeSize(range);
-  }
-  private getRangeSize(range: IRange) {
-    let { row, col, colCount, rowCount } = range;
-    let r = row;
-    let c = col;
-    let endRow = row + rowCount;
-    let endCol = col + colCount;
-    const sheetId = range.sheetId || this.getCurrentSheetId();
-    const sheetInfo = this.getSheetInfo(sheetId);
-    if (!sheetInfo) {
-      return { width: 0, height: 0 };
-    }
-    if (isSheet(range)) {
-      c = 0;
-      endCol = sheetInfo.colCount;
-      r = 0;
-      endRow = sheetInfo.rowCount;
-    } else if (isCol(range)) {
-      r = 0;
-      endRow = sheetInfo.rowCount;
-    } else if (isRow(range)) {
-      c = 0;
-      endCol = sheetInfo.colCount;
-    }
-    let width = 0;
-    let height = 0;
-    for (; r < endRow; r++) {
-      height += this.getRowHeight(r, sheetId);
-    }
-    for (; c < endCol; c++) {
-      width += this.getColWidth(c, sheetId);
-    }
-    return { width, height };
+    return this.geometry.getRangeSize(range);
   }
   computeCellPosition(range: IRange): IPosition {
-    const { row, col } = range;
-    const sheetId = range.sheetId || this.model.getCurrentSheetId();
-    const size = this.getHeaderSize();
-    const scroll = this.getScroll(sheetId);
-
-    let resultX = size.width;
-    let resultY = size.height;
-    let r = scroll.row;
-    let c = scroll.col;
-    if (col >= scroll.col) {
-      while (c < col) {
-        resultX += this.getColWidth(c, sheetId);
-        c++;
-      }
-    } else {
-      while (c > col) {
-        c--;
-        resultX -= this.getColWidth(c, sheetId);
-      }
-    }
-    if (row >= scroll.row) {
-      while (r < row) {
-        resultY += this.getRowHeight(r, sheetId);
-        r++;
-      }
-    } else {
-      while (r > row) {
-        r--;
-        resultY -= this.getRowHeight(r, sheetId);
-      }
-    }
-    return {
-      top: resultY,
-      left: resultX,
-    };
+    return this.geometry.computeCellPosition(range);
   }
   @transaction()
   addRow(rowIndex: number, count: number, isAbove = false): void {
@@ -665,406 +582,27 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     }
     this.emitChange();
   }
-  private getPasteRange(textList: Array<Array<ResultType>>): IRange {
-    const activeCell = this.getActiveRange().range;
-    const info = this.getSheetInfo(activeCell.sheetId);
-    const rowCount = Math.min(textList.length, (info?.rowCount || 0) - activeCell.row);
-    const colCount = Math.min(
-      textList.reduce((count, values) => Math.max(count, values.length), 0),
-      (info?.colCount || 0) - activeCell.col,
-    );
-    return {
-      ...activeCell,
-      rowCount,
-      colCount,
-    };
-  }
-  private parseText(text: string) {
-    const textList = parseText(text);
-    const range = this.getPasteRange(textList);
-    if (textList.length > 0) {
-      this.model.setCell(textList, [], range);
-      return range;
-    }
-    return undefined;
-  }
-  private parseHTML(htmlString: string) {
-    const { textList, styleList, rowMap, colMap } = parseHTML(htmlString);
-    const range = this.getPasteRange(textList);
-    for (const [row, height] of rowMap.entries()) {
-      if (row >= range.rowCount) continue;
-      this.model.setRowHeight(range.row + row, height, range.sheetId);
-      this.changeSet.add('customHeight');
-    }
-    for (const [col, width] of colMap.entries()) {
-      if (col >= range.colCount) continue;
-      this.model.setColWidth(range.col + col, width, range.sheetId);
-      this.changeSet.add('customWidth');
-    }
-    if (textList.length > 0 || styleList.length > 0) {
-      this.model.setCell(textList, styleList, range);
-      return range;
-    }
-
-    return undefined;
-  }
-  private getCopyData(type: 'cut' | 'copy'): [ClipboardData, string] {
-    const { range: activeCell, isMerged } = this.getActiveRange();
-    const info = this.getSheetInfo(activeCell.sheetId);
-    const row = isCol(activeCell) ? 0 : activeCell.row;
-    const col = isRow(activeCell) ? 0 : activeCell.col;
-    const rowCount = activeCell.rowCount || info?.rowCount || 0;
-    const colCount = activeCell.colCount || info?.colCount || 0;
-    const result: ResultType[][] = [];
-    const trList: string[] = [];
-    let index = 1;
-    const classList: string[] = [];
-    const currentSheetId = this.model.getCurrentSheetId();
-    const colSet = new Set<string>();
-    for (let r = row, endRow = row + rowCount; r < endRow; r++) {
-      const temp: ResultType[] = [];
-      const t: string[] = [];
-      const h = convertPxToPt(this.getRow(r).len, '');
-      for (let c = col, endCol = col + colCount; c < endCol; c++) {
-        const a = this.model.getCell({
-          row: r,
-          col: c,
-          rowCount: 1,
-          colCount: 1,
-          sheetId: currentSheetId,
-        });
-        const str = a ? numberFormat(a.value, a.numberFormat) : '';
-        const cellText = document.createElement('span');
-        cellText.textContent = str;
-        temp.push(str);
-        const w = convertPxToPt(this.getCol(c).len, '');
-        const style = `height=${h} width=${w} style='height:${h}pt;width:${w}pt;'`;
-        colSet.add(`<col width=${w} style='width:${w}pt;'>`);
-        if (a) {
-          let text = convertToCssString(a);
-          if (!str) {
-            // copy background-color
-            text += 'mso-pattern:black none;';
-          }
-          const className = `xl${index++}`;
-          classList.push(`.${className}{${text}}`);
-          t.push(`<td ${style} class="${className}">${cellText.innerHTML}</td>`);
-        } else {
-          t.push(`<td ${style}>${cellText.innerHTML}</td>`);
-        }
-        if (isMerged) {
-          break;
-        }
-      }
-      result.push(temp);
-      trList.push(`<tr height=${h} style='height:${h}pt;'>${t.join('\n')}</tr>`);
-      if (isMerged) {
-        break;
-      }
-    }
-    const customData: CustomClipboardData = {
-      range: activeCell,
-      type,
-      floatElementUuid: this.floatElementUuid,
-      clipboardId: this.clipboardId,
-    };
-    const customDataStr = JSON.stringify(customData);
-    const htmlData = generateHTML(
-      classList.join('\n'),
-      `
-      ${Array.from(colSet).join('\n')}
-      ${trList.join('\n')}`,
-      formatCustomData(customDataStr),
-    );
-    const text = `${result.map((item) => item.join('\t')).join('\r\n')}\r\n`;
-
-    const clipboardData: ClipboardData = {
-      [PLAIN_FORMAT]: text,
-      [HTML_FORMAT]: htmlData,
-      [CUSTOM_FORMAT]: customData,
-      [IMAGE_FORMAT]: null,
-    };
-
-    let imageData = '';
-
-    if (this.floatElementUuid) {
-      const list = this.getDrawingList(this.getCurrentSheetId());
-      const item = list.find((v) => v.uuid === this.floatElementUuid);
-      if (item) {
-        const dom = Array.from(
-          document.querySelectorAll<HTMLCanvasElement>('canvas[data-uuid]'),
-        ).find((canvas) => canvas.dataset.uuid === item.uuid);
-        imageData = dom ? dom.toDataURL() : item.imageSrc || '';
-        if (imageData) {
-          const image = extractImageType(imageData);
-          if (image.base64) {
-            clipboardData[IMAGE_FORMAT] = convertBase64toBlob(image.base64, image.type);
-          }
-        }
-      }
-    }
-
-    return [clipboardData, imageData];
-  }
-  private clearCopyState() {
-    this.copyRange = undefined;
-    this.isCut = false;
-    this.copiedFloatElementUuid = '';
-    this.changeSet.add('antLine');
-  }
-  private pasteFloatElement(floatElementUuid: string, isCut: boolean) {
-    if (!floatElementUuid) {
-      return false;
-    }
-    const list = this.getDrawingList(this.copyRange?.sheetId);
-    const item = list.find((drawing) => drawing.uuid === floatElementUuid);
-    if (!item) return false;
-
-    if (isCut) {
-      const range = this.getActiveRange().range;
-      this.transaction(() =>
-        this.model.updateDrawing(floatElementUuid, {
-          sheetId: range.sheetId,
-          fromCol: range.col,
-          fromRow: range.row,
-          marginX: 0,
-          marginY: 0,
-        }),
-      );
-      this.floatElementUuid = '';
-      this.clearCopyState();
-      this.emitChange();
-      return true;
-    }
-    const size = this.getCellSize({
-      row: item.fromRow,
-      col: item.fromCol,
-      rowCount: 1,
-      colCount: 1,
-      sheetId: item.sheetId,
-    });
-    let { marginX, marginY } = item;
-    const offset = 14;
-    if (marginX + offset < size.width) {
-      marginX += offset;
-    } else if (marginX - offset >= 0) {
-      marginX -= offset;
-    }
-    if (marginY + offset < size.height) {
-      marginY += offset;
-    } else if (marginY - offset >= 0) {
-      marginY -= offset;
-    }
-    this.addDrawing({
-      ...item,
-      sheetId: this.getCurrentSheetId(),
-      uuid: v4(),
-      marginX,
-      marginY,
-    });
-    return true;
-  }
   @transaction()
   async paste(event?: ClipboardEvent): Promise<void> {
     if (this.disposed) return;
     event?.preventDefault?.();
-    const version = ++this.pasteVersion;
-    const destination = { ...this.getActiveRange().range };
-    if (!(await this.basePaste(event, version, destination)) || this.disposed) return;
+    if (!(await this.clipboard.paste(event)) || this.disposed) return;
     this.changeSet.add('worksheets');
     this.changeSet.add('cellStyle');
     this.emitChange();
   }
-  private canPaste(version: number, destination: IRange): boolean {
-    return (
-      !this.disposed &&
-      !this.readonly &&
-      version === this.pasteVersion &&
-      this.validateRange({ ...destination }) &&
-      isSameRange(destination, this.getActiveRange().range)
-    );
-  }
-  private async basePaste(
-    event: ClipboardEvent | undefined,
-    version: number,
-    destination: IRange,
-  ): Promise<boolean> {
-    let html = '';
-    let text = '';
-    let custom: CustomClipboardData | null = null;
-    let files: File[] = [];
-    if (!event) {
-      const data = await paste();
-      if (!this.canPaste(version, destination)) return false;
-      html = data[HTML_FORMAT];
-      text = data[PLAIN_FORMAT];
-      if (data[IMAGE_FORMAT]) {
-        files.push(new File([data[IMAGE_FORMAT]], 'image.png', { type: IMAGE_FORMAT }));
-      }
-      if (data[CUSTOM_FORMAT]) {
-        custom = parseCustomData(JSON.stringify(data[CUSTOM_FORMAT]));
-      }
-    } else {
-      html = event.clipboardData?.getData(HTML_FORMAT) || '';
-      text = event.clipboardData?.getData(PLAIN_FORMAT) || '';
-      const t = event.clipboardData?.getData(CUSTOM_FORMAT) || '';
-      if (t) {
-        custom = parseCustomData(t);
-      }
-      if (event.clipboardData?.files) {
-        files = Array.from(event.clipboardData.files);
-      }
-    }
-    custom = custom || extractCustomData(html);
-    if (
-      custom &&
-      (!this.clipboardId ||
-        custom.clipboardId !== this.clipboardId ||
-        (custom.type === 'cut' && !this.isCut) ||
-        !this.model.validateRange(custom.range))
-    ) {
-      custom = null;
-    }
-    if (
-      custom?.floatElementUuid &&
-      !this.getDrawingList(custom.range.sheetId).some(
-        (item) => item.uuid === custom!.floatElementUuid,
-      )
-    ) {
-      custom = null;
-      this.clearCopyState();
-    }
-    if (files.length > 0 && !custom) {
-      const list: DrawingElement[] = [];
-      for (const file of files) {
-        if (file.size <= 0 || !file.type.startsWith('image/')) {
-          continue;
-        }
-        let fileName = file.name;
-        const fileType = file.type.slice('image/'.length);
-        fileName = fileName.slice(0, -(fileType.length + 1));
-
-        const base64 = await convertFileToTextOrBase64(file, true);
-        if (!this.canPaste(version, destination)) return false;
-        if (!base64) {
-          continue;
-        }
-        const size = await getImageSize(base64);
-        if (!this.canPaste(version, destination)) return false;
-        const range = destination;
-        list.push({
-          width: size.width,
-          height: size.height,
-          originHeight: size.height,
-          originWidth: size.width,
-          title: fileName,
-          type: 'floating-picture',
-          uuid: v4(),
-          imageSrc: base64,
-          sheetId: range.sheetId,
-          fromRow: range.row,
-          fromCol: range.col,
-          marginX: 0,
-          marginY: 0,
-        });
-      }
-      if (list.length > 0) {
-        this.addDrawing(...list);
-        return true;
-      }
-    }
-    if (custom && custom.floatElementUuid) {
-      if (this.pasteFloatElement(custom.floatElementUuid, custom.type === 'cut')) {
-        this.changeSet.add('drawings');
-        return true;
-      }
-      return false;
-    }
-    if (custom) {
-      const activeCell = this.transaction(() =>
-        this.model.pasteRange(custom.range, custom.type === 'cut'),
-      );
-      if (custom.type === 'cut') {
-        this.clearCopyState();
-      }
-      this.setActiveRange(activeCell);
-      return true;
-    }
-    html = html.trim();
-    if (html) {
-      const result = this.transaction(() => this.parseHTML(html));
-      if (result) {
-        this.setActiveRange(result);
-        return true;
-      }
-    }
-    if (text) {
-      const result = this.transaction(() => this.parseText(text));
-      if (result) {
-        this.setActiveRange(result);
-        return true;
-      }
-    }
-    if (!event && this.copiedFloatElementUuid) {
-      if (this.pasteFloatElement(this.copiedFloatElementUuid, this.isCut)) {
-        this.changeSet.add('drawings');
-        return true;
-      } else {
-        this.clearCopyState();
-      }
-      return false;
-    }
-    if (!event && this.copyRange) {
-      const activeCell = this.transaction(() => this.model.pasteRange(this.copyRange!, this.isCut));
-      this.setActiveRange(activeCell);
-      if (this.isCut) {
-        this.clearCopyState();
-      }
-      return true;
-    }
-    return false;
-  }
   copy(event?: ClipboardEvent): Promise<void> {
-    this.copyRange = { ...this.getActiveRange().range };
-    this.isCut = false;
-    this.clipboardId = v4();
-    this.copiedFloatElementUuid = this.floatElementUuid;
-    return this.baseCopy('copy', event);
+    return this.clipboard.copy(event);
   }
   cut(event?: ClipboardEvent): Promise<void> {
-    if (this.readonly) return this.copy(event);
-    this.copyRange = { ...this.getActiveRange().range };
-    this.isCut = true;
-    this.clipboardId = v4();
-    this.copiedFloatElementUuid = this.floatElementUuid;
-    return this.baseCopy('cut', event);
-  }
-  private async baseCopy(type: 'cut' | 'copy', event?: ClipboardEvent) {
-    const clipboardId = this.clipboardId;
-    const [data, imageData] = this.getCopyData(type);
-    if (event) {
-      event.preventDefault?.();
-      event.clipboardData?.setData(HTML_FORMAT, data[HTML_FORMAT]);
-      event.clipboardData?.setData(PLAIN_FORMAT, data[PLAIN_FORMAT]);
-      event.clipboardData?.setData(
-        CUSTOM_FORMAT,
-        data[CUSTOM_FORMAT] ? JSON.stringify(data[CUSTOM_FORMAT]) : '',
-      );
-      event.clipboardData?.setData(IMAGE_FORMAT, imageData);
-    } else {
-      await copyOrCut(data);
-    }
-    if (this.disposed || clipboardId !== this.clipboardId) return;
-    this.changeSet.add('antLine');
-
-    this.emitChange();
+    return this.clipboard.cut(event);
   }
   getCopyRange() {
-    return this.copyRange;
+    return this.clipboard.getCopyRange();
   }
   @transaction()
   setCopyRange(range: IRange | undefined) {
-    this.copyRange = range;
+    this.clipboard.setCopyRange(range);
   }
   @transaction()
   deleteAll(sheetId?: string): void {

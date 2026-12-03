@@ -253,7 +253,7 @@ test('a stale formula result cannot overwrite a newer remote plain value', () =>
   expect(a.getCell(cell(sheetId))?.value).toBe(123);
 });
 
-test('current formula callbacks apply multiple batches without adding undo history', () => {
+test('current formula callbacks apply multiple batches without adding undo history', async () => {
   const a = controller(false);
   const callbacks: Array<(result: ResponseFormulas) => boolean> = [];
   vi.spyOn(a.getHooks().worker, 'computeFormulas').mockImplementation(async (_data, cb) => {
@@ -264,6 +264,8 @@ test('current formula callbacks apply multiple batches without adding undo histo
   const sheetId = a.getCurrentSheetId();
   a.setCellValue('=1', cell(sheetId));
   a.setCellValue('=2', cell(sheetId, 0, 1));
+  // The second request is coalesced into one follow-up run while the first is in flight.
+  await waitFor(() => expect(callbacks).toHaveLength(2));
   a.clearHistory();
   const callback = callbacks.at(-1)!;
   expect(callback({ list: [{ key: getWorksheetKey(sheetId, 0, 0), sheetId, newValue: 1 }] })).toBe(
@@ -277,7 +279,7 @@ test('current formula callbacks apply multiple batches without adding undo histo
   expect(a.canUndo()).toBe(false);
 });
 
-test('formula callbacks are rejected after dependent input changes or controller disposal', () => {
+test('formula callbacks are rejected after dependent input changes or controller disposal', async () => {
   const a = controller(false);
   const callbacks: Array<(result: ResponseFormulas) => boolean> = [];
   vi.spyOn(a.getHooks().worker, 'computeFormulas').mockImplementation(async (_data, cb) => {
@@ -292,6 +294,7 @@ test('formula callbacks are rejected after dependent input changes or controller
   a.setCellValue(10, cell(sheetId));
   const result = { list: [{ key: getWorksheetKey(sheetId, 0, 1), sheetId, newValue: 2 }] };
   expect(stale(result)).toBe(false);
+  await waitFor(() => expect(callbacks).toHaveLength(2));
   const current = callbacks.at(-1)!;
   a.destroy();
   expect(current(result)).toBe(false);

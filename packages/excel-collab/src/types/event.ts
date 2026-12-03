@@ -34,12 +34,16 @@ export type RequestRender = {
   currentSheetInfo: WorksheetType;
   scroll: ScrollValue;
   range: IRange;
-  customHeight: ModelJSON['customHeight'];
-  customWidth: ModelJSON['customWidth'];
   copyRange: IRange | undefined;
   currentMergeCells: IRange[];
-  sheetData: ModelJSON['worksheets'];
   autoFilter?: AutoFilterItem;
+  /**
+   * Sheet data and custom sizes of the current sheet. Omitted when unchanged since the
+   * previous render; the worker keeps the last values it received.
+   */
+  customHeight?: ModelJSON['customHeight'];
+  customWidth?: ModelJSON['customWidth'];
+  sheetData?: ModelJSON['worksheets'];
 };
 export type RequestInit = { canvas: OffscreenCanvas; dpr: number };
 

@@ -85,7 +85,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.filterManager = new FilterManger(this);
     this.scrollManager = new ScrollManager(this);
   }
-  transaction = <T>(fn: () => T, origin?: any): T => {
+  transaction = <T>(fn: () => T, origin?: SYNC_FLAG): T => {
     return this.doc.transact(fn, origin || SYNC_FLAG.MODEL);
   };
   clearHistory() {

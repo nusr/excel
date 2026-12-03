@@ -142,3 +142,39 @@ describe('model.test.ts', () => {
     expect(model.toJSON()).toEqual(result);
   });
 });
+
+describe('formula input tracking', () => {
+  test('style-only edits do not recompute formulas, content edits do', async () => {
+    const computeFormulas = vi.fn(async (_data, cb) => cb({ list: [] }));
+    const model = new Model({ worker: { computeFormulas } as any, doc: new Doc() });
+    model.addSheet();
+    const range = new SheetRange(0, 0, 1, 1, model.getCurrentSheetId());
+    model.setCellValue('=1+1', range);
+    await model.computeFormulas();
+    expect(computeFormulas).toHaveBeenCalledTimes(1);
+    model.updateCellStyle({ isBold: true }, range);
+    await model.computeFormulas();
+    expect(computeFormulas).toHaveBeenCalledTimes(1);
+    model.setCellValue('=2+2', range);
+    await model.computeFormulas();
+    expect(computeFormulas).toHaveBeenCalledTimes(2);
+    model.destroy();
+  });
+
+  test('snapshots are reused until the document changes', () => {
+    const model = new Model(getMockHooks());
+    model.addSheet();
+    const root = model.getRoot();
+    const first = root.snapshot();
+    expect(root.snapshot()).toBe(first);
+    model.setCellValue(1, new SheetRange(0, 0, 1, 1, model.getCurrentSheetId()));
+    const second = root.snapshot();
+    expect(second).not.toBe(first);
+    expect(Object.values(second.worksheets)).toEqual([{ value: 1 }]);
+    model.transaction(() => {
+      model.setCellValue(2, new SheetRange(0, 0, 1, 1, model.getCurrentSheetId()));
+      expect(Object.values(root.snapshot().worksheets)).toEqual([{ value: 2 }]);
+    });
+    model.destroy();
+  });
+});

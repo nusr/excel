@@ -16,7 +16,8 @@ import { getThemeColor } from '../../theme';
 describe('OffScreenWorker rendering regressions', () => {
   let worker: OffScreenWorker;
   let ctx: CanvasRenderingContext2D;
-  let data: RequestRender;
+  let data: RequestRender &
+    Required<Pick<RequestRender, 'customHeight' | 'customWidth' | 'sheetData'>>;
 
   beforeEach(() => {
     setDpr(1);
@@ -77,6 +78,17 @@ describe('OffScreenWorker rendering regressions', () => {
     const stroke = vi.spyOn(ctx, 'strokeRect');
     worker.render(data);
     expect(stroke).toHaveBeenLastCalledWith(npx(38 - 40), npx(22 - 30), npx(130), npx(80));
+  });
+
+  test('reuses the last sheet data and sizes when a render omits them', () => {
+    data.customHeight[getCustomWidthOrHeightKey('sheet', 0)] = { len: 50, isHide: false };
+    data.sheetData.sheet_1_1 = { value: 'kept' };
+    worker.render(data);
+    const { customHeight: _h, customWidth: _w, sheetData: _s, ...rest } = data;
+    const fill = vi.spyOn(ctx, 'fillText');
+    worker.render({ ...rest, changeSet: new Set(['scroll']) });
+    expect(fill).toHaveBeenCalledWith('kept', expect.any(Number), expect.any(Number));
+    expect(worker['getRowHeight'](0)).toBe(50);
   });
 
   test('a render failure does not permanently lock later renders', () => {

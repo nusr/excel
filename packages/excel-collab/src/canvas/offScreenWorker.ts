@@ -25,7 +25,6 @@ import {
   DEFAULT_LINE_WIDTH,
   CELL_HEIGHT,
   CELL_WIDTH,
-  HIDE_CELL,
   BORDER_TYPE_MAP,
   FILTER_RECT_SIZE,
   npx,
@@ -35,13 +34,16 @@ import {
   isCol,
   isRow,
   containRange,
-  getCustomWidthOrHeightKey,
   getWorksheetKey,
   getFilterCriteria,
+  AxisSizes,
 } from '../util';
 import { getHeaderStyle } from './constant';
 
 const lineWidth = Math.max(...Object.values(BORDER_TYPE_MAP));
+
+type RenderState = Omit<RequestRender, 'changeSet' | 'customHeight' | 'customWidth' | 'sheetData'> &
+  Required<Pick<RequestRender, 'sheetData'>>;
 
 /**
  * run OffScreenWorker in Web Worker env
@@ -54,7 +56,9 @@ export default class OffScreenWorker implements WorkerMainView {
   private isRendering = false;
   private rowMap: Record<string, number> = {};
   private colMap: Record<string, number> = {};
-  private eventData: Omit<RequestRender, 'status' | 'changeSet'> = {
+  private rowSizes = new AxisSizes(CELL_HEIGHT);
+  private colSizes = new AxisSizes(CELL_WIDTH);
+  private eventData: RenderState = {
     theme: 'light',
     sheetData: {},
     canvasSize: {
@@ -92,8 +96,6 @@ export default class OffScreenWorker implements WorkerMainView {
       sheetId: '',
     },
     copyRange: undefined,
-    customHeight: {},
-    customWidth: {},
     currentMergeCells: [],
     autoFilter: undefined,
   };
@@ -104,13 +106,17 @@ export default class OffScreenWorker implements WorkerMainView {
     this.ctx.scale(size, size);
   }
   render(data: RequestRender) {
-    if (data.changeSet.size === 0 || this.isRendering) {
+    const { changeSet, customHeight, customWidth, sheetData, ...rest } = data;
+    this.eventData = { ...rest, sheetData: sheetData ?? this.eventData.sheetData };
+    const sheetId = rest.currentSheetInfo.sheetId;
+    if (customHeight) this.rowSizes = AxisSizes.fromCustomItems(CELL_HEIGHT, customHeight, sheetId);
+    if (customWidth) this.colSizes = AxisSizes.fromCustomItems(CELL_WIDTH, customWidth, sheetId);
+    if (changeSet.size === 0 || this.isRendering) {
       return;
     }
 
     this.isRendering = true;
     try {
-      this.eventData = data;
       this.clear();
       const { ctx } = this;
       ctx.strokeStyle = getThemeColor('primaryColor', data.theme);
@@ -334,20 +340,10 @@ export default class OffScreenWorker implements WorkerMainView {
     this.ctx.restore();
   }
   private getRowHeight(row: number) {
-    const key = getCustomWidthOrHeightKey(this.eventData.currentSheetInfo.sheetId, row);
-    const data = this.eventData.customHeight[key];
-    if (!data) {
-      return CELL_HEIGHT;
-    }
-    return data.isHide ? HIDE_CELL : data.len;
+    return this.rowSizes.get(row);
   }
   private getColWidth(col: number) {
-    const key = getCustomWidthOrHeightKey(this.eventData.currentSheetInfo.sheetId, col);
-    const data = this.eventData.customWidth[key];
-    if (!data) {
-      return CELL_WIDTH;
-    }
-    return data.isHide ? HIDE_CELL : data.len;
+    return this.colSizes.get(col);
   }
   private isHighlightRow(range: IRange, row: number): boolean {
     if (isSheet(range)) {
@@ -389,17 +385,11 @@ export default class OffScreenWorker implements WorkerMainView {
     let height = contentHeight - top;
     if (!isSheet(range) && !isRow(range)) {
       left = position.left;
-      width = 0;
-      for (let col = range.col; col < range.col + range.colCount; col++) {
-        width += this.getColWidth(col);
-      }
+      width = this.colSizes.sum(range.col, range.col + range.colCount);
     }
     if (!isSheet(range) && !isCol(range)) {
       top = position.top;
-      height = 0;
-      for (let row = range.row; row < range.row + range.rowCount; row++) {
-        height += this.getRowHeight(row);
-      }
+      height = this.rowSizes.sum(range.row, range.row + range.rowCount);
     }
     this.ctx.lineWidth = lineWidth;
     this.ctx.strokeStyle = getThemeColor('primaryColor', this.eventData.theme);
@@ -438,51 +428,22 @@ export default class OffScreenWorker implements WorkerMainView {
       c = 0;
       endCol = sheetInfo.colCount;
     }
-    let width = 0;
-    let height = 0;
-    for (; r < endRow; r++) {
-      height += this.getRowHeight(r);
-    }
-    for (; c < endCol; c++) {
-      width += this.getColWidth(c);
-    }
-    return { width, height };
+    return { width: this.colSizes.sum(c, endCol), height: this.rowSizes.sum(r, endRow) };
   }
   private computeCellPosition(range: IRange): IPosition {
     const { row, col } = range;
     const size = this.eventData.headerSize;
     const scroll = this.eventData.scroll;
 
-    let resultX = size.width;
-    let resultY = size.height;
-    let r = scroll.row;
-    let c = scroll.col;
-    if (col >= scroll.col) {
-      while (c < col) {
-        resultX += this.getColWidth(c);
-        c++;
-      }
-    } else {
-      while (c > col) {
-        c--;
-        resultX -= this.getColWidth(c);
-      }
-    }
-    if (row >= scroll.row) {
-      while (r < row) {
-        resultY += this.getRowHeight(r);
-        r++;
-      }
-    } else {
-      while (r > row) {
-        r--;
-        resultY -= this.getRowHeight(r);
-      }
-    }
-    return {
-      top: resultY,
-      left: resultX,
-    };
+    const left =
+      col >= scroll.col
+        ? size.width + this.colSizes.sum(scroll.col, col)
+        : size.width - this.colSizes.sum(col, scroll.col);
+    const top =
+      row >= scroll.row
+        ? size.height + this.rowSizes.sum(scroll.row, row)
+        : size.height - this.rowSizes.sum(row, scroll.row);
+    return { top, left };
   }
   private getActiveRange(r?: IRange) {
     const range = r || this.eventData.range;
@@ -536,10 +497,14 @@ export default class OffScreenWorker implements WorkerMainView {
     this.rowMap = {};
     this.colMap = {};
 
-    const mergeCells = this.eventData.currentMergeCells;
+    const mergeCells = new Map<string, IRange>();
+    for (const item of this.eventData.currentMergeCells) {
+      const key = `${item.row}_${item.col}`;
+      if (!mergeCells.has(key)) mergeCells.set(key, item);
+    }
     for (let rowIndex = row; rowIndex < endRow; rowIndex++) {
       for (let colIndex = col; colIndex < endCol; colIndex++) {
-        const mergeCell = mergeCells.find((v) => v.row === rowIndex && v.col === colIndex);
+        const mergeCell = mergeCells.get(`${rowIndex}_${colIndex}`);
 
         this.renderCell(rowIndex, colIndex, mergeCell, maxWidth, maxHeight);
       }
@@ -694,10 +659,7 @@ export default class OffScreenWorker implements WorkerMainView {
     const range = this.eventData.range;
     const activeCell = this.computeCellPosition(range);
 
-    let strokeWidth = 0;
-    for (let i = range.col, endCol = range.col + range.colCount; i < endCol; i++) {
-      strokeWidth += this.getColWidth(i);
-    }
+    const strokeWidth = this.colSizes.sum(range.col, range.col + range.colCount);
     const realHeight = contentHeight - headerSize.height;
 
     // col header
@@ -724,10 +686,7 @@ export default class OffScreenWorker implements WorkerMainView {
     const headerSize = this.eventData.headerSize;
     const range = this.eventData.range;
     const activeCell = this.computeCellPosition(range);
-    let strokeHeight = 0;
-    for (let i = range.row, endRow = range.row + range.rowCount; i < endRow; i++) {
-      strokeHeight += this.getRowHeight(i);
-    }
+    const strokeHeight = this.rowSizes.sum(range.row, range.row + range.rowCount);
     const realWidth = contentWidth - headerSize.width - DEFAULT_LINE_WIDTH;
     // col header
     fillRect(this.ctx, activeCell.left, 0, realWidth, headerSize.height);
