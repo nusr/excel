@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import { type IController, type EventData } from '../../../../types';
-import { initController } from '../../../../controller';
+import { initHeadlessController } from '../../../../controller/headless';
 import { FilterHandler } from '../filter';
 
 describe('filter.test.ts', () => {
@@ -8,7 +8,7 @@ describe('filter.test.ts', () => {
   let filterHandler: FilterHandler;
 
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
     filterHandler = new FilterHandler();
   });

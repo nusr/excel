@@ -8,7 +8,9 @@ import type {
   WorkerMainView,
   ContentParams,
   ResponseRender,
+  ModelCellType,
 } from '../types';
+import { EHorizontalAlign } from '../types';
 import {
   clearRect,
   fillRect,
@@ -27,6 +29,8 @@ import {
   CELL_WIDTH,
   BORDER_TYPE_MAP,
   FILTER_RECT_SIZE,
+  FILL_HANDLE_SIZE,
+  COMMENT_MARK_SIZE,
   npx,
   dpr,
   intToColumnName,
@@ -37,7 +41,12 @@ import {
   getWorksheetKey,
   getFilterCriteria,
   AxisSizes,
+  resolveConditionalFormat,
+  statsFromSheetData,
+  isCommentResolved,
+  type RangeStats,
 } from '../util';
+import type { ConditionalFormatRule } from '../types';
 import { getHeaderStyle } from './constant';
 
 const lineWidth = Math.max(...Object.values(BORDER_TYPE_MAP));
@@ -58,6 +67,10 @@ export default class OffScreenWorker implements WorkerMainView {
   private colMap: Record<string, number> = {};
   private rowSizes = new AxisSizes(CELL_HEIGHT);
   private colSizes = new AxisSizes(CELL_WIDTH);
+  private customHeight: RequestRender['customHeight'];
+  private customWidth: RequestRender['customWidth'];
+  private zoom = 1;
+  private statsCache = new Map<ConditionalFormatRule, RangeStats | undefined>();
   private eventData: RenderState = {
     theme: 'light',
     sheetData: {},
@@ -109,8 +122,18 @@ export default class OffScreenWorker implements WorkerMainView {
     const { changeSet, customHeight, customWidth, sheetData, ...rest } = data;
     this.eventData = { ...rest, sheetData: sheetData ?? this.eventData.sheetData };
     const sheetId = rest.currentSheetInfo.sheetId;
-    if (customHeight) this.rowSizes = AxisSizes.fromCustomItems(CELL_HEIGHT, customHeight, sheetId);
-    if (customWidth) this.colSizes = AxisSizes.fromCustomItems(CELL_WIDTH, customWidth, sheetId);
+    const zoom = rest.zoom ?? 1;
+    const zoomChanged = zoom !== this.zoom;
+    this.zoom = zoom;
+    if (customHeight) this.customHeight = customHeight;
+    if (customWidth) this.customWidth = customWidth;
+    if (customHeight || zoomChanged) {
+      this.rowSizes = AxisSizes.fromCustomItems(CELL_HEIGHT, this.customHeight, sheetId, zoom);
+    }
+    if (customWidth || zoomChanged) {
+      this.colSizes = AxisSizes.fromCustomItems(CELL_WIDTH, this.customWidth, sheetId, zoom);
+    }
+    this.statsCache.clear();
     if (changeSet.size === 0 || this.isRendering) {
       return;
     }
@@ -134,12 +157,22 @@ export default class OffScreenWorker implements WorkerMainView {
 
       this.ctx.fillStyle = getThemeColor('selectionColor', this.eventData.theme);
       const params = { endRow, endCol, contentHeight, contentWidth };
+      this.ctx.save();
+      this.clipToSelectionPane(this.eventData.range, params);
       const result = this.renderSelection(params);
+      this.ctx.restore();
       this.renderAntLine(params);
       this.renderContent(params);
+      this.renderFreezeLines(params);
+      this.renderFormulaReferences(params);
+      this.ctx.save();
+      this.clipToSelectionPane(this.eventData.range, params);
       this.ctx.lineWidth = lineWidth;
       this.ctx.strokeStyle = getThemeColor('primaryColor', data.theme);
       strokeRect(this.ctx, result.left, result.top, result.width, result.height);
+      this.renderFillHandle(result);
+      this.renderValidationArrow();
+      this.ctx.restore();
 
       const res: ResponseRender = {
         rowMap: { ...this.rowMap },
@@ -159,23 +192,179 @@ export default class OffScreenWorker implements WorkerMainView {
   private clear() {
     clearRect(this.ctx, 0, 0, this.width, this.height);
   }
+  private getFreeze() {
+    const { rowCount, colCount, freezeRow = 0, freezeCol = 0 } = this.eventData.currentSheetInfo;
+    const row = Math.min(freezeRow, Math.max(0, rowCount - 1));
+    const col = Math.min(freezeCol, Math.max(0, colCount - 1));
+    return {
+      row,
+      col,
+      height: this.rowSizes.sum(0, row),
+      width: this.colSizes.sum(0, col),
+    };
+  }
+  /**
+   * Rows (or columns) drawn on screen: the frozen ones first, then the scrolled ones until
+   * `limit` pixels are used. `end` is the index right after the last scrolled entry.
+   */
+  private visibleAxis(axis: 'row' | 'col', limit: number) {
+    const freeze = this.getFreeze();
+    const sheet = this.eventData.currentSheetInfo;
+    const count = axis === 'row' ? sheet.rowCount : sheet.colCount;
+    const frozen = axis === 'row' ? freeze.row : freeze.col;
+    const header =
+      axis === 'row' ? this.eventData.headerSize.height : this.eventData.headerSize.width;
+    const size = (index: number) =>
+      axis === 'row' ? this.getRowHeight(index) : this.getColWidth(index);
+    const indices: number[] = [];
+    const offsets: number[] = [];
+    let position = header;
+    for (let i = 0; i < frozen && position < limit; i++) {
+      indices.push(i);
+      offsets.push(position);
+      position += size(i);
+    }
+    const start = Math.max(
+      frozen,
+      axis === 'row' ? this.eventData.scroll.row : this.eventData.scroll.col,
+    );
+    let i = start;
+    for (; i < count && position < limit; i++) {
+      indices.push(i);
+      offsets.push(position);
+      position += size(i);
+    }
+    return { indices, offsets, end: i, size: i >= count ? position : limit, start };
+  }
+  /** Keeps drawing for a cell range out of the frozen panes it does not belong to. */
+  private clipToSelectionPane(range: IRange, params: ContentParams) {
+    const freeze = this.getFreeze();
+    if (!freeze.row && !freeze.col) return;
+    const header = this.eventData.headerSize;
+    const left =
+      !isRow(range) && !isSheet(range) && range.col >= freeze.col ? header.width + freeze.width : 0;
+    const top =
+      !isCol(range) && !isSheet(range) && range.row >= freeze.row
+        ? header.height + freeze.height
+        : 0;
+    const { ctx } = this;
+    ctx.beginPath();
+    ctx.rect(0, 0, npx(params.contentWidth), npx(header.height));
+    ctx.rect(0, 0, npx(header.width), npx(params.contentHeight));
+    ctx.rect(npx(left), npx(top), npx(params.contentWidth - left), npx(params.contentHeight - top));
+    ctx.clip();
+  }
+  private renderFreezeLines({ contentWidth, contentHeight }: ContentParams) {
+    const freeze = this.getFreeze();
+    if (!freeze.row && !freeze.col) return;
+    const header = this.eventData.headerSize;
+    this.ctx.save();
+    this.ctx.lineWidth = DEFAULT_LINE_WIDTH * 2;
+    this.ctx.strokeStyle = getThemeColor('black', this.eventData.theme);
+    const list: Point[] = [];
+    if (freeze.row) {
+      const y = header.height + freeze.height;
+      list.push([0, y], [contentWidth, y]);
+    }
+    if (freeze.col) {
+      const x = header.width + freeze.width;
+      list.push([x, 0], [x, contentHeight]);
+    }
+    drawLines(this.ctx, list);
+    this.ctx.restore();
+  }
+  private renderFormulaReferences({ contentWidth, contentHeight }: ContentParams) {
+    const { headerSize, scroll, currentSheetInfo } = this.eventData;
+    const freeze = this.getFreeze();
+    const rowPanes = [
+      ...(freeze.row ? [{ frozen: true, start: headerSize.height, size: freeze.height }] : []),
+      { frozen: false, start: headerSize.height + freeze.height, size: contentHeight },
+    ];
+    const colPanes = [
+      ...(freeze.col ? [{ frozen: true, start: headerSize.width, size: freeze.width }] : []),
+      { frozen: false, start: headerSize.width + freeze.width, size: contentWidth },
+    ];
+    for (const reference of this.eventData.formulaReferences ?? []) {
+      const { range, color, active } = reference;
+      if (range.sheetId !== currentSheetInfo.sheetId) continue;
+      if (range.row >= currentSheetInfo.rowCount || range.col >= currentSheetInfo.colCount)
+        continue;
+      const width = this.colSizes.sum(
+        range.col,
+        Math.min(range.col + range.colCount, currentSheetInfo.colCount),
+      );
+      const height = this.rowSizes.sum(
+        range.row,
+        Math.min(range.row + range.rowCount, currentSheetInfo.rowCount),
+      );
+      if (width <= 0 || height <= 0) continue;
+      for (const rowPane of rowPanes) {
+        for (const colPane of colPanes) {
+          const rowOrigin = rowPane.frozen ? 0 : Math.max(freeze.row, scroll.row);
+          const colOrigin = colPane.frozen ? 0 : Math.max(freeze.col, scroll.col);
+          const left =
+            colPane.start +
+            (range.col >= colOrigin
+              ? this.colSizes.sum(colOrigin, range.col)
+              : -this.colSizes.sum(range.col, colOrigin));
+          const top =
+            rowPane.start +
+            (range.row >= rowOrigin
+              ? this.rowSizes.sum(rowOrigin, range.row)
+              : -this.rowSizes.sum(range.row, rowOrigin));
+          this.ctx.save();
+          this.ctx.beginPath();
+          this.ctx.rect(
+            npx(colPane.start),
+            npx(rowPane.start),
+            npx(colPane.size),
+            npx(rowPane.size),
+          );
+          this.ctx.clip();
+          this.ctx.strokeStyle = color;
+          this.ctx.lineWidth = DEFAULT_LINE_WIDTH * (active ? 3 : 1);
+          strokeRect(this.ctx, left, top, width, height);
+          this.ctx.restore();
+        }
+      }
+    }
+  }
+  private renderFillHandle(selection: CanvasOverlayPosition) {
+    const range = this.eventData.range;
+    if (isSheet(range) || isRow(range) || isCol(range)) return;
+    const size = FILL_HANDLE_SIZE;
+    const x = selection.left + selection.width - size / 2;
+    const y = selection.top + selection.height - size / 2;
+    this.ctx.fillStyle = getThemeColor('white', this.eventData.theme);
+    fillRect(this.ctx, x - 1, y - 1, size + 2, size + 2);
+    this.ctx.fillStyle = getThemeColor('primaryColor', this.eventData.theme);
+    fillRect(this.ctx, x, y, size, size);
+  }
+  private renderValidationArrow() {
+    const range = this.eventData.range;
+    if (range.rowCount !== 1 || range.colCount !== 1) return;
+    const key = getWorksheetKey(this.eventData.currentSheetInfo.sheetId, range.row, range.col);
+    if (!this.eventData.sheetData[key]?.validation) return;
+    const { range: cell } = this.getActiveRange();
+    const position = this.computeCellPosition(cell);
+    const size = this.getCellSize(cell);
+    if (size.width <= 0 || size.height <= 0) return;
+    this.renderFilter(position.left + size.width, position.top + size.height, false);
+  }
 
   private renderRowsHeader(height: number) {
-    const { row: rowIndex } = this.eventData.scroll;
     const headerSize = this.eventData.headerSize;
-    const { rowCount } = this.eventData.currentSheetInfo;
     this.ctx.save();
     const range = this.eventData.range;
     fillRect(this.ctx, 0, headerSize.height, headerSize.width, height);
     Object.assign(this.ctx, getHeaderStyle(this.eventData.theme));
     const pointList: Point[] = [];
-    let y = headerSize.height;
-    let i = rowIndex;
-
-    for (; i < rowCount && y < height; i++) {
+    const visible = this.visibleAxis('row', height);
+    for (let n = 0; n < visible.indices.length; n++) {
+      const i = visible.indices[n];
       const rowHeight = this.getRowHeight(i);
-      let temp = y;
-      if (i === rowIndex) {
+      let temp = visible.offsets[n];
+      if (n === 0) {
         temp += DEFAULT_LINE_WIDTH / 2;
       }
       pointList.push([0, temp], [headerSize.width, temp]);
@@ -187,18 +376,16 @@ export default class OffScreenWorker implements WorkerMainView {
 
         fillText(this.ctx, String(i + 1), headerSize.width / 2, temp + rowHeight / 2);
       }
-      y += rowHeight;
     }
+    const y = visible.size;
     pointList.push([0, y], [headerSize.width, y]);
     pointList.push([0, 0], [0, y]);
     drawLines(this.ctx, pointList);
     this.ctx.restore();
-    const contentHeight = i >= rowCount ? y : height;
 
-    return { endRow: i, contentHeight: Math.floor(contentHeight) };
+    return { endRow: visible.end, contentHeight: Math.floor(y) };
   }
   private renderColsHeader(width: number) {
-    const { col: colIndex, row: startRow } = this.eventData.scroll;
     const headerSize = this.eventData.headerSize;
     const { colCount } = this.eventData.currentSheetInfo;
     const range = this.eventData.range;
@@ -207,21 +394,25 @@ export default class OffScreenWorker implements WorkerMainView {
     fillRect(this.ctx, headerSize.width, 0, width, headerSize.height);
     Object.assign(this.ctx, getHeaderStyle(this.eventData.theme));
 
-    let x = headerSize.width;
-    let i = colIndex;
-
     const autoFilter = this.eventData.autoFilter;
     const filterRow = autoFilter?.range.row;
     const filterHeight = filterRow === undefined ? 0 : this.getRowHeight(filterRow);
-    const filterBottom =
-      autoFilter && filterHeight > 0 && autoFilter.range.row >= startRow
-        ? this.computeCellPosition(autoFilter.range).top + filterHeight
-        : 0;
+    const freeze = this.getFreeze();
+    const filterVisible =
+      autoFilter &&
+      filterHeight > 0 &&
+      (autoFilter.range.row < freeze.row || autoFilter.range.row >= this.eventData.scroll.row);
+    const filterBottom = filterVisible
+      ? this.computeCellPosition(autoFilter.range).top + filterHeight
+      : 0;
 
-    for (; i < colCount && x <= width; i++) {
+    const visible = this.visibleAxis('col', width);
+    for (let n = 0; n < visible.indices.length; n++) {
+      const i = visible.indices[n];
       const colWidth = this.getColWidth(i);
+      const x = visible.offsets[n];
       let temp = x;
-      if (i === colIndex) {
+      if (n === 0) {
         temp += DEFAULT_LINE_WIDTH / 2;
       }
       pointList.push([temp, 0], [temp, headerSize.height]);
@@ -243,16 +434,15 @@ export default class OffScreenWorker implements WorkerMainView {
       ) {
         this.renderFilter(x + colWidth, filterBottom, !!getFilterCriteria(autoFilter)[i]);
       }
-      x += colWidth;
     }
+    const x = visible.size;
     pointList.push([x, 0], [x, headerSize.height]);
     pointList.push([0, 0], [x, 0]);
     drawLines(this.ctx, pointList);
     this.ctx.restore();
-    const contentWidth = i >= colCount ? x : width;
     return {
-      endCol: i,
-      contentWidth: Math.floor(contentWidth),
+      endCol: visible.end,
+      contentWidth: Math.floor(x),
     };
   }
   private renderFilter(endX: number, endY: number, isFilter: boolean) {
@@ -278,45 +468,31 @@ export default class OffScreenWorker implements WorkerMainView {
   }
   private renderGrid(width: number, height: number): void {
     const headerSize = this.eventData.headerSize;
-    const { row: rowIndex, col: colIndex } = this.eventData.scroll;
-    const { rowCount, colCount } = this.eventData.currentSheetInfo;
     this.ctx.save();
     this.ctx.lineWidth = DEFAULT_LINE_WIDTH;
     this.ctx.strokeStyle = getThemeColor('borderColor', this.eventData.theme);
     this.ctx.translate(npx(headerSize.width), npx(headerSize.height));
     const pointList: Point[] = [];
-    let y = 0;
-    let x = 0;
-    const xTemp: Point[] = [];
-    const yTemp: Point[] = [];
-    for (let i = rowIndex; i < rowCount && y <= height; i++) {
-      while (i < rowCount && this.getRowHeight(i) === 0) {
-        i++;
+    const rows = this.visibleAxis('row', headerSize.height + height);
+    const cols = this.visibleAxis('col', headerSize.width + width);
+    const y = rows.size - headerSize.height;
+    const x = cols.size - headerSize.width;
+    rows.indices.forEach((row, n) => {
+      if (this.getRowHeight(row) > 0) {
+        pointList.push(
+          [0, rows.offsets[n] - headerSize.height],
+          [x, rows.offsets[n] - headerSize.height],
+        );
       }
-      if (i >= rowCount) {
-        break;
+    });
+    cols.indices.forEach((col, n) => {
+      if (this.getColWidth(col) > 0) {
+        pointList.push(
+          [cols.offsets[n] - headerSize.width, 0],
+          [cols.offsets[n] - headerSize.width, y],
+        );
       }
-      yTemp.push([0, y]);
-      const h = this.getRowHeight(i);
-      y += h;
-    }
-    for (let i = colIndex; i < colCount && x <= width; i++) {
-      while (i < colCount && this.getColWidth(i) === 0) {
-        i++;
-      }
-      if (i >= colCount) {
-        break;
-      }
-      xTemp.push([x, 0]);
-      const w = this.getColWidth(i);
-      x += w;
-    }
-    for (const item of xTemp) {
-      pointList.push(item, [item[0], y]);
-    }
-    for (const item of yTemp) {
-      pointList.push(item, [x, item[1]]);
-    }
+    });
     pointList.push([0, y], [x, y]);
     pointList.push([x, 0], [x, y]);
     drawLines(this.ctx, pointList);
@@ -434,15 +610,24 @@ export default class OffScreenWorker implements WorkerMainView {
     const { row, col } = range;
     const size = this.eventData.headerSize;
     const scroll = this.eventData.scroll;
+    const freeze = this.getFreeze();
 
     const left =
-      col >= scroll.col
-        ? size.width + this.colSizes.sum(scroll.col, col)
-        : size.width - this.colSizes.sum(col, scroll.col);
+      col < freeze.col
+        ? size.width + this.colSizes.sum(0, col)
+        : size.width +
+          freeze.width +
+          (col >= scroll.col
+            ? this.colSizes.sum(scroll.col, col)
+            : -this.colSizes.sum(col, scroll.col));
     const top =
-      row >= scroll.row
-        ? size.height + this.rowSizes.sum(scroll.row, row)
-        : size.height - this.rowSizes.sum(row, scroll.row);
+      row < freeze.row
+        ? size.height + this.rowSizes.sum(0, row)
+        : size.height +
+          freeze.height +
+          (row >= scroll.row
+            ? this.rowSizes.sum(scroll.row, row)
+            : -this.rowSizes.sum(row, scroll.row));
     return { top, left };
   }
   private getActiveRange(r?: IRange) {
@@ -488,11 +673,12 @@ export default class OffScreenWorker implements WorkerMainView {
     ctx.textBaseline = 'top';
     ctx.lineWidth = DEFAULT_LINE_WIDTH * 2;
     const headerSize = this.eventData.headerSize;
-    const { row, col } = this.eventData.scroll;
+    const freeze = this.getFreeze();
+    const scrollRow = Math.max(this.eventData.scroll.row, freeze.row);
+    const scrollCol = Math.max(this.eventData.scroll.col, freeze.col);
 
     const maxWidth = Math.floor(contentWidth - headerSize.width);
     const maxHeight = Math.floor(contentHeight - headerSize.height);
-    ctx.save();
 
     this.rowMap = {};
     this.colMap = {};
@@ -502,14 +688,114 @@ export default class OffScreenWorker implements WorkerMainView {
       const key = `${item.row}_${item.col}`;
       if (!mergeCells.has(key)) mergeCells.set(key, item);
     }
-    for (let rowIndex = row; rowIndex < endRow; rowIndex++) {
-      for (let colIndex = col; colIndex < endCol; colIndex++) {
-        const mergeCell = mergeCells.get(`${rowIndex}_${colIndex}`);
-
-        this.renderCell(rowIndex, colIndex, mergeCell, maxWidth, maxHeight);
-      }
+    const frozenRows = Array.from({ length: freeze.row }, (_, i) => i);
+    const frozenCols = Array.from({ length: freeze.col }, (_, i) => i);
+    const scrolledRows: number[] = [];
+    for (let row = scrollRow; row < endRow; row++) scrolledRows.push(row);
+    const scrolledCols: number[] = [];
+    for (let col = scrollCol; col < endCol; col++) scrolledCols.push(col);
+    const panes: Array<{ rows: number[]; cols: number[]; clip?: CanvasOverlayPosition }> = [
+      {
+        rows: scrolledRows,
+        cols: scrolledCols,
+        clip:
+          freeze.row || freeze.col
+            ? {
+                left: headerSize.width + freeze.width,
+                top: headerSize.height + freeze.height,
+                width: contentWidth,
+                height: contentHeight,
+              }
+            : undefined,
+      },
+    ];
+    if (freeze.row) {
+      panes.push({
+        rows: frozenRows,
+        cols: scrolledCols,
+        clip: {
+          left: headerSize.width + freeze.width,
+          top: headerSize.height,
+          width: contentWidth,
+          height: freeze.height,
+        },
+      });
     }
-    ctx.restore();
+    if (freeze.col) {
+      panes.push({
+        rows: scrolledRows,
+        cols: frozenCols,
+        clip: {
+          left: headerSize.width,
+          top: headerSize.height + freeze.height,
+          width: freeze.width,
+          height: contentHeight,
+        },
+      });
+    }
+    if (freeze.row && freeze.col) {
+      panes.push({
+        rows: frozenRows,
+        cols: frozenCols,
+        clip: {
+          left: headerSize.width,
+          top: headerSize.height,
+          width: freeze.width,
+          height: freeze.height,
+        },
+      });
+    }
+    for (const pane of panes) {
+      ctx.save();
+      if (pane.clip) {
+        ctx.beginPath();
+        ctx.rect(
+          npx(pane.clip.left),
+          npx(pane.clip.top),
+          npx(pane.clip.width),
+          npx(pane.clip.height),
+        );
+        ctx.clip();
+      }
+      for (const rowIndex of pane.rows) {
+        for (const colIndex of pane.cols) {
+          const mergeCell = mergeCells.get(`${rowIndex}_${colIndex}`);
+          this.renderCell(rowIndex, colIndex, mergeCell, maxWidth, maxHeight);
+        }
+      }
+      ctx.restore();
+    }
+  }
+  private conditionalDecoration(row: number, col: number, cellInfo: { value: unknown }) {
+    const rules = this.eventData.conditionalFormats;
+    if (!rules?.length) return undefined;
+    const sheet = this.eventData.currentSheetInfo;
+    return resolveConditionalFormat(rules, { row, col, value: cellInfo.value }, (rule) => {
+      if (!this.statsCache.has(rule)) {
+        this.statsCache.set(
+          rule,
+          statsFromSheetData(rule, this.eventData.sheetData, sheet.sheetId, sheet),
+        );
+      }
+      return this.statsCache.get(rule);
+    });
+  }
+  /** Number of columns a center-across-selection cell spans: itself plus empty same-aligned cells. */
+  private centerAcrossSpan(row: number, col: number): number {
+    const sheet = this.eventData.currentSheetInfo;
+    let span = 1;
+    while (col + span < sheet.colCount) {
+      const next = this.eventData.sheetData[getWorksheetKey(sheet.sheetId, row, col + span)];
+      if (
+        !next ||
+        next.horizontalAlign !== EHorizontalAlign.CENTER_CONTINUOUS ||
+        (next.value !== '' && next.value !== undefined)
+      ) {
+        break;
+      }
+      span++;
+    }
+    return span;
   }
   private renderCell(
     row: number,
@@ -538,24 +824,52 @@ export default class OffScreenWorker implements WorkerMainView {
     const position = this.computeCellPosition(range);
     ctx.lineWidth = DEFAULT_LINE_WIDTH * 2;
     const theme = this.eventData.theme;
-    const size = renderCell(
-      ctx,
-      {
-        top: position.top,
-        left: position.left,
-        width: Math.min(cellSize.width, maxWidth),
-        height: Math.min(cellSize.height, maxHeight),
-      },
-      cellInfo,
-      Boolean(mergeCell),
-      theme,
-    );
+    let box = {
+      top: position.top,
+      left: position.left,
+      width: Math.min(cellSize.width, maxWidth),
+      height: Math.min(cellSize.height, maxHeight),
+    };
+    const decoration = this.conditionalDecoration(row, col, cellInfo);
+    let drawInfo: ModelCellType = decoration ? { ...cellInfo, ...decoration.style } : cellInfo;
+    let availableWidth = cellSize.width;
+    if (
+      !mergeCell &&
+      cellInfo.horizontalAlign === EHorizontalAlign.CENTER_CONTINUOUS &&
+      cellInfo.value !== ''
+    ) {
+      const span = this.centerAcrossSpan(row, col);
+      if (span > 1) {
+        // The fill stays on this cell; only the text is centered over the whole span.
+        if (drawInfo.fillColor) {
+          ctx.fillStyle = drawInfo.fillColor;
+          fillRect(ctx, box.left, box.top, box.width, box.height);
+        }
+        const spanSize = this.getCellSize({ ...range, colCount: span });
+        box = { ...box, width: Math.min(spanSize.width, maxWidth) };
+        availableWidth = spanSize.width;
+        drawInfo = { ...drawInfo, fillColor: undefined };
+      }
+    }
+    if (decoration?.bar && box.width > 0) {
+      const barWidth = Math.max(0, box.width - DEFAULT_LINE_WIDTH * 4) * decoration.bar.ratio;
+      ctx.fillStyle = decoration.bar.color;
+      fillRect(
+        ctx,
+        box.left + DEFAULT_LINE_WIDTH * 2,
+        box.top + DEFAULT_LINE_WIDTH * 2,
+        barWidth,
+        Math.max(0, box.height - DEFAULT_LINE_WIDTH * 4),
+      );
+    }
+    const size = renderCell(ctx, box, drawInfo, Boolean(mergeCell), theme, this.zoom);
     const height = Math.max(this.rowMap[row] ?? 0, size.height);
     const width = Math.max(this.colMap[col] ?? 0, size.width);
     if (height >= CELL_HEIGHT) {
       this.rowMap[row] = height;
     }
-    if (width >= CELL_WIDTH) {
+    // Columns only widen to fit overflowing content; a manually set width is kept otherwise.
+    if (width >= CELL_WIDTH && size.width > availableWidth) {
       this.colMap[col] = width;
     }
     const cellPosition = {
@@ -569,6 +883,21 @@ export default class OffScreenWorker implements WorkerMainView {
     renderBorderItem(ctx, cellPosition, cellInfo.borderBottom, 'bottom', theme);
     renderBorderItem(ctx, cellPosition, cellInfo.borderLeft, 'left', theme);
     renderBorderItem(ctx, cellPosition, cellInfo.borderRight, 'right', theme);
+    renderBorderItem(ctx, cellPosition, cellInfo.borderDiagonalUp, 'diagonalUp', theme);
+    renderBorderItem(ctx, cellPosition, cellInfo.borderDiagonalDown, 'diagonalDown', theme);
+    if (cellInfo.comment) {
+      const right = position.left + cellSize.width;
+      ctx.fillStyle = getThemeColor(
+        isCommentResolved(cellInfo.comment) ? 'commentResolvedColor' : 'commentMarkColor',
+        theme,
+      );
+      drawTriangle(
+        ctx,
+        [right - COMMENT_MARK_SIZE, position.top],
+        [right, position.top],
+        [right, position.top + COMMENT_MARK_SIZE],
+      );
+    }
   }
   private renderSelection(params: ContentParams): CanvasOverlayPosition {
     const range = this.eventData.range;

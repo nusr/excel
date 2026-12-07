@@ -1,10 +1,10 @@
 import { vi } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { chooseSelectOption, type, renderComponent } from './util';
 import { IController } from '../types';
 import './global.mock';
 import userEvent from '@testing-library/user-event';
-import { useCoreStore } from '../containers/store';
+import { getEditorStores } from '../containers/store';
 import { initFontFamilyList } from '../containers/canvas/isSupportFontFamily';
 
 vi.mock('../containers/canvas/isSupportFontFamily', async (importOriginal) => {
@@ -52,7 +52,7 @@ describe('Toolbar.test.ts', () => {
           ];
         },
       });
-      useCoreStore.getState().setFontFamilies(initFontFamilyList());
+      act(() => getEditorStores(controller).core.getState().setFontFamilies(initFontFamilyList()));
 
       await chooseSelectOption('toolbar-font-family', 'Get all the fonts installed locally');
 
@@ -68,12 +68,20 @@ describe('Toolbar.test.ts', () => {
           return [];
         },
       });
-      useCoreStore.getState().setFontFamilies(initFontFamilyList());
+      act(() => getEditorStores(controller).core.getState().setFontFamilies(initFontFamilyList()));
 
       await chooseSelectOption('toolbar-font-family', 'Get all the fonts installed locally');
 
       expect(await screen.findByTestId('toolbar-font-family')).not.toHaveTextContent(
         'Get all the fonts installed locally',
+      );
+      // Only the query entry goes away; the fonts that were already listed stay available.
+      await waitFor(() =>
+        expect(
+          getEditorStores(controller)
+            .core.getState()
+            .fontFamilies.map((item) => item.value),
+        ).toEqual(['simsun']),
       );
     });
   });
@@ -311,8 +319,6 @@ test('queryLocalFonts', async () => {
     },
   });
   localStorage.setItem('LOCAL_FONT_KEY', JSON.stringify(['serif']));
-  useCoreStore.getState().setFontFamilies(initFontFamilyList());
-
   await renderComponent();
 
   await chooseSelectOption('toolbar-font-family', 'serif');

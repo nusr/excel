@@ -20,6 +20,27 @@ describe('AxisSizes', () => {
     expect(sizes.sum(6, 6)).toBe(0);
   });
 
+  test('finds the entry containing an offset like a linear scan would', () => {
+    const sizes = new AxisSizes(10);
+    sizes.set(1, 0);
+    sizes.set(2, 0);
+    sizes.set(4, 35);
+    sizes.rebuild();
+    const count = 8;
+    const linear = (offset: number) => {
+      let index = 0;
+      let rest = offset;
+      while (rest > 0 && index < count - 1 && sizes.get(index) <= rest) {
+        rest -= sizes.get(index);
+        index++;
+      }
+      return index;
+    };
+    for (let offset = -5; offset <= 120; offset++) {
+      expect(sizes.indexAt(offset, count)).toBe(linear(offset));
+    }
+  });
+
   test('applies overrides after rebuild', () => {
     const sizes = new AxisSizes(10);
     sizes.set(1, 0);

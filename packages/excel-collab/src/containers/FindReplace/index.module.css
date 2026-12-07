@@ -1,0 +1,39 @@
+.panel {
+  position: absolute;
+  top: 112px;
+  right: 32px;
+  z-index: 5;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: var(--background-color);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.status {
+  margin-inline-start: auto;
+  font-size: 12px;
+  color: var(--content-color);
+}

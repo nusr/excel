@@ -1,12 +1,12 @@
 import { render, act, screen } from '@testing-library/react';
 import { Collaboration } from '../Collaboration';
-import { useUserInfo, StateContext, useCoreStore } from '../../store';
-import { initController } from '../../../controller';
+import { StateContext, getEditorStores } from '../../store';
+import { initHeadlessController } from '../../../controller/headless';
 import type { UserItem, IController } from '../../../types';
 import '@testing-library/jest-dom/vitest';
 
 function renderComponent() {
-  const controller = initController();
+  const controller = initHeadlessController();
   act(() => {
     render(
       <StateContext
@@ -19,7 +19,7 @@ function renderComponent() {
     );
     controller.addFirstSheet();
     controller.setCanvasSize({ top: 144, left: 0, width: 1300, height: 500 });
-    useCoreStore.setState({ currentSheetId: controller.getCurrentSheetId() });
+    getEditorStores(controller).core.setState({ currentSheetId: controller.getCurrentSheetId() });
   });
 
   return { controller };
@@ -34,7 +34,7 @@ describe('Collaboration Component', () => {
       const first = controller.getCurrentSheetId();
       const second = controller.addSheet()!.sheetId;
       controller.setCurrentSheetId(first);
-      useCoreStore.setState({ currentSheetId: first });
+      getEditorStores(controller).core.setState({ currentSheetId: first });
       const mockUsers: UserItem[] = [
         {
           clientId: 1,
@@ -45,7 +45,7 @@ describe('Collaboration Component', () => {
           range: { sheetId: second, col: 2, row: 2, rowCount: 1, colCount: 1 },
         },
       ];
-      useUserInfo.getState().setUsers(mockUsers);
+      getEditorStores(controller).user.getState().setUsers(mockUsers);
     });
   });
   it('should render presence on the first sheet', () => {
@@ -56,7 +56,7 @@ describe('Collaboration Component', () => {
   it('should render presence after changing sheets', () => {
     act(() => {
       controller.setCurrentSheetId(controller.getSheetList()[1].sheetId);
-      useCoreStore.setState({ currentSheetId: controller.getCurrentSheetId() });
+      getEditorStores(controller).core.setState({ currentSheetId: controller.getCurrentSheetId() });
     });
 
     expect(screen.queryByText('User 1')).toBeNull();

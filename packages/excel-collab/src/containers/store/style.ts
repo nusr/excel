@@ -1,14 +1,14 @@
 import { StyleType, EUnderLine, EHorizontalAlign, EVerticalAlign } from '../../types';
 import { DEFAULT_FONT_SIZE, DEFAULT_FORMAT_CODE } from '../../util';
 import { getThemeColor } from '../../theme';
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 
 export type StyleStoreType = Omit<StyleType, 'border'> & {
   isMergeCell: boolean;
   mergeType: string;
 };
 
-const cellData: StyleStoreType = {
+const createCellData = (): StyleStoreType => ({
   isBold: false,
   isItalic: false,
   isStrike: false,
@@ -21,10 +21,10 @@ const cellData: StyleStoreType = {
   verticalAlign: EVerticalAlign.TOP,
   horizontalAlign: EHorizontalAlign.LEFT,
   numberFormat: DEFAULT_FORMAT_CODE,
+  indent: 0,
+  textRotation: 0,
   isMergeCell: false,
   mergeType: '',
-};
+});
 
-export const useStyleStore = create<StyleStoreType>(() => ({
-  ...cellData,
-}));
+export const createStyleStore = () => createStore<StyleStoreType>(createCellData);

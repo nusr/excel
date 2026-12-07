@@ -1,7 +1,7 @@
 import { screen, fireEvent, render, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ExcelEditor, StateContext } from '../containers';
-import { initController } from '../controller';
+import { initHeadlessController } from '../controller/headless';
 
 export function type(content: string, isEnter = true) {
   fireEvent.click(screen.getByTestId('formula-editor-trigger'));
@@ -37,7 +37,7 @@ export function extractDataFromTransform(
 }
 
 export async function renderComponent() {
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addFirstSheet();
   act(() => {
     render(

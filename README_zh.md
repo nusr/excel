@@ -80,7 +80,7 @@ Excel-collab 是一个基于 Web 的电子表格应用程序，支持实时协�
 ### 主要特性
 
 - **实时协作**：多个用户可以同时编辑同一个电子表格，并具有冲突解决机制
-- **公式计算**：支持 Excel 风格公式、跨工作表引用及 FormulaJS 提供的函数
+- **公式计算**：支持 Excel 风格公式、跨工作表引用及 FormulaJS 提供的函数；编辑时以彩色框标记引用，并突出光标所在参数
 - **丰富格式设置**：字体、颜色、边框、对齐、数字格式等
 - **高性能**：使用 OffScreenCanvas 渲染和 Web Worker 公式计算
 - **文件兼容性**：支持导入/导出 XLSX、XLSM、XLAM、XLTM、XLTX 和 CSV
@@ -187,7 +187,14 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 更改文件名
 - [x] 撤销/重做
 - [x] 复制/剪切/粘贴
-- [x] 查找和替换
+- [x] 选择性粘贴（公式 / 值 / 格式 / 数字格式 / 边框除外 / 合并条件格式 / 链接 / 批注 / 验证 / 列宽，可与四则运算、跳过空单元、转置组合；跨编辑器 / 跨文档粘贴保留批注、验证与条件格式）
+- [x] 格式刷
+- [x] 向下 / 向右填充（Ctrl+D / Ctrl+R）
+- [x] 查找和替换（普通 / 通配符 / 正则 / 按格式查找与替换）
+- [x] 填充柄（数字、日期、星期 / 月份列表、公式）
+- [x] 序列对话框（等差 / 等比 / 日期，步长与终止值，预测趋势）
+- [x] 拖拽移动单元格区域
+- [x] 公式函数自动补全与参数提示
 
 ### 公式
 
@@ -206,29 +213,33 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 填充颜色
 - [x] 加粗/斜体/删除线/下划线
 - [x] 边框
-- [x] 文本对齐
+- [x] 文本对齐（左 / 中 / 右 / 两端 / 分散 / 填充 / 跨列居中）
+- [x] 缩进
+- [x] 文字旋转和竖排文字
 - [x] 文本换行
 - [x] 数字格式
 - [x] 日期/时间格式
 - [x] 自定义格式
+- [x] 条件格式（单元格值 / 色阶 / 数据条）
 
 ### 数据操作
 
 - [x] 自动筛选
-- [x] 排序
+- [x] 排序（单列 / 多列）
+- [x] 删除重复项（含扩展选定区域提示）
 - [x] 合并单元格
 - [x] 插入行/列
 - [x] 删除行/列
 - [x] 隐藏行/列
-- [x] 行高
-- [x] 列宽
-- [x] 冻结窗格
+- [x] 行高 / 列宽（对话框、拖拽表头、双击自动适配）
+- [x] 冻结窗格（分割线可拖拽）
+- [x] 缩放
 
 ### 可视化
 
 - [x] 图表
 - [x] 浮动图片
-- [x] 迷你图
+- [ ] 迷你图
 
 ### 工作表管理
 
@@ -237,14 +248,16 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 重命名工作表
 - [x] 隐藏/取消隐藏工作表
 - [x] 工作表颜色
+- [x] 复制 / 移动 / 拖拽排序工作表
+- [x] 保护工作表（可选密码，支持旧式与 SHA 哈希）
 
 ### 导入/导出
 
-- [x] 导入 XLSX
-- [x] 导出 XLSX、XLSM、XLAM、XLTM、XLTX
+- [x] 导入 XLSX（含数据验证、筛选条件、条件格式、图片）
+- [x] 导出 XLSX、XLSM、XLAM、XLTM、XLTX（含图表与图片）
 - [x] 导入 CSV
 - [x] 导出 CSV
-- [x] 导出 PDF
+- [ ] 导出 PDF
 
 ### 其他功能
 
@@ -252,8 +265,9 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 国际化 (i18n)
 - [x] 键盘快捷键
 - [x] 上下文菜单
-- [x] 数据验证
-- [x] 条件格式
+- [x] 数据验证（列表 / 整数 / 小数 / 日期 / 文本长度 / 自定义公式）
+- [x] 超链接（外部 / 内部）
+- [x] 批注线程（回复 / 编辑 / 删除 / 已解决 / @提及，在线实时与离线提醒）
 
 ## 性能优化
 
@@ -347,6 +361,50 @@ const unsubscribeRange = controller.on('rangeChange', (range) => {
 unsubscribeRender();
 unsubscribeRange();
 ```
+
+`renderChange` 会在所属事务提交之后触发一次，监听器读到的始终是最终的文档状态。
+
+### 嵌入到页面
+
+- **同页多个编辑器**：每个 `<Excel>` 拥有独立的选区、滚动位置、提示消息和撤销历史。在 React
+  之外可以通过 `getEditorStores(controller)` 访问某个编辑器的界面状态（例如
+  `getEditorStores(controller).core.getState()`）。
+- **键盘与剪贴板**：快捷键只在用户操作编辑器时生效，不会影响页面上你自己的输入框、
+  `contenteditable` 区域，也不会在用户点击页面其他位置后继续拦截按键。
+- **布局**：表格跟随容器尺寸变化，而不仅仅是窗口 resize。
+- **多语言**：英文随主包发布，其他语言按需加载；切换语言不再刷新页面。
+- **自行托管 Worker**（例如在严格的内容安全策略下）：基于 `excel-collab/worker` 构建 Worker，
+  并传给 `initController`。
+
+```ts
+// my-worker.ts
+import { expose } from 'comlink';
+import { workerMethod } from 'excel-collab/worker';
+expose(workerMethod);
+```
+
+```tsx
+import { ExcelEditor, StateContext, initController, Doc } from 'excel-collab';
+
+const controller = initController({
+  worker: new Worker(new URL('./my-worker.ts', import.meta.url), { type: 'module' }),
+  doc: new Doc(),
+});
+controller.addFirstSheet();
+
+<StateContext value={{ controller }}>
+  <ExcelEditor />
+</StateContext>;
+```
+
+### 从 0.1.x 升级
+
+- `workerMethod`、`getFunction`、`getCustomError` 移到了 `excel-collab/worker`。
+- `initController` 现在必须传入 `{ worker, doc }`。
+- `useCoreStore`、`useActiveCell`、`useScrollStore`、`useStyleStore`、`useUserInfo`
+  改为每个编辑器独立的 hook，必须在 `StateContext` 内调用；原来的静态 `getState` /
+  `setState` 请改用 `getEditorStores(controller)`。
+- 移除了 `isTestEnv`。
 
 ## 致谢
 

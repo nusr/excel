@@ -10,10 +10,10 @@ import {
   ROW_REG_EXP,
   isDigit,
   isAlpha,
-  getCustomError,
   ERROR_SET,
 } from '../util';
 import { TokenType } from '../types';
+import { getCustomError } from './functions';
 
 const emptyData = '';
 

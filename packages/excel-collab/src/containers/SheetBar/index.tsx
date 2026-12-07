@@ -8,6 +8,7 @@ import {
 import { SheetBarContextMenu } from './SheetBarContextMenu';
 import styles from './index.module.css';
 import { useCoreStore, useExcel } from '../../containers/store';
+import { useEditorRoot } from '../hooks';
 import { Button } from '../../component/Button';
 import { Menu as MenuIcon, Plus } from 'lucide-react';
 import { MenuTrigger, Menu, MenuItem } from '../../component/Menu';
@@ -16,6 +17,7 @@ import { TextField } from '../../component/TextField';
 export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren> = memo(
   ({ children }) => {
     const { controller } = useExcel();
+    const rootRef = useEditorRoot<HTMLDivElement>();
     const sheetList = useCoreStore((s) => s.sheetList);
     const realSheetList = useMemo(() => {
       return sheetList.filter((v) => !v.isHide);
@@ -35,28 +37,46 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
       setMenuPosition(pos);
       return false;
     }, []);
-    const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (event.key === 'Enter') {
-        const t = renameInputRef.current?.value ?? '';
-        setEditing(false);
-        if (!t) {
-          return;
+    const handleKeyDown = useCallback(
+      (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'Enter') {
+          const t = renameInputRef.current?.value ?? '';
+          setEditing(false);
+          if (!t) {
+            return;
+          }
+          controller.renameSheet(t);
         }
-        controller.renameSheet(t);
-      }
-    }, []);
+      },
+      [controller],
+    );
     const addSheet = useCallback(() => {
       controller.addSheet();
-    }, []);
+    }, [controller]);
     const hideMenu = useCallback(() => {
       setMenuPosition(DEFAULT_POSITION);
     }, []);
     const editSheetName = useCallback(() => {
       setEditing(true);
     }, []);
+    const dragSheetId = React.useRef('');
+    const handleDrop = useCallback(
+      (targetSheetId: string) => {
+        const sourceId = dragSheetId.current;
+        dragSheetId.current = '';
+        if (!sourceId || sourceId === targetSheetId) return;
+        const from = realSheetList.findIndex((v) => v.sheetId === sourceId);
+        const to = realSheetList.findIndex((v) => v.sheetId === targetSheetId);
+        if (from < 0 || to < 0) return;
+        // Dragging to the right drops after the target, to the left drops before it.
+        const before = from < to ? realSheetList[to + 1]?.sheetId : targetSheetId;
+        controller.moveSheet(sourceId, before);
+      },
+      [controller, realSheetList],
+    );
 
     return (
-      <div className={styles['sheet-bar-wrapper']} data-testid="sheet-bar">
+      <div className={styles['sheet-bar-wrapper']} data-testid="sheet-bar" ref={rootRef}>
         <MenuTrigger>
           <Button
             className={styles['menu-button']}
@@ -104,6 +124,22 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
                 key={item.sheetId}
                 className={cls}
                 style={style}
+                draggable={!showInput}
+                onDragStart={(event) => {
+                  dragSheetId.current = item.sheetId;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', item.name);
+                }}
+                onDragOver={(event) => {
+                  if (dragSheetId.current) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  handleDrop(item.sheetId);
+                }}
+                onDragEnd={() => {
+                  dragSheetId.current = '';
+                }}
                 onContextMenu={(event) => {
                   setEditing(false);
                   controller.setCurrentSheetId(item.sheetId);

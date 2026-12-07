@@ -2,7 +2,9 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import './global.mock';
 import { type, renderComponent } from './util';
-import { numberFormatOptionList } from '../containers/ToolBar/constant';
+import { getNumberFormatOptionList } from '../containers/ToolBar/constant';
+
+const numberFormatOptionList = getNumberFormatOptionList();
 
 describe('NumberFormat.test.tsx', () => {
   beforeEach(async () => {

@@ -1,10 +1,10 @@
 import { exportToCsv } from '../exportExcel';
-import { initController } from '../../../controller';
+import { initHeadlessController } from '../../../controller/headless';
 
 describe('exportToCsv.test.ts', () => {
   describe('exportToCsv', () => {
     test('quotes delimiters, quotes, newlines, and surrounding whitespace', () => {
-      const controller = initController();
+      const controller = initHeadlessController();
       controller.addSheet();
       controller.setCell(
         [['中文,标题', '第一行\n第二行', '他说"你好"', '尾部 ']],
@@ -15,7 +15,7 @@ describe('exportToCsv.test.ts', () => {
     });
 
     test('uses CRLF records and trims unused trailing rows and columns', () => {
-      const controller = initController();
+      const controller = initHeadlessController();
       controller.addSheet();
       controller.setCell(
         [
@@ -32,7 +32,7 @@ describe('exportToCsv.test.ts', () => {
     });
 
     test('prefixes formula-like text to prevent spreadsheet formula injection', () => {
-      const controller = initController();
+      const controller = initHeadlessController();
       controller.addSheet();
       controller.setCell(
         [['+SUM(A1:A2)', '-cmd', '@SUM(A1:A2)', '  =literal', -5]],

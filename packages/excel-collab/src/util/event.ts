@@ -1,5 +1,37 @@
 import type { IController, HitInfoResult } from '../types';
 
+function hitAxis(
+  offset: number,
+  header: number,
+  freezeCount: number,
+  freezeSize: number,
+  scrollStart: number,
+  count: number,
+  size: (index: number) => number,
+): { index: number; margin: number } | undefined {
+  let position = header;
+  let index = 0;
+  // Inside the header strip: report the first visible entry with a negative margin.
+  if (offset < header) {
+    return { index: freezeCount > 0 ? 0 : Math.max(scrollStart, 0), margin: offset - header };
+  }
+  if (offset < header + freezeSize) {
+    while (index < freezeCount && position + size(index) <= offset) {
+      position += size(index);
+      index++;
+    }
+    return index < freezeCount ? { index, margin: offset - position } : undefined;
+  }
+  position = header + freezeSize;
+  index = Math.max(scrollStart, freezeCount);
+  while (index < count && position + size(index) <= offset) {
+    position += size(index);
+    index++;
+  }
+  if (index >= count) return undefined;
+  return { index, margin: offset - position };
+}
+
 export function getHitInfo(
   controller: IController,
   x: number,
@@ -14,25 +46,27 @@ export function getHitInfo(
   }
   const scroll = controller.getScroll();
   const headerSize = controller.getHeaderSize();
-  let resultX = headerSize.width;
-  let resultY = headerSize.height;
-  let marginX = x - headerSize.width;
-  let marginY = y - headerSize.height;
-  let { row, col } = scroll;
-  while (col < sheetInfo.colCount && resultX + controller.getColWidth(col) <= x) {
-    const t = controller.getColWidth(col);
-    resultX += t;
-    marginX -= t;
-    col++;
-  }
-  while (row < sheetInfo.rowCount && resultY + controller.getRowHeight(row) <= y) {
-    const t = controller.getRowHeight(row);
-    resultY += t;
-    marginY -= t;
-    row++;
-  }
-  if (row >= sheetInfo.rowCount || col >= sheetInfo.colCount) {
+  const freeze = controller.getFreeze();
+  const colHit = hitAxis(
+    x,
+    headerSize.width,
+    freeze.col,
+    freeze.width,
+    scroll.col,
+    sheetInfo.colCount,
+    (col) => controller.getColWidth(col),
+  );
+  const rowHit = hitAxis(
+    y,
+    headerSize.height,
+    freeze.row,
+    freeze.height,
+    scroll.row,
+    sheetInfo.rowCount,
+    (row) => controller.getRowHeight(row),
+  );
+  if (!colHit || !rowHit) {
     return undefined;
   }
-  return { row, col, marginX, marginY };
+  return { row: rowHit.index, col: colHit.index, marginX: colHit.margin, marginY: rowHit.margin };
 }

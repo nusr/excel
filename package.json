@@ -31,7 +31,8 @@
     "e2e:ui": "npm run e2e -- --ui",
     "start:e2e": "lerna run start:e2e --scope=frontend",
     "check:dependencies": "check-dependency-version-consistency . --dep-type=dependencies,devDependencies",
-    "check:dts-deps": "node scripts/check-dts-deps.mjs packages/excel-collab"
+    "check:dts-deps": "node scripts/check-dts-deps.mjs packages/excel-collab",
+    "check:bundle": "node scripts/check-bundle.mjs packages/excel-collab"
   },
   "devDependencies": {
     "@codecov/vite-plugin": "^2.0.1",
@@ -53,6 +54,7 @@
     "husky": "^9.1.7",
     "jsdom": "^31.0.1",
     "lerna": "^10.1.3",
+    "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "pngjs": "^7.0.0",
@@ -63,6 +65,12 @@
     "vite": "^8.4.0",
     "vite-plugin-dts": "^5.1.2",
     "vitest": "5.1.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,mts,mjs}": [
+      "oxlint --fix",
+      "oxfmt"
+    ]
   },
   "packageManager": "yarn@1.22.22"
 }

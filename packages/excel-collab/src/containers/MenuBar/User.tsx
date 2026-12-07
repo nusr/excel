@@ -5,10 +5,11 @@ import { Wifi, WifiOff } from 'lucide-react';
 
 export const User = () => {
   const clientId = useUserInfo((s) => s.clientId);
+  const userName = useUserInfo((s) => s.userName);
 
   return (
     <div className={styles.user}>
-      <div>{`${i18n.t('user-name')} ${clientId}`}</div>
+      <div>{userName || `${i18n.t('user-name')} ${clientId}`}</div>
       {navigator.onLine ? <Wifi /> : <WifiOff />}
     </div>
   );

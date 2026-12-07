@@ -2,7 +2,7 @@ import { vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import MenuBar from '../MenuBar';
 import { StateContext } from '../store';
-import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import type { ModelJSON } from '../../types';
 import '../../__tests__/global.mock';
 
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 test('a slow previous import cannot replace a newer workbook', async () => {
-  const controller = initController();
+  const controller = initHeadlessController();
   const fromJSON = vi.spyOn(controller, 'fromJSON').mockImplementation(() => {});
   const first = deferred();
   const second = deferred();
@@ -54,7 +54,7 @@ test('a slow previous import cannot replace a newer workbook', async () => {
 });
 
 test('an import finishing after unmount cannot mutate the controller', async () => {
-  const controller = initController();
+  const controller = initHeadlessController();
   const fromJSON = vi.spyOn(controller, 'fromJSON').mockImplementation(() => {});
   const pending = deferred();
   importExcel.mockReturnValueOnce(pending.promise);

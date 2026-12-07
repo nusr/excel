@@ -5,7 +5,7 @@ import {
   EXPORT_FORMATS,
   type ExportExtension,
 } from '../exportExcel';
-import { initController } from '../../../controller';
+import { initHeadlessController } from '../../../controller/headless';
 
 const { mockSaveAs } = vi.hoisted(() => ({ mockSaveAs: vi.fn() }));
 vi.mock('../../../util', async (importOriginal) => {
@@ -17,7 +17,7 @@ vi.mock('../../../util', async (importOriginal) => {
 });
 
 function makeController() {
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addSheet();
   controller.setCell([['你好', 1]], [[{}, {}]], {
     row: 0,

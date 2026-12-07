@@ -3,6 +3,7 @@ import { applyUpdate, Doc, encodeStateAsUpdate, Map as YMap, Array as YArray } f
 import { Model } from '../Model';
 import { getMockHooks } from './util';
 import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import { hydrateDocument, SharedRoot, upgradeDocument } from '../../protocol';
 import type { IRange } from '../../types';
 
@@ -109,7 +110,7 @@ describe('collaboration protocol v3', () => {
   test.each([false, true])(
     'public controller first writes and second remote updates render without Awareness (%s)',
     async (reverse) => {
-      const left = initController();
+      const left = initHeadlessController();
       left.addFirstSheet();
       const hooks = getMockHooks();
       applyUpdate(hooks.doc, encodeStateAsUpdate(left.getHooks().doc));

@@ -1,4 +1,5 @@
-import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs';
+import { vi } from 'vitest';
+import { applyUpdate, Doc, encodeStateAsUpdate, UndoManager } from 'yjs';
 import { Model } from '../Model';
 import { getMockHooks } from './util';
 import { hydrateDocument, mergeCellKey, SharedRoot } from '../../protocol';
@@ -13,6 +14,46 @@ function setup() {
 }
 
 describe('model review regressions', () => {
+  test('bulk writes register undo scope once per transaction and stay undoable', () => {
+    const { model, range } = setup();
+    model.clearHistory();
+    const register = vi.spyOn(UndoManager.prototype, 'addToScope');
+    model.transaction(() => {
+      model.setWorksheet(
+        Array.from({ length: 50 }, (_, row) => ({ ...range, row, value: row + 1 })),
+      );
+    });
+    expect(register).toHaveBeenCalledTimes(1);
+    register.mockRestore();
+    expect(model.getCell({ ...range, row: 49 })?.value).toBe(50);
+    model.undo();
+    expect(model.getWorksheet()).toEqual([]);
+    model.redo();
+    expect(model.getCell({ ...range, row: 49 })?.value).toBe(50);
+  });
+
+  test('cells created by a remote peer are observed and undoable locally', () => {
+    const { model, range } = setup();
+    const remote = new Model({
+      ...getMockHooks(),
+      doc: (() => {
+        const doc = new Doc();
+        applyUpdate(doc, encodeStateAsUpdate(model.getRoot().doc));
+        return doc;
+      })(),
+    });
+    remote.transaction(() => remote.setCellValue('remote', range));
+    const changes: unknown[] = [];
+    model.on('modelChange', (event) => changes.push(event));
+    applyUpdate(model.getRoot().doc, encodeStateAsUpdate(remote.getRoot().doc));
+    expect(model.getCell(range)?.value).toBe('remote');
+    changes.length = 0;
+    model.transaction(() => model.setCellValue('local', range));
+    expect(changes.length).toBeGreaterThan(0);
+    model.undo();
+    expect(model.getCell(range)?.value).toBe('remote');
+  });
+
   test.each(['1', '1234', 'A B', "O'Brien", 'Sheet1'])(
     'legacy merges for %s survive hydration, rename, deduplication and unmerge',
     (name) => {

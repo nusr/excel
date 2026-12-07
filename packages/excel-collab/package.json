@@ -21,6 +21,9 @@
     "README.md",
     "package.json"
   ],
+  "sideEffects": [
+    "**/*.css"
+  ],
   "main": "./lib/index.umd.js",
   "module": "./lib/index.es.js",
   "types": "./lib/index.d.ts",
@@ -28,6 +31,9 @@
     "*": {
       "protocol": [
         "lib/protocol.d.ts"
+      ],
+      "worker": [
+        "lib/workerMethod.d.ts"
       ]
     }
   },
@@ -43,6 +49,11 @@
       "import": "./lib/protocol.mjs",
       "require": "./lib/protocol.cjs"
     },
+    "./worker": {
+      "types": "./lib/workerMethod.d.ts",
+      "import": "./lib/workerMethod.mjs",
+      "require": "./lib/workerMethod.cjs"
+    },
     "./style.css": "./lib/style.css",
     "./package.json": "./package.json"
   },
@@ -51,7 +62,7 @@
   },
   "scripts": {
     "type-check": "tsc",
-    "build": "vite build && vite build --config vite.umd.config.mts && vite build --config vite.protocol.config.mts",
+    "build": "vite build && vite build --config vite.umd.config.mts && vite build --config vite.protocol.config.mts && vite build --config vite.worker.config.mts",
     "test": "vitest run",
     "test:ci": "vitest run --reporter=default --reporter=junit --outputFile=test-report.junit.xml"
   },

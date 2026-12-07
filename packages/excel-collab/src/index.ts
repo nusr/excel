@@ -1,8 +1,6 @@
 import './style.css';
-export * from './components';
 export * from './containers';
-export { default as workerMethod } from './canvas/worker';
-export { initController } from './controller';
+export { initController } from './controller/init';
 export * from './util';
 export * from './types';
 export * from './editor';

@@ -11,14 +11,14 @@ import { Theme } from './Theme';
 import i18n from '../../i18n';
 import { I18N } from './I18N';
 import { saveAs } from '../../util';
-import { useExcel } from '../store';
+import { useExcel, useEditorStores } from '../store';
+import { useEditorRoot } from '../hooks';
 import { User } from './User';
 import { File } from './File';
 import { v4 } from 'uuid';
 import { MenuTrigger, SubmenuTrigger, Menu, MenuItem } from '../../component/Menu';
 import { Button } from '../../component/Button';
 import { FileTrigger } from '../../component/FileTrigger';
-import { queue } from '../../component/Toast';
 
 type Props = {
   leftChildren?: React.ReactNode;
@@ -28,6 +28,8 @@ type Props = {
 export const MenuBarContainer: React.FunctionComponent<Props> = memo(
   ({ leftChildren, rightChildren }) => {
     const { controller, provider } = useExcel();
+    const { toast: queue } = useEditorStores();
+    const rootRef = useEditorRoot<HTMLDivElement>();
     const [visible, setVisible] = useState(false);
     const importVersion = useRef(0);
     const importInput = useRef<HTMLInputElement>(null);
@@ -49,7 +51,7 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
           });
         }
       },
-      [controller],
+      [controller, queue],
     );
     const handleImportExcel = useCallback(
       async (files: FileList | null) => {
@@ -75,7 +77,7 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
           }
         }
       },
-      [controller],
+      [controller, queue],
     );
     const handleExportJSON = useCallback(() => {
       const blob = new Blob([JSON.stringify(controller.toJSON())], {
@@ -88,7 +90,7 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
       provider?.addDocument?.(docId);
     }, [provider]);
     return (
-      <div className={styles['menubar-container']} data-testid="menubar">
+      <div className={styles['menubar-container']} data-testid="menubar" ref={rootRef}>
         <div className={styles['menubar-menu']}>
           <File visible={visible} setVisible={setVisible} />
           <MenuTrigger data-testid="menubar-excel">

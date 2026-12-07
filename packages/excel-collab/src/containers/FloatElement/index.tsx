@@ -158,7 +158,7 @@ const FloatElementContainer: React.FunctionComponent<Props> = memo(
         toggleEvent('pointermove', handlePointerMove);
       }
       return [toggleEvents];
-    }, []);
+    }, [controller]);
 
     useEffect(() => toggleEvents, [toggleEvents]);
 
@@ -188,7 +188,7 @@ const FloatElementContainer: React.FunctionComponent<Props> = memo(
       setActiveUuid('');
       controller.setFloatElementUuid('');
       toggleEvents(false);
-    }, [toggleEvents]);
+    }, [toggleEvents, setActiveUuid, controller]);
     return (
       <Fragment>
         <div

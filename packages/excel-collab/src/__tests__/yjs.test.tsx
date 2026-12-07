@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { applyUpdate, encodeStateAsUpdate } from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
-import { initController } from '../controller';
+import { initHeadlessController } from '../controller/headless';
 import { StateContext, useCollaboration } from '../containers';
 import type { IController, ResponseFormulas } from '../types';
 import { getWorksheetKey, modelToChangeSet } from '../util';
@@ -11,7 +11,7 @@ import './global.mock';
 
 const controllers: IController[] = [];
 function controller(muteFormulas = true) {
-  const value = initController();
+  const value = initHeadlessController();
   controllers.push(value);
   if (muteFormulas) vi.spyOn(value.model, 'computeFormulas').mockResolvedValue(false);
   return value;

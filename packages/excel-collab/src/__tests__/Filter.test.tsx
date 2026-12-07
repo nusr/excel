@@ -2,7 +2,7 @@ import { screen, fireEvent, act, render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { IController } from '../types';
 import { renderComponent, chooseSelectOption } from './util';
-import { initController } from '../controller';
+import { initHeadlessController } from '../controller/headless';
 import { StateContext } from '../containers';
 import { FilterModal } from '../containers/canvas/modal/Filter';
 import { getFilterCriteria } from '../util';
@@ -54,7 +54,7 @@ describe('Excel filter panel', () => {
   const hide = vi.fn();
   beforeEach(() => {
     hide.mockClear();
-    controller = initController();
+    controller = initHeadlessController();
     controller.addFirstSheet();
     const range = {
       row: 0,

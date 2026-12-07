@@ -1,11 +1,11 @@
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 import { EHorizontalAlign, EMergeCellType, ModelCellType, IController } from '../../types';
 import { MERGE_CELL_LINE_BREAK } from '../../util';
 
 describe('mergeCell.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   describe('addMergeCell', () => {

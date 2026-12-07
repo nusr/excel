@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { initController } from '../../../controller';
+import { initHeadlessController } from '../../../controller/headless';
 
 const { init } = vi.hoisted(() => ({ init: vi.fn() }));
 vi.mock('excelize-wasm', () => ({ init }));
@@ -11,7 +11,7 @@ beforeEach(() => {
 
 test('importing the editor helpers and using CSV does not initialize WASM', async () => {
   const { importExcel, exportToCsv } = await import('../index');
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addSheet();
   expect(exportToCsv(controller)).toBe('');
   const model = await importExcel(new File(['hello,42'], 'data.csv'));

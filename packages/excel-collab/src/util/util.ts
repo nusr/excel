@@ -142,6 +142,7 @@ export function isMobile() {
 
 export const KEY_LIST: Array<keyof ModelJSON> = [
   'autoFilter',
+  'conditionalFormats',
   'currentSheetId',
   'customHeight',
   'customWidth',
@@ -156,10 +157,6 @@ export const KEY_LIST: Array<keyof ModelJSON> = [
 
 export function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export function isTestEnv(): boolean {
-  return process.env.NODE_ENV === 'test';
 }
 
 export function isMac() {

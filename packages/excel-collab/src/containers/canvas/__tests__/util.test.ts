@@ -1,5 +1,5 @@
 import { MainCanvas, scrollSheetToView } from '../../../canvas';
-import { initController } from '../../../controller';
+import { initHeadlessController } from '../../../controller/headless';
 import {
   EHorizontalAlign,
   EUnderLine,
@@ -9,13 +9,7 @@ import {
   type IRange,
 } from '../../../types';
 import { DEFAULT_FONT_SIZE, DEFAULT_FORMAT_CODE } from '../../../util';
-import {
-  useActiveCell,
-  useCoreStore,
-  useScrollStore,
-  useStyleStore,
-  useUserInfo,
-} from '../../store';
+import { getEditorStores, type EditorStores } from '../../store';
 import { initCanvas } from '../util';
 
 vi.mock('../../../canvas', async (importOriginal) => ({
@@ -32,6 +26,7 @@ vi.mock('../isSupportFontFamily', () => ({
 
 describe('canvas state synchronization', () => {
   let controller: IController;
+  let stores: EditorStores;
   let parent: HTMLDivElement;
   let canvas: HTMLCanvasElement;
   let cleanup: () => void;
@@ -64,15 +59,11 @@ describe('canvas state synchronization', () => {
   });
 
   beforeEach(() => {
-    useActiveCell.setState(useActiveCell.getInitialState(), true);
-    useCoreStore.setState(useCoreStore.getInitialState(), true);
-    useScrollStore.setState(useScrollStore.getInitialState(), true);
-    useStyleStore.setState(useStyleStore.getInitialState(), true);
-    useUserInfo.setState(useUserInfo.getInitialState(), true);
     vi.spyOn(MainCanvas.prototype, 'render').mockResolvedValue(undefined);
     vi.spyOn(MainCanvas.prototype, 'resize').mockImplementation(() => {});
-    controller = initController();
+    controller = initHeadlessController();
     controller.addFirstSheet();
+    stores = getEditorStores(controller);
     parent = document.createElement('div');
     canvas = document.createElement('canvas');
     parent.appendChild(canvas);
@@ -98,11 +89,11 @@ describe('canvas state synchronization', () => {
   test('measures the canvas before the initial UI projection', () => {
     cleanup = initCanvas(controller, canvas);
 
-    expect(useScrollStore.getState()).toMatchObject({
+    expect(stores.scroll.getState()).toMatchObject({
       canvasWidth: 300,
       canvasHeight: 200,
     });
-    expect(useCoreStore.getState()).toMatchObject({
+    expect(stores.core.getState()).toMatchObject({
       currentSheetId: controller.getCurrentSheetId(),
       sheetList: controller.getSheetList().map((sheet) => ({
         sheetId: sheet.sheetId,
@@ -111,7 +102,7 @@ describe('canvas state synchronization', () => {
         tabColor: sheet.tabColor || '',
       })),
     });
-    expect(useStyleStore.getState()).toMatchObject({
+    expect(stores.style.getState()).toMatchObject({
       fontFamily: 'Default font',
       horizontalAlign: EHorizontalAlign.LEFT,
       verticalAlign: EVerticalAlign.MIDDLE,
@@ -120,19 +111,19 @@ describe('canvas state synchronization', () => {
 
   test('updates the name box without resetting an in-progress edit', () => {
     cleanup = initCanvas(controller, canvas);
-    useActiveCell.setState({ value: 'draft', displayValue: 'draft' });
+    stores.activeCell.setState({ value: 'draft', displayValue: 'draft' });
 
     controller.setDefineName(range(), 'SelectedCell');
-    expect(useActiveCell.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({
       defineName: 'SelectedCell',
       value: 'draft',
       displayValue: 'draft',
     });
-    expect(useCoreStore.getState().defineNames).toEqual(['SelectedCell']);
+    expect(stores.core.getState().defineNames).toEqual(['SelectedCell']);
 
     controller.setDefineName(range(), 'RenamedCell');
-    expect(useActiveCell.getState().defineName).toBe('RenamedCell');
-    expect(useCoreStore.getState().defineNames).toEqual(['RenamedCell']);
+    expect(stores.activeCell.getState().defineName).toBe('RenamedCell');
+    expect(stores.core.getState().defineNames).toEqual(['RenamedCell']);
   });
 
   test('resets formatting when selecting an unstyled cell', () => {
@@ -156,11 +147,11 @@ describe('canvas state synchronization', () => {
       range(),
     );
     cleanup = initCanvas(controller, canvas);
-    expect(useStyleStore.getState().isBold).toBe(true);
+    expect(stores.style.getState().isBold).toBe(true);
 
     controller.setActiveRange(range(0, 1));
-    expect(useActiveCell.getState()).toMatchObject({ value: '', displayValue: '' });
-    expect(useStyleStore.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({ value: '', displayValue: '' });
+    expect(stores.style.getState()).toMatchObject({
       isBold: false,
       isItalic: false,
       isStrike: false,
@@ -181,17 +172,17 @@ describe('canvas state synchronization', () => {
   ])('preserves $value when projecting cell content', ({ value, text, align }) => {
     controller.setCell([[value]], [], range());
     cleanup = initCanvas(controller, canvas);
-    expect(useActiveCell.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({
       value: text,
       displayValue: text,
     });
-    expect(useStyleStore.getState().horizontalAlign).toBe(align);
+    expect(stores.style.getState().horizontalAlign).toBe(align);
   });
 
   test('keeps formula text instead of the calculated value', () => {
     controller.setWorksheet([{ ...range(), value: 3, formula: '=SUM(1,2)' }]);
     cleanup = initCanvas(controller, canvas);
-    expect(useActiveCell.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({
       value: '=SUM(1,2)',
       displayValue: '=SUM(1,2)',
     });
@@ -200,14 +191,14 @@ describe('canvas state synchronization', () => {
   test('refreshes cell geometry on row/column changes and scrolling without resetting edits', () => {
     controller.setActiveRange(range(2, 2));
     cleanup = initCanvas(controller, canvas);
-    useActiveCell.setState({ value: 'draft', displayValue: 'draft' });
+    stores.activeCell.setState({ value: 'draft', displayValue: 'draft' });
 
     controller.setRowHeight(0, 60);
     controller.setColWidth(0, 120);
     controller.setRowHeight(2, 77);
     controller.setColWidth(2, 155);
     const position = controller.computeCellPosition(range(2, 2));
-    expect(useActiveCell.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({
       top: position.top + 20,
       left: position.left + 10,
       height: 77,
@@ -226,13 +217,13 @@ describe('canvas state synchronization', () => {
     };
     controller.setScroll(scroll);
     const scrolled = controller.computeCellPosition(range(2, 2));
-    expect(useActiveCell.getState()).toMatchObject({
+    expect(stores.activeCell.getState()).toMatchObject({
       top: scrolled.top + 20,
       left: scrolled.left + 10,
       value: 'draft',
       displayValue: 'draft',
     });
-    expect(useScrollStore.getState()).toMatchObject(scroll);
+    expect(stores.scroll.getState()).toMatchObject(scroll);
   });
 
   test('projects scroll state even when only the current sheet changes', () => {
@@ -246,10 +237,10 @@ describe('canvas state synchronization', () => {
       scrollLeft: 15,
     };
     vi.spyOn(controller, 'getScroll').mockReturnValue(scroll);
-    useCoreStore.setState({ activeUuid: 'old-sheet-picture' });
+    stores.core.setState({ activeUuid: 'old-sheet-picture' });
     controller.emit('renderChange', { changeSet: new Set(['currentSheetId']) });
-    expect(useScrollStore.getState()).toMatchObject(scroll);
-    expect(useCoreStore.getState().activeUuid).toBe('');
+    expect(stores.scroll.getState()).toMatchObject(scroll);
+    expect(stores.core.getState().activeUuid).toBe('');
   });
 
   test.each([
@@ -276,24 +267,24 @@ describe('canvas state synchronization', () => {
       scrollLeft: 0,
     });
     cleanup = initCanvas(controller, canvas);
-    expect(useCoreStore.getState().drawings).toHaveLength(item.visible ? 1 : 0);
+    expect(stores.core.getState().drawings).toHaveLength(item.visible ? 1 : 0);
   });
 
   test('resizing refreshes scroll dimensions and drawing visibility', () => {
     vi.spyOn(controller, 'getDrawingList').mockReturnValue([drawing({ marginX: 400 })]);
     cleanup = initCanvas(controller, canvas);
-    expect(useCoreStore.getState().drawings).toHaveLength(0);
-    useActiveCell.setState({ value: 'draft', displayValue: 'draft' });
+    expect(stores.core.getState().drawings).toHaveLength(0);
+    stores.activeCell.setState({ value: 'draft', displayValue: 'draft' });
 
     width = 620;
     height = 420;
     window.dispatchEvent(new Event('resize'));
-    expect(useScrollStore.getState()).toMatchObject({
+    expect(stores.scroll.getState()).toMatchObject({
       canvasWidth: 600,
       canvasHeight: 400,
     });
-    expect(useCoreStore.getState().drawings).toHaveLength(1);
-    expect(useActiveCell.getState().value).toBe('draft');
+    expect(stores.core.getState().drawings).toHaveLength(1);
+    expect(stores.activeCell.getState().value).toBe('draft');
   });
 
   test('uses the chart source sheet row visibility and preserves empty column positions', () => {
@@ -321,7 +312,7 @@ describe('canvas state synchronization', () => {
       }),
     ]);
     cleanup = initCanvas(controller, canvas);
-    expect(useCoreStore.getState().drawings[0]).toMatchObject({
+    expect(stores.core.getState().drawings[0]).toMatchObject({
       labels: ['1', '2', '3'],
       datasets: [
         { label: 'Series1', data: [1, 0, 3] },
@@ -332,7 +323,7 @@ describe('canvas state synchronization', () => {
       ...range(0, 2),
       sheetId: sourceSheetId,
     });
-    expect(useCoreStore.getState().drawings[0].datasets[0].data).toEqual([1, 0, 9]);
+    expect(stores.core.getState().drawings[0].datasets[0].data).toEqual([1, 0, 9]);
   });
 
   test('does not notify subscribers when scalar state is unchanged', () => {
@@ -341,9 +332,9 @@ describe('canvas state synchronization', () => {
     const cellListener = vi.fn();
     const styleListener = vi.fn();
     const unsubscribers = [
-      useCoreStore.subscribe(coreListener),
-      useActiveCell.subscribe(cellListener),
-      useStyleStore.subscribe(styleListener),
+      stores.core.subscribe(coreListener),
+      stores.activeCell.subscribe(cellListener),
+      stores.style.subscribe(styleListener),
     ];
     try {
       controller.emit('renderChange', { changeSet: new Set(['antLine']) });

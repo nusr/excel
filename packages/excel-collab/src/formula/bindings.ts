@@ -336,3 +336,49 @@ export function renderFormulaReferences<A>(
   }
   return result;
 }
+
+/**
+ * Moves the relative references of a formula by the given offset, as when copying it to
+ * another cell. Absolute parts (`$A$1`) and whole-row/column anchors keep their axis.
+ */
+export function shiftFormulaReferences(
+  formula: string,
+  offset: { row: number; col: number },
+  options: Pick<BindFormulaOptions<IRange>, 'sheetId' | 'row' | 'col' | 'resolveSheet'>,
+): string {
+  if (!offset.row && !offset.col) return formula;
+  const binding = bindFormulaReferences(formula, {
+    ...options,
+    bindRange: (range) => ({ ...range }),
+  });
+  const shifted = new Map<IRange, IRange>();
+  for (const reference of binding.references) {
+    const { range, endpoints } = reference;
+    const first = endpoints[0];
+    const last = endpoints[endpoints.length - 1];
+    let row = range.row;
+    let endRow = range.row + Math.max(1, range.rowCount) - 1;
+    let col = range.col;
+    let endCol = range.col + Math.max(1, range.colCount) - 1;
+    if (range.rowCount > 0) {
+      if (!first.absoluteRow) row += offset.row;
+      if (!last.absoluteRow) endRow += offset.row;
+    }
+    if (range.colCount > 0) {
+      if (!first.absoluteCol) col += offset.col;
+      if (!last.absoluteCol) endCol += offset.col;
+    }
+    shifted.set(reference.anchor, {
+      sheetId: range.sheetId,
+      row,
+      col,
+      rowCount: range.rowCount > 0 ? endRow - row + 1 : 0,
+      colCount: range.colCount > 0 ? endCol - col + 1 : 0,
+    });
+  }
+  return renderFormulaReferences(binding, {
+    row: options.row + offset.row,
+    col: options.col + offset.col,
+    resolveRange: (anchor) => shifted.get(anchor) ?? anchor,
+  });
+}

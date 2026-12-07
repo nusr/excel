@@ -21,7 +21,7 @@ describe('Canvas.test.ts', () => {
         clientY: 200,
         clientX: 200,
       });
-      expect(screen.getAllByRole('menuitem')).toHaveLength(7);
+      expect(screen.getAllByRole('menuitem')).toHaveLength(23);
     });
   });
   describe('BottomBar', () => {

@@ -19,6 +19,12 @@ export const MAX_ADD_ROW_THRESHOLD = 200;
 export const DEFAULT_COL_COUNT = 30;
 export const DEFAULT_POSITION = -999;
 export const FILTER_RECT_SIZE = 16;
+export const FILL_HANDLE_SIZE = 6;
+export const MIN_ZOOM = 0.25;
+export const MAX_ZOOM = 4;
+export const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+export const COMMENT_MARK_SIZE = 6;
+export const CELL_META_KEYS = ['hyperlink', 'comment', 'validation'] as const;
 
 export const SHEET_ITEM_TEST_ID_PREFIX = '__sheet_item_';
 export const FORMULA_PREFIX = '=';
@@ -78,6 +84,7 @@ export const BORDER_TYPE_MAP: Record<BorderType, number> = {
   mediumDashed: DEFAULT_LINE_WIDTH * 2,
   mediumDashDot: DEFAULT_LINE_WIDTH * 2,
   mediumDashDotDot: DEFAULT_LINE_WIDTH * 2,
+  slantDashDot: DEFAULT_LINE_WIDTH,
   thick: DEFAULT_LINE_WIDTH * 4,
 };
 

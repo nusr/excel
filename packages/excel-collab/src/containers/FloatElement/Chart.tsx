@@ -91,11 +91,15 @@ function ChartComponent<
       }
       chartRef.current.update(updateMode);
     }
+    // renderChart is recreated on every render; a redraw uses the one from this render.
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [redraw, updateMode, data, options]);
 
   useEffect(() => {
     renderChart();
     return () => destroyChart();
+    // The chart is created once; later prop changes are applied by the effect above.
+    // oxlint-disable-next-line react/exhaustive-deps
   }, []);
 
   const renderChart = () => {

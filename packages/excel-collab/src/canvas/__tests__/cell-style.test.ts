@@ -1,11 +1,11 @@
-import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import { EUnderLine, IController, EVerticalAlign, EHorizontalAlign } from '../../types';
 import { compareScreenShot } from './util';
 
 describe('cell-style.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   afterEach(async () => {

@@ -57,6 +57,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);
   });
@@ -90,6 +91,7 @@ describe('model.test.ts', () => {
       },
       drawings: {},
       autoFilter: {},
+      conditionalFormats: {},
     };
     model.fromJSON(json);
     const result: ModelJSON = {
@@ -121,6 +123,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);
   });
@@ -138,6 +141,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);
   });

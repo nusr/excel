@@ -2,13 +2,13 @@ import { useRef, memo, useCallback, useEffect } from 'react';
 import { Button } from '../../component/Button';
 import { getImageSize, convertFileToTextOrBase64, toIRange } from '../../util';
 import i18n from '../../i18n';
-import { useExcel } from '../store';
+import { useExcel, useEditorStores } from '../store';
 import { v4 } from 'uuid';
-import { queue } from '../../component/Toast';
 import { FileTrigger } from 'react-aria-components/FileTrigger';
 
 export const InsertFloatingPicture = memo(() => {
   const { controller, provider } = useExcel();
+  const { toast: queue } = useEditorStores();
   const ref = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   useEffect(
@@ -79,7 +79,7 @@ export const InsertFloatingPicture = memo(() => {
         clearUpdate();
       }
     },
-    [provider, controller],
+    [provider, controller, queue],
   );
   return (
     <FileTrigger
@@ -116,7 +116,7 @@ export const InsertChart = memo(() => {
       marginX: 0,
       marginY: 0,
     });
-  }, []);
+  }, [controller]);
 
   return (
     <Button data-testid="toolbar-chart" onPress={handleClick} aria-label="Chart">

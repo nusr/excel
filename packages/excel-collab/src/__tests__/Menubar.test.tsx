@@ -1,9 +1,10 @@
 import { ExcelEditor, StateContext } from '../containers';
-import { screen, render, fireEvent, act, within } from '@testing-library/react';
+import { screen, render, fireEvent, act, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import './global.mock';
 import { renderComponent } from './util';
-import { initController } from '../controller';
+import { initHeadlessController } from '../controller/headless';
+import i18n from '../i18n';
 
 type MatchMediaFun = (data: { matches: boolean }) => void;
 
@@ -58,7 +59,7 @@ describe('Menubar.test.ts', () => {
 
 test('change i18n', async () => {
   const user = userEvent.setup();
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addFirstSheet();
   act(() => {
     render(
@@ -71,10 +72,22 @@ test('change i18n', async () => {
       </StateContext>,
     );
   });
-  const languageSelect = screen.getByTestId('menubar-i18n-select');
-  await user.click(within(languageSelect).getByRole('button'));
-  await user.click(await screen.findByRole('option', { name: 'zh-CN' }));
-  expect(within(languageSelect).getByRole('button')).toHaveTextContent('zh-CN');
+  act(() => controller.setCellValue('kept', controller.getActiveRange().range));
+  expect(screen.getByTestId('menubar-excel-trigger')).toHaveTextContent('File');
+  try {
+    await user.click(within(screen.getByTestId('menubar-i18n-select')).getByRole('button'));
+    await user.click(await screen.findByRole('option', { name: 'zh-CN' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('menubar-excel-trigger')).toHaveTextContent('文件'),
+    );
+    expect(within(screen.getByTestId('menubar-i18n-select')).getByRole('button')).toHaveTextContent(
+      'zh-CN',
+    );
+    expect(screen.getByTestId('formula-editor-trigger')).toHaveTextContent('kept');
+  } finally {
+    await act(() => i18n.changeLanguage('en-US'));
+    localStorage.removeItem('excel-language');
+  }
 });
 
 describe('change theme', () => {

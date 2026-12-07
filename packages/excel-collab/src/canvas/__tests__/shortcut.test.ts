@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import { handleTabClick, scrollBar, computeScrollRowAndCol } from '../shortcut';
 import { IController } from '../../types';
+import { initHeadlessController } from '../../controller/headless';
 
 describe('shortcut.test.ts', () => {
   describe('handleTabClick', () => {
@@ -22,6 +23,7 @@ describe('shortcut.test.ts', () => {
           getCanvasSize: () => ({ width: 400, height: 400 }),
           getCurrentSheetId: () => 'sheet',
           getSheetInfo: () => ({ rowCount: 1, colCount: 1 }),
+          getFreeze: () => ({ row: 0, col: 0, width: 0, height: 0 }),
           setScroll: vi.fn(),
         } as unknown as IController;
         scrollBar(controller, 50, 50);
@@ -36,19 +38,33 @@ describe('shortcut.test.ts', () => {
       },
     );
     test('scroll coordinates stay within the sheet when trailing rows and columns are hidden', () => {
-      const controller = {
-        getScroll: () => ({ left: 0, top: 0, row: 0, col: 0 }),
-        getCurrentSheetId: () => 'sheet',
-        getSheetInfo: () => ({ rowCount: 2, colCount: 3 }),
-        getRowHeight: vi.fn(() => 0),
-        getColWidth: vi.fn(() => 0),
-      } as unknown as IController;
+      const controller = initHeadlessController();
+      controller.addFirstSheet();
+      const { rowCount, colCount } = controller.getSheetInfo()!;
+      controller.hideRow(0, rowCount);
+      controller.hideCol(0, colCount);
       expect(computeScrollRowAndCol(controller, 200, 200)).toEqual({
-        row: 1,
-        col: 2,
+        row: rowCount - 1,
+        col: colCount - 1,
       });
-      expect(controller.getRowHeight).toHaveBeenCalledTimes(1);
-      expect(controller.getColWidth).toHaveBeenCalledTimes(2);
+      controller.destroy();
+    });
+    test('scroll coordinates skip filtered and resized rows', () => {
+      const controller = initHeadlessController();
+      controller.addFirstSheet();
+      controller.setRowHeight(1, 100);
+      controller.hideRow(3, 2);
+      const expected = (top: number) => {
+        let row = 0;
+        let rest = top;
+        while (rest > 0 && controller.getRowHeight(row) <= rest)
+          rest -= controller.getRowHeight(row++);
+        return row;
+      };
+      for (const top of [1, 21, 22, 121, 122, 144, 145, 500]) {
+        expect(computeScrollRowAndCol(controller, 0, top).row).toBe(expected(top));
+      }
+      controller.destroy();
     });
   });
 });

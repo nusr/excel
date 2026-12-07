@@ -98,7 +98,8 @@ export class Workbook implements IWorkbook {
           order.delete(length, order.length - length);
         }
       }
-      sheetInfo.set(key, data[key]);
+      if (data[key] === undefined) sheetInfo.delete(key);
+      else sheetInfo.set(key, data[key]);
     }
   }
   getSheetList(): WorksheetType[] {
@@ -157,6 +158,16 @@ export class Workbook implements IWorkbook {
       return;
     }
     this.updateSheetInfo({ name: sheetName }, id);
+  }
+  moveSheet(sheetId: string, beforeSheetId?: string): void {
+    const list = this.getSheetList();
+    const moved = list.find((sheet) => sheet.sheetId === sheetId);
+    if (!moved || sheetId === beforeSheetId) return;
+    const rest = list.filter((sheet) => sheet.sheetId !== sheetId);
+    const index = beforeSheetId ? rest.findIndex((sheet) => sheet.sheetId === beforeSheetId) : -1;
+    if (beforeSheetId && index < 0) return;
+    rest.splice(index < 0 ? rest.length : index, 0, moved);
+    rest.forEach((sheet, sort) => this.updateSheetInfo({ sort }, sheet.sheetId));
   }
   getSheetInfo(id?: string): WorksheetType | undefined {
     const sheetId = id || this.getCurrentSheetId();

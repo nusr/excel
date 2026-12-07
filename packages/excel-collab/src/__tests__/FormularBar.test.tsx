@@ -21,9 +21,14 @@ describe('FormulaBar.test.tsx', () => {
       fireEvent.change(screen.getByTestId('formula-bar-name-input'), {
         target: { value: "'Mixed Case'!C3" },
       });
-      fireEvent.keyDown(screen.getByTestId('formula-bar-name-input'), { key: 'Enter' });
+      fireEvent.keyDown(screen.getByTestId('formula-bar-name-input'), {
+        key: 'Enter',
+      });
       expect(controller.getCurrentSheetId()).toBe(target);
-      expect(controller.getActiveRange().range).toMatchObject({ row: 2, col: 2 });
+      expect(controller.getActiveRange().range).toMatchObject({
+        row: 2,
+        col: 2,
+      });
     });
     test('normal', () => {
       expect(screen.getByTestId('formula-bar-name-input')).toHaveValue('A1');
@@ -104,6 +109,14 @@ describe('FormulaBar.test.tsx', () => {
     });
   });
   describe('formula editor', () => {
+    test('highlights referenced cells while editing a formula', () => {
+      fireEvent.click(screen.getByTestId('formula-editor-trigger'));
+      fireEvent.change(screen.getByTestId('formula-editor'), {
+        target: { value: '=SUM(A1:B2)' },
+      });
+      expect(screen.getAllByTestId('formula-reference')).toHaveLength(1);
+      expect(screen.getByTestId('formula-reference')).toHaveTextContent('A1:B2');
+    });
     test('enter', async () => {
       type('3');
       expect(screen.getByTestId('formula-editor-trigger')).toHaveTextContent('3');

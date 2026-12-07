@@ -17,12 +17,13 @@ export class AxisSizes {
     defaultSize: number,
     items: Record<string, CustomItem> | undefined,
     sheetId: string,
+    zoom = 1,
   ): AxisSizes {
-    const result = new AxisSizes(defaultSize);
+    const result = new AxisSizes(defaultSize * zoom);
     for (const [key, item] of Object.entries(items ?? {})) {
       const { sheetId: id, rowOrCol } = widthOrHeightKeyToData(key);
       if (id !== sheetId || rowOrCol < 0 || !item) continue;
-      result.sizes.set(rowOrCol, item.isHide ? 0 : item.len);
+      result.sizes.set(rowOrCol, item.isHide ? 0 : item.len * zoom);
     }
     result.rebuild();
     return result;
@@ -51,6 +52,23 @@ export class AxisSizes {
   sum(start: number, end: number): number {
     if (end <= start) return 0;
     return (end - start) * this.defaultSize + this.deltaBefore(end) - this.deltaBefore(start);
+  }
+
+  /**
+   * Index of the entry containing `offset` among the first `count` entries, clamped to the
+   * last one. Zero-sized entries that end exactly at `offset` are skipped.
+   */
+  indexAt(offset: number, count: number): number {
+    if (offset <= 0 || count <= 0) return 0;
+    let low = 0;
+    let high = count;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (this.sum(0, mid) < offset) low = mid + 1;
+      else high = mid;
+    }
+    const index = this.sum(0, low) === offset ? low : low - 1;
+    return Math.min(index, count - 1);
   }
 
   private deltaBefore(index: number): number {

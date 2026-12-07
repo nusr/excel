@@ -99,7 +99,7 @@ describe('SheetBar.test.ts', () => {
       });
       expect(
         within(screen.getByTestId('sheet-bar-context-menu')).getAllByRole('menuitem'),
-      ).toHaveLength(6);
+      ).toHaveLength(10);
     });
     test('hide sheet', async () => {
       fireEvent.contextMenu(screen.getByTestId('sheet-bar-active-item'), {

@@ -76,17 +76,20 @@ export const DefineName: React.FunctionComponent<Props> = memo(({ displayName, d
         }
       }
     },
-    [displayName],
+    [displayName, controller],
   );
   const handleChange = useCallback((nextValue: string) => setValue(nextValue), []);
-  const handleSelect = useCallback((value: string) => {
-    setSelected(value);
-    const range = controller.checkDefineName(value);
-    if (!range) {
-      return;
-    }
-    scrollToView(controller, range!);
-  }, []);
+  const handleSelect = useCallback(
+    (value: string) => {
+      setSelected(value);
+      const range = controller.checkDefineName(value);
+      if (!range) {
+        return;
+      }
+      scrollToView(controller, range!);
+    },
+    [controller],
+  );
   return (
     <div data-testid="formula-bar-name" className={styles['defined-name-select']}>
       <TextField

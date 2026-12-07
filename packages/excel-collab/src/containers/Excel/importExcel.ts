@@ -1,5 +1,5 @@
-import type { NewFile } from 'excelize-wasm';
-import type { ModelJSON, ModelCellType } from '../../types';
+import type { NewFile, DataValidation } from 'excelize-wasm';
+import type { ModelJSON, ModelCellType, DataValidationItem, ValidationOperator } from '../../types';
 import {
   getWorksheetKey,
   getCustomWidthOrHeightKey,
@@ -13,12 +13,20 @@ import {
 } from '../../util';
 import { loadExcelize, checkExcelize, type Excelize } from './excelize';
 import { fromExcelizeStyle } from './excelizeStyle';
+import {
+  readSheetExtras,
+  parseAutoFilter,
+  parseConditionalFormats,
+  parseProtectionPassword,
+} from './sheetXml';
+import { v4 } from 'uuid';
 
 type ExcelInput = File | Blob | ArrayBuffer | Uint8Array | ArrayLike<number>;
 
 const DEFAULT_COL_COUNT = 200;
 
 export const IMPORT_ACCEPT = '.xlsx,.xlsm,.xlam,.xltm,.xltx,.csv';
+const FILTER_DATABASE_NAME = '_xlnm._filterdatabase';
 
 function emptyModel(): ModelJSON {
   return {
@@ -32,6 +40,7 @@ function emptyModel(): ModelJSON {
     rangeMap: {},
     worksheets: {},
     autoFilter: {},
+    conditionalFormats: {},
     scroll: {},
   };
 }
@@ -73,7 +82,16 @@ function readCell(
     : checkExcelize(file.GetCellValue(sheet, axis, { RawCellValue: true })).value;
   const formula = mergedFollower ? '' : checkExcelize(file.GetCellFormula(sheet, axis)).formula;
   const styleId = checkExcelize(file.GetCellStyle(sheet, axis)).style;
-  if (raw === '' && !formula && !styleId) return undefined;
+  const link = checkExcelize(file.GetCellHyperLink(sheet, axis));
+  const hyperlink =
+    link.ok && link.location
+      ? {
+          hyperlink: /^[a-z][a-z0-9+.-]*:/i.test(link.location)
+            ? link.location
+            : `#${link.location}`,
+        }
+      : {};
+  if (raw === '' && !formula && !styleId && !link.ok) return undefined;
   const type = checkExcelize(file.GetCellType(sheet, axis)).cellType;
   let value: ModelCellType['value'] = raw;
   if (type === api.CellTypeBool) value = raw === '1' || raw.toLowerCase() === 'true';
@@ -89,14 +107,55 @@ function readCell(
   }
   return {
     value,
+    ...hyperlink,
     ...(styleId ? fromExcelizeStyle(checkExcelize(file.GetStyle(styleId)).style) : {}),
     ...(formula
-      ? { formula: formula.startsWith(FORMULA_PREFIX) ? formula : FORMULA_PREFIX + formula }
+      ? {
+          formula: formula.startsWith(FORMULA_PREFIX) ? formula : FORMULA_PREFIX + formula,
+        }
       : {}),
   };
 }
 
-export function convertWorkbookToModel(file: NewFile, api: Excelize): ModelJSON {
+type SheetExtras = ReturnType<typeof readSheetExtras>;
+
+const VALIDATION_TYPES = new Set(['whole', 'decimal', 'date', 'textLength']);
+const VALIDATION_OPERATORS = new Set([
+  'between',
+  'notBetween',
+  'equal',
+  'notEqual',
+  'greaterThan',
+  'lessThan',
+  'greaterThanOrEqual',
+  'lessThanOrEqual',
+]);
+
+function toValidationItem(validation: DataValidation): DataValidationItem | undefined {
+  const formula1 = validation.Formula1?.trim() ?? '';
+  if (validation.Type === 'list') {
+    return { type: 'list', source: formula1.replace(/^"(.*)"$/s, '$1') };
+  }
+  if (validation.Type === 'custom') return { type: 'custom', formula: `=${formula1}` };
+  if (VALIDATION_TYPES.has(validation.Type ?? '')) {
+    const operator: ValidationOperator = VALIDATION_OPERATORS.has(validation.Operator ?? '')
+      ? (validation.Operator as ValidationOperator)
+      : 'between';
+    return {
+      type: validation.Type as 'whole' | 'decimal' | 'date' | 'textLength',
+      operator,
+      value1: formula1,
+      ...(validation.Formula2 ? { value2: validation.Formula2.trim() } : {}),
+    };
+  }
+  return undefined;
+}
+
+export function convertWorkbookToModel(
+  file: NewFile,
+  api: Excelize,
+  extras?: SheetExtras,
+): ModelJSON {
   checkExcelize(file);
   const result = emptyModel();
   const names = file.GetSheetList().list;
@@ -113,7 +172,12 @@ export function convertWorkbookToModel(file: NewFile, api: Excelize): ModelJSON 
       Math.max(DEFAULT_COL_COUNT, end.col + 1),
     );
     const merges = checkExcelize(file.GetMergeCells(name, true)).mergeCells;
-    const mergedRanges: Array<{ row: number; col: number; endRow: number; endCol: number }> = [];
+    const mergedRanges: Array<{
+      row: number;
+      col: number;
+      endRow: number;
+      endCol: number;
+    }> = [];
     for (const merge of merges) {
       const start = coordinates(merge.GetStartAxis());
       const finish = coordinates(merge.GetEndAxis());
@@ -162,6 +226,112 @@ export function convertWorkbookToModel(file: NewFile, api: Excelize): ModelJSON 
         if (cell) result.worksheets[getWorksheetKey(sheetId, row, col)] = cell;
       }
     }
+    for (const comment of checkExcelize(file.GetComments(name)).comments ?? []) {
+      const text = comment.Text || comment.Paragraph?.map((run) => run.Text ?? '').join('') || '';
+      if (!comment.Cell || !text) continue;
+      const { row, col } = coordinates(comment.Cell);
+      if (row >= rowCount || col >= colCount) continue;
+      const key = getWorksheetKey(sheetId, row, col);
+      result.worksheets[key] = {
+        ...(result.worksheets[key] ?? { value: '' }),
+        comment: text,
+      };
+    }
+    // The wasm binding returns `dataValidations` although its typings say `dataValidation`.
+    const validations = checkExcelize(file.GetDataValidations(name)) as {
+      dataValidation?: DataValidation[];
+      dataValidations?: DataValidation[];
+    };
+    for (const validation of validations.dataValidations ?? validations.dataValidation ?? []) {
+      if (!validation.Sqref || !validation.Formula1) continue;
+      const item = toValidationItem(validation);
+      if (!item) continue;
+      for (const ref of validation.Sqref.split(/\s+/)) {
+        const range = parseReference(ref);
+        if (!range) continue;
+        const endRow = Math.min(range.row + Math.max(1, range.rowCount), rowCount);
+        const endCol = Math.min(range.col + Math.max(1, range.colCount), colCount);
+        for (let row = range.row; row < endRow; row++) {
+          for (let col = range.col; col < endCol; col++) {
+            const key = getWorksheetKey(sheetId, row, col);
+            result.worksheets[key] = {
+              ...(result.worksheets[key] ?? { value: '' }),
+              validation: item,
+            };
+          }
+        }
+      }
+    }
+    const panes = checkExcelize(file.GetPanes(name)).panes;
+    if (panes?.Freeze) {
+      const sheet = result.workbook[sheetId];
+      if (panes.YSplit) sheet.freezeRow = Math.min(panes.YSplit, rowCount - 1);
+      if (panes.XSplit) sheet.freezeCol = Math.min(panes.XSplit, colCount - 1);
+    }
+    const protection = file.GetSheetProtection(name);
+    if (!protection.error && protection.opts && Object.keys(protection.opts).length > 0) {
+      result.workbook[sheetId].isProtected = true;
+    }
+    for (const cell of checkExcelize(file.GetPictureCells(name)).cells ?? []) {
+      const { row, col } = coordinates(cell);
+      for (const picture of checkExcelize(file.GetPictures(name, cell)).pictures ?? []) {
+        if (!picture.File?.length) continue;
+        const ext = picture.Extension.replace(/^\./, '').toLowerCase() || 'png';
+        const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+        const bytes = picture.File;
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        const uuid = v4();
+        result.drawings[uuid] = {
+          uuid,
+          title: picture.Format?.Name || cell,
+          type: 'floating-picture',
+          sheetId,
+          fromRow: row,
+          fromCol: col,
+          marginX: picture.Format?.OffsetX ?? 0,
+          marginY: picture.Format?.OffsetY ?? 0,
+          // Pixel sizes are not exposed; the viewer resizes the image once it is decoded.
+          width: 0,
+          height: 0,
+          originWidth: 0,
+          originHeight: 0,
+          imageSrc: `data:${mime};base64,${btoa(binary)}`,
+        };
+      }
+    }
+    for (const drawing of extras?.charts(name, sheetId, nameToId) ?? []) {
+      const uuid = v4();
+      result.drawings[uuid] = { ...drawing, uuid };
+    }
+    const sheetXml = extras?.sheet(name);
+    if (extras && sheetXml) {
+      const filter = parseAutoFilter(sheetXml);
+      if (filter) {
+        const range = parseReference(filter.ref)?.toIRange();
+        if (range && (range.rowCount > 1 || range.colCount > 1)) {
+          const filters = Object.fromEntries(
+            Object.entries(filter.filters).map(([col, value]) => [
+              String(range.col + Number(col)),
+              value,
+            ]),
+          );
+          result.autoFilter[sheetId] = {
+            range: { ...range, sheetId },
+            ...(Object.keys(filters).length ? { filters } : {}),
+          };
+        }
+      }
+      for (const rule of parseConditionalFormats(sheetXml, extras.dxfs, sheetId)) {
+        result.conditionalFormats[rule.id] = rule;
+      }
+      const hash = parseProtectionPassword(sheetXml);
+      if (hash && result.workbook[sheetId].isProtected) {
+        result.workbook[sheetId].protectionHash = hash;
+      }
+    }
     for (let col = 0; col < colCount; col++) {
       const column = intToColumnName(col);
       const width = checkExcelize(file.GetColWidth(name, column)).width;
@@ -179,7 +349,21 @@ export function convertWorkbookToModel(file: NewFile, api: Excelize): ModelJSON 
   for (const item of checkExcelize(file.GetDefinedName()).definedNames) {
     if (!item.Name || !item.RefersTo) continue;
     const range = parseReference(item.RefersTo.replace(/^=/, ''), (name) => nameToId[name] || '');
-    if (range) result.definedNames[item.Name.toLowerCase()] = range.toIRange();
+    if (!range) continue;
+    // Excel stores each sheet's AutoFilter range as the built-in _FilterDatabase name.
+    if (item.Name.toLowerCase() === FILTER_DATABASE_NAME) {
+      const filterRange = range.toIRange();
+      if (
+        filterRange.sheetId &&
+        !result.autoFilter[filterRange.sheetId] &&
+        (filterRange.rowCount > 1 || filterRange.colCount > 1)
+      ) {
+        result.autoFilter[filterRange.sheetId] = { range: filterRange };
+      }
+      continue;
+    }
+    if (item.Name.toLowerCase().startsWith('_xlnm.')) continue;
+    result.definedNames[item.Name.toLowerCase()] = range.toIRange();
   }
   return result;
 }
@@ -254,5 +438,12 @@ export async function importExcel(file: ExcelInput): Promise<ModelJSON> {
   }
   const bytes = await toUint8Array(file);
   const api = await loadExcelize();
-  return convertWorkbookToModel(checkExcelize(api.OpenReader(bytes)), api);
+  let extras: SheetExtras | undefined;
+  try {
+    extras = readSheetExtras(bytes);
+  } catch {
+    // Criteria and conditional formats are optional; a damaged package still imports.
+    extras = undefined;
+  }
+  return convertWorkbookToModel(checkExcelize(api.OpenReader(bytes)), api, extras);
 }

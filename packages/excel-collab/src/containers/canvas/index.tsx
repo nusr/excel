@@ -1,14 +1,15 @@
 import React, { useRef, useEffect, Fragment, useState, memo, useCallback } from 'react';
 import type { IController, EventData, ModalValue } from '../../types';
-import { getHitInfo, DEFAULT_POSITION } from '../../util';
+import { getHitInfo, DEFAULT_POSITION, commentText } from '../../util';
 import styles from './index.module.css';
-import { useCoreStore, useExcel } from '../../containers/store';
+import { useCoreStore, useEditorStores, useExcel } from '../../containers/store';
+import { useEditorRoot } from '../hooks';
 import { ScrollBar } from './ScrollBar';
 import { ContextMenu } from './ContextMenu';
 import { initCanvas } from './util';
 import { BottomBar } from './BottomBar';
 import FloatElementContainer from '../FloatElement';
-import handlerList from './event';
+import { createHandlers } from './event';
 import Modal from './modal';
 import { Collaboration } from './Collaboration';
 import { MyToastRegion } from '../../component/Toast';
@@ -35,11 +36,15 @@ function getEventData(
 
 export const CanvasContainer = memo(() => {
   const { controller } = useExcel();
+  const { toast } = useEditorStores();
+  const rootRef = useEditorRoot<HTMLDivElement>();
   const canvasIdentity = useRef({ controller, key: 0 });
   if (canvasIdentity.current.controller !== controller) {
     canvasIdentity.current = { controller, key: canvasIdentity.current.key + 1 };
   }
+  const [handlerList] = useState(createHandlers);
   const [modalState, setModalState] = useState<ModalValue | null>(null);
+  const [tooltip, setTooltip] = useState<{ text: string; top: number; left: number } | null>(null);
   const activeUuid = useCoreStore((s) => s.activeUuid);
   const floatElementList = useCoreStore((s) => s.drawings);
   const [menuPosition, setMenuPosition] = useState({
@@ -61,6 +66,8 @@ export const CanvasContainer = memo(() => {
       left: event.clientX,
     });
   }, []);
+  // Stable identity: the filter modal subscribes to the controller in an effect that depends on it.
+  const hideModal = useCallback(() => setModalState(null), []);
   const hideContextMenu = () => {
     setMenuPosition({
       top: DEFAULT_POSITION,
@@ -71,8 +78,25 @@ export const CanvasContainer = memo(() => {
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       /* jscpd:ignore-start */
       if (event.buttons <= 0) {
+        const hover = getEventData(event, controller);
+        let cursor = '';
+        for (const handler of handlerList) {
+          cursor = handler.getCursor?.(hover) ?? '';
+          if (cursor) break;
+        }
+        event.currentTarget.style.cursor = cursor;
+        const cell = hover.position
+          ? controller.getCell({ ...hover.position, rowCount: 1, colCount: 1, sheetId: '' })
+          : undefined;
+        const text = commentText(cell?.comment) || cell?.hyperlink || '';
+        setTooltip((old) => {
+          if (!text) return old ? null : old;
+          if (old && old.text === text) return old;
+          return { text, top: event.clientY + 16, left: event.clientX + 12 };
+        });
         return;
       }
+      setTooltip(null);
       const data = getEventData(event, controller);
       for (const handler of handlerList) {
         const r = handler.pointerMove(data, event);
@@ -85,7 +109,16 @@ export const CanvasContainer = memo(() => {
       }
       /* jscpd:ignore-end */
     },
-    [controller],
+    [controller, handlerList],
+  );
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLCanvasElement>) => {
+      const data = getEventData(event, controller);
+      for (const handler of handlerList) {
+        if (handler.pointerUp?.(data, event)) break;
+      }
+    },
+    [controller, handlerList],
   );
   const handlePointerDown = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -104,18 +137,20 @@ export const CanvasContainer = memo(() => {
         }
       }
     },
-    [controller],
+    [controller, handlerList],
   );
   return (
     <Fragment>
-      <MyToastRegion />
-      <div className={styles['canvas-container']} data-testid="canvas-container">
+      <MyToastRegion queue={toast} />
+      <div className={styles['canvas-container']} data-testid="canvas-container" ref={rootRef}>
         <canvas
           key={canvasIdentity.current.key}
           className={styles['canvas-content']}
           onContextMenu={handleContextMenu}
           onPointerMove={handlePointerMove}
           onPointerDown={handlePointerDown}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={() => setTooltip(null)}
           ref={ref}
           data-testid="canvas-main"
         />
@@ -126,10 +161,19 @@ export const CanvasContainer = memo(() => {
         )}
         <Collaboration />
       </div>
+      {tooltip && (
+        <div
+          className={styles['cell-tooltip']}
+          data-testid="cell-tooltip"
+          style={{ top: tooltip.top, left: tooltip.left }}
+        >
+          {tooltip.text}
+        </div>
+      )}
       {menuPosition.top >= 0 && menuPosition.left >= 0 && (
         <ContextMenu {...menuPosition} hideContextMenu={hideContextMenu} />
       )}
-      {modalState && <Modal {...modalState} hide={() => setModalState(null)} />}
+      {modalState && <Modal {...modalState} hide={hideModal} />}
     </Fragment>
   );
 });

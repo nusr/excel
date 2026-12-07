@@ -1,12 +1,12 @@
 import { unzipSync } from 'fflate';
 import { convertToXLSXData, convertToData } from '../exportExcel';
 import { importExcel } from '../importExcel';
-import { initController } from '../../../controller';
+import { initHeadlessController } from '../../../controller/headless';
 import { getWorksheetKey, getCustomWidthOrHeightKey } from '../../../util';
 import { EUnderLine, EHorizontalAlign, EVerticalAlign } from '../../../types';
 describe('exportXLSX.test.ts', () => {
   test('round trip preserves values, formulas, number formats, merges, defined names and sheets', async () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addSheet();
     const sheetId = controller.getCurrentSheetId();
     controller.setCell(
@@ -71,7 +71,7 @@ describe('exportXLSX.test.ts', () => {
     ['xltm', 'application/vnd.ms-excel.template.macroEnabled.main+xml'],
     ['xltx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml'],
   ] as const)('exports %s with a matching workbook content type', async (format, contentType) => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addSheet();
     const sheetId = controller.getCurrentSheetId();
     controller.setCell([[42, 'hello']], [[{}, {}]], {
@@ -93,14 +93,14 @@ describe('exportXLSX.test.ts', () => {
   test.each(['xlsb', 'xls', 'ods', 'html', 'dbf'] as const)(
     'rejects unsupported export format %s',
     async (format) => {
-      await expect(convertToData(initController(), format)).rejects.toThrow(
+      await expect(convertToData(initHeadlessController(), format)).rejects.toThrow(
         'Unsupported export format',
       );
     },
   );
 
   test('round trips cell styles, style-only cells and hidden custom sizes', async () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addSheet();
     const sheetId = controller.getCurrentSheetId();
     const style = {

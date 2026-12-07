@@ -7,7 +7,7 @@ import type {
   RequestFormulas,
   ResponseFormulas,
 } from '../types';
-import { computeFormulas } from '../formula';
+import { computeFormulas, evaluateFormula } from '../formula';
 import OffScreenWorker from './offScreenWorker';
 import { setDpr } from '../util';
 
@@ -30,6 +30,9 @@ const workerMethod: WorkerMethod = {
   async computeFormulas(data: RequestFormulas, cb: (data: ResponseFormulas) => boolean) {
     const result = await computeFormulas(data, cb);
     return result;
+  },
+  async evaluateFormula(data, formula, coordinate) {
+    return evaluateFormula(data, formula, coordinate);
   },
 };
 

@@ -1,14 +1,14 @@
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { MainHandler } from '../main';
-import { initController } from '../../../../controller';
-import { useCoreStore } from '../../../store';
+import { initHeadlessController } from '../../../../controller/headless';
+import { getEditorStores } from '../../../store';
 import { EditorStatus } from '../../../../types';
 import '../../../../__tests__/global.mock';
 
-const controllers: ReturnType<typeof initController>[] = [];
+const controllers: ReturnType<typeof initHeadlessController>[] = [];
 
 function setup() {
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addFirstSheet();
   controllers.push(controller);
   const handler = new MainHandler();
@@ -37,7 +37,6 @@ function setup() {
   };
 }
 
-beforeEach(() => useCoreStore.setState({ editorStatus: EditorStatus.NONE }));
 afterEach(() => {
   for (const controller of controllers.splice(0)) {
     controller.destroy();
@@ -50,7 +49,7 @@ test.each([0, 2])(
   (button) => {
     const pointerDown = setup();
     pointerDown(button, 100);
-    expect(useCoreStore.getState().editorStatus).toBe(EditorStatus.NONE);
+    expect(getEditorStores(controllers[0]).core.getState().editorStatus).toBe(EditorStatus.NONE);
   },
 );
 
@@ -58,14 +57,36 @@ test('a right-click after a primary click never enters editing or starts another
   const pointerDown = setup();
   pointerDown(0, 100);
   pointerDown(2, 150);
-  expect(useCoreStore.getState().editorStatus).toBe(EditorStatus.NONE);
+  expect(getEditorStores(controllers[0]).core.getState().editorStatus).toBe(EditorStatus.NONE);
   pointerDown(0, 200);
-  expect(useCoreStore.getState().editorStatus).toBe(EditorStatus.NONE);
+  expect(getEditorStores(controllers[0]).core.getState().editorStatus).toBe(EditorStatus.NONE);
 });
 
 test('two primary clicks still enter cell editing', () => {
   const pointerDown = setup();
   pointerDown(0, 100);
   pointerDown(0, 200);
-  expect(useCoreStore.getState().editorStatus).toBe(EditorStatus.EDIT_CELL);
+  expect(getEditorStores(controllers[0]).core.getState().editorStatus).toBe(EditorStatus.EDIT_CELL);
+});
+
+test('a right-click inside a multi-cell selection keeps that selection', () => {
+  const pointerDown = setup();
+  const controller = controllers[0];
+  const sheetId = controller.getCurrentSheetId();
+  controller.setActiveRange({ row: 0, col: 0, rowCount: 2, colCount: 3, sheetId });
+  pointerDown(2, 100);
+  expect(controller.getActiveRange().range).toMatchObject({
+    row: 0,
+    col: 0,
+    rowCount: 2,
+    colCount: 3,
+  });
+  controller.setActiveRange({ row: 3, col: 3, rowCount: 2, colCount: 2, sheetId });
+  pointerDown(2, 200);
+  expect(controller.getActiveRange().range).toMatchObject({
+    row: 0,
+    col: 0,
+    rowCount: 1,
+    colCount: 1,
+  });
 });

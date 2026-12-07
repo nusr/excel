@@ -19,23 +19,26 @@ interface MyToastContent {
   description?: string;
 }
 
-// This is a global toast queue, to be imported and called where ever you want to queue a toast via queue.add().
-export const queue = new ToastQueue<MyToastContent>({
-  // Wrap state updates in a CSS view transition.
-  wrapUpdate(fn) {
-    if ('startViewTransition' in document) {
-      document.startViewTransition(() => {
-        flushSync(fn);
-      });
-    } else {
-      fn();
-    }
-  },
-});
+export type EditorToastQueue = ToastQueue<MyToastContent>;
 
-export function MyToastRegion() {
+/** Each editor owns its queue so toasts never leak into other editors on the page. */
+export function createToastQueue(): EditorToastQueue {
+  return new ToastQueue<MyToastContent>({
+    // Wrap state updates in a CSS view transition.
+    wrapUpdate(fn) {
+      if ('startViewTransition' in document) {
+        document.startViewTransition(() => {
+          flushSync(fn);
+        });
+      } else {
+        fn();
+      }
+    },
+  });
+}
+
+export function MyToastRegion({ queue }: { queue: EditorToastQueue }) {
   return (
-    // The ToastRegion should be rendered at the root of your app.
     <ToastRegion queue={queue}>
       {({ toast }) => (
         <MyToast toast={toast} style={{ viewTransitionName: toast.key } as CSSProperties}>

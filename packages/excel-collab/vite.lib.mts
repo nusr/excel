@@ -13,9 +13,11 @@ export function createLibConfig(options: {
   external: RegExp[];
   emptyOutDir: boolean;
   plugins?: PluginOption[];
+  define?: Record<string, string>;
 }) {
   return defineConfig({
     base: './',
+    define: options.define,
     plugins: [
       // Let the plugin externalize packages so bundled CommonJS uses ESM imports.
       esmExternalRequirePlugin({ external: options.external }),

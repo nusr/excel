@@ -7,7 +7,8 @@ import {
 } from '../eval';
 import { Scanner } from '../scanner';
 import { Parser } from '../parser';
-import { getFunction, parseReference, iterateRange, convertToReference } from '../../util';
+import { parseReference, iterateRange, convertToReference } from '../../util';
+import { getFunction } from '../functions';
 import type { InterpreterResult, RequestFormulas, ResponseFormulas } from '../../types';
 
 const sheets = [

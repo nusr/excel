@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import Modal, { type ModalProps } from '../index';
 import { StateContext } from '../../../store';
-import { initController } from '../../../../controller';
+import { initHeadlessController } from '../../../../controller/headless';
 
 function renderComponent(props: Partial<ModalProps> = {}, addFilter = false) {
   const defaultProps = {
@@ -15,7 +15,7 @@ function renderComponent(props: Partial<ModalProps> = {}, addFilter = false) {
     col: 0,
     hide: vi.fn(),
   };
-  const controller = initController();
+  const controller = initHeadlessController();
   controller.addFirstSheet();
   if (addFilter) {
     controller.addFilter({

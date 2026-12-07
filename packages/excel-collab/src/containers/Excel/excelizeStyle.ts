@@ -22,14 +22,27 @@ const BORDER_TYPES: BorderType[] = [
   'mediumDashDot',
   'dashDotDot',
   'mediumDashDotDot',
+  'slantDashDot',
 ];
-const HORIZONTAL = ['left', 'center', 'right'];
+const HORIZONTAL = [
+  'left',
+  'center',
+  'right',
+  'justify',
+  'distributed',
+  'fill',
+  'centerContinuous',
+];
 const VERTICAL = ['top', 'center', 'bottom'];
 const BORDER_SIDES = {
   left: 'borderLeft',
   right: 'borderRight',
   top: 'borderTop',
   bottom: 'borderBottom',
+} as const;
+const DIAGONAL_BORDERS = {
+  diagonalUp: 'borderDiagonalUp',
+  diagonalDown: 'borderDiagonalDown',
 } as const;
 
 function color(value?: string): string | undefined {
@@ -65,12 +78,22 @@ export function fromExcelizeStyle(source: Style): Partial<StyleType> {
     if (horizontal >= 0) result.horizontalAlign = horizontal as EHorizontalAlign;
     if (vertical >= 0) result.verticalAlign = vertical as EVerticalAlign;
     if (alignment.WrapText) result.isWrapText = true;
+    if (alignment.Indent) result.indent = alignment.Indent;
+    if (
+      alignment.TextRotation &&
+      (Math.abs(alignment.TextRotation) <= 90 || alignment.TextRotation === 255)
+    ) {
+      result.textRotation = alignment.TextRotation;
+    }
   }
   for (const border of source.Border ?? []) {
     const side = BORDER_SIDES[border.Type as keyof typeof BORDER_SIDES];
+    const diagonal = DIAGONAL_BORDERS[border.Type as keyof typeof DIAGONAL_BORDERS];
+    const target = side || diagonal;
     const type = BORDER_TYPES[(border.Style ?? 0) - 1];
-    if (side && type) result[side] = { type, color: color(border.Color) ?? '' };
+    if (target && type) result[target] = { type, color: color(border.Color) ?? '' };
   }
+  if (source.Protection?.Locked !== undefined) result.locked = source.Protection.Locked;
   const numberFormat =
     source.CustomNumFmt ??
     NUMBER_FORMAT_LIST.find((item) => item.id === source.NumFmt)?.formatCode ??
@@ -101,8 +124,13 @@ export function toExcelizeStyle(source: Partial<StyleType>): Style {
     alignment.Horizontal = HORIZONTAL[source.horizontalAlign];
   if (source.verticalAlign !== undefined) alignment.Vertical = VERTICAL[source.verticalAlign];
   if (source.isWrapText !== undefined) alignment.WrapText = source.isWrapText;
+  if (source.indent) alignment.Indent = source.indent;
+  if (source.textRotation) alignment.TextRotation = source.textRotation;
   if (Object.keys(alignment).length) result.Alignment = alignment;
-  for (const [side, key] of Object.entries(BORDER_SIDES)) {
+  for (const [side, key] of [
+    ...Object.entries(BORDER_SIDES),
+    ...Object.entries(DIAGONAL_BORDERS),
+  ]) {
     const border = source[key];
     if (border) {
       (result.Border ??= []).push({
@@ -112,5 +140,6 @@ export function toExcelizeStyle(source: Partial<StyleType>): Style {
       });
     }
   }
+  if (source.locked !== undefined) result.Protection = { Locked: source.locked };
   return result;
 }

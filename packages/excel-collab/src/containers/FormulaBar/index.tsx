@@ -4,9 +4,11 @@ import { LINE_BREAK, classnames, convertToReference } from '../../util';
 import styles from './index.module.css';
 import { EditorStatus } from '../../types';
 import { useActiveCell, useCoreStore, useStyleStore } from '../../containers/store';
+import { useEditorRoot } from '../hooks';
 import { DefineName } from './DefineName';
 
 export const FormulaBarContainer = memo(() => {
+  const rootRef = useEditorRoot<HTMLDivElement>();
   const activeCell = useActiveCell();
   const cellStyle = useStyleStore();
   const editorStatus = useCoreStore((state) => state.editorStatus);
@@ -27,13 +29,13 @@ export const FormulaBarContainer = memo(() => {
   }, [activeCell.defineName, activeCell.col, activeCell.row]);
   const handleClick = useCallback(() => {
     setEditorStatus(EditorStatus.EDIT_FORMULA_BAR);
-  }, []);
+  }, [setEditorStatus]);
   const style = useMemo(() => {
     return getDisplayStyle(cellStyle);
   }, [cellStyle]);
 
   return (
-    <div className={styles['formula-bar-wrapper']} data-testid="formula-bar">
+    <div className={styles['formula-bar-wrapper']} data-testid="formula-bar" ref={rootRef}>
       <DefineName displayName={displayName} defineName={activeCell.defineName} />
       <div className={styles['formula-bar-editor-wrapper']}>
         {editorStatus !== EditorStatus.NONE && (

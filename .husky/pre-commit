@@ -1,5 +1,2 @@
-yarn check:dependencies --fix
-npm run type-check
-npm run build
-npm run lint
-npm run format
+yarn check:dependencies
+yarn lint-staged

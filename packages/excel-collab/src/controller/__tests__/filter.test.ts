@@ -1,5 +1,5 @@
 import { IController, type FilterValue } from '../../types';
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 import { matchesFilter } from '../../util';
 import { Model } from '../../model';
 import { getMockHooks } from '../../model/__tests__/util';
@@ -8,7 +8,7 @@ import { applyUpdate, encodeStateAsUpdate } from 'yjs';
 describe('filter.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   afterEach(() => controller.destroy());

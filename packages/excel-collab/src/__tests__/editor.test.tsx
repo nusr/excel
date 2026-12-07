@@ -2,7 +2,7 @@ import { vi } from 'vitest';
 import { StrictMode } from 'react';
 import { render } from '@testing-library/react';
 import { Doc, UndoManager } from 'yjs';
-import * as controllers from '../controller';
+import * as controllers from '../controller/init';
 import { Excel } from '../editor';
 import './global.mock';
 

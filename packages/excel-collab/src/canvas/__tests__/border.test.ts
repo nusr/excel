@@ -1,4 +1,4 @@
-import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import { BorderItem, IController } from '../../types';
 import { BORDER_TYPE_MAP } from '../../util';
 import { compareScreenShot } from './util';
@@ -6,7 +6,7 @@ import { compareScreenShot } from './util';
 describe('border.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   afterEach(async () => {

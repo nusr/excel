@@ -10,7 +10,13 @@ import {
 } from 'yjs';
 import { v4 } from 'uuid';
 import type { ModelJSON, YjsModelJson, SharedSheet, TypedMap } from './types/yjs';
-import type { WorksheetType, ModelCellType, DrawingElement, AutoFilterItem } from './types/model';
+import type {
+  WorksheetType,
+  ModelCellType,
+  DrawingElement,
+  AutoFilterItem,
+  ConditionalFormatRule,
+} from './types/model';
 import type { ResultType } from './types/parser';
 import type { IRange } from './types/range';
 import {
@@ -29,6 +35,7 @@ export const SHARED_KEYS = [
   'definedNames',
   'drawings',
   'autoFilter',
+  'conditionalFormats',
 ] as const;
 export type SharedKey = (typeof SHARED_KEYS)[number];
 const CELL_PREFIX = 'excel:cell:';
@@ -59,6 +66,12 @@ export interface CellMap {
   clear(): void;
   toJSON(): ModelCellType;
 }
+/** Lookups prebuilt by a full-document read so per-cell work stays O(1). */
+type RenderContext = {
+  coordinate?: { sheetId: string; row: number; col: number };
+  getSheetName?: (sheetId: string) => string | undefined;
+  indexOf?: (sheetId: string, axis: 'rows' | 'cols', id: string) => number;
+};
 function isContent(value: StoredCellValue): value is CellContent {
   return !!value && typeof value === 'object' && 'revision' in value && 'value' in value;
 }
@@ -102,6 +115,10 @@ export function createSharedSheet(sheet: WorksheetType): TypedMap<SharedSheet> {
 
 export function readSheet(sheet: TypedMap<SharedSheet>): WorksheetType {
   const tabColor = sheet.get('tabColor');
+  const freezeRow = sheet.get('freezeRow');
+  const freezeCol = sheet.get('freezeCol');
+  const isProtected = sheet.get('isProtected');
+  const protectionHash = sheet.get('protectionHash');
   return {
     sheetId: sheet.get('sheetId')!,
     name: sheet.get('name')!,
@@ -110,6 +127,10 @@ export function readSheet(sheet: TypedMap<SharedSheet>): WorksheetType {
     rowCount: sheet.get('rows')!.length,
     colCount: sheet.get('cols')!.length,
     ...(tabColor === undefined ? {} : { tabColor }),
+    ...(freezeRow ? { freezeRow } : {}),
+    ...(freezeCol ? { freezeCol } : {}),
+    ...(isProtected ? { isProtected } : {}),
+    ...(isProtected && protectionHash ? { protectionHash } : {}),
   };
 }
 
@@ -220,7 +241,12 @@ export class SharedRoot {
     if (!cell) return undefined;
     return cell.toJSON();
   }
-  private readCell(key: string, cell: YMap<StoredCellValue>, render = true): ModelCellType {
+  private readCell(
+    key: string,
+    cell: YMap<StoredCellValue>,
+    render = true,
+    context?: RenderContext,
+  ): ModelCellType {
     const { content: rawContent, computed: rawComputed, ...styles } = cell.toJSON();
     const content = isContent(rawContent) ? rawContent : undefined;
     const computed = isContent(rawComputed) ? rawComputed : undefined;
@@ -233,12 +259,15 @@ export class SharedRoot {
       ...(content?.formula === undefined ? {} : { formula: content.formula }),
     };
     const binding = content?.binding;
-    const coordinate = render && binding ? this.cellCoordinate(key) : undefined;
+    const coordinate =
+      render && binding ? (context?.coordinate ?? this.cellCoordinate(key)) : undefined;
     if (binding && coordinate && binding.source === result.formula) {
       result.formula = renderFormulaReferences(binding, {
         ...coordinate,
-        resolveRange: (anchor) => this.resolveRange(anchor),
-        getSheetName: (id) => this.getSheets().find((sheet) => sheet.sheetId === id)?.name,
+        resolveRange: (anchor) => this.resolveRange(anchor, context?.indexOf),
+        getSheetName:
+          context?.getSheetName ??
+          ((id) => this.getSheets().find((sheet) => sheet.sheetId === id)?.name),
       });
     }
     return result;
@@ -326,19 +355,21 @@ export class SharedRoot {
     const cols = anchor('cols', range.col, range.colCount);
     return rows && cols ? { sheetId: range.sheetId, rows, cols } : undefined;
   }
-  resolveRange(anchor: AnchoredRange): IRange | undefined {
+  resolveRange(anchor: AnchoredRange, indexOf?: RenderContext['indexOf']): IRange | undefined {
     const sheet = this.get('workbook').get(anchor.sheetId);
     if (!sheet) return undefined;
     const resolve = (axis: 'rows' | 'cols', data: AxisAnchor) => {
       const order = sheet.get(axis)!;
       if (data.full) return { start: 0, count: 0 };
-      const list = order.toArray();
+      let list: string[] | undefined;
+      const find = (id: string) =>
+        indexOf ? indexOf(anchor.sheetId, axis, id) : (list ??= order.toArray()).indexOf(id);
       if (data.single) {
-        const index = list.indexOf(data.first);
+        const index = find(data.first);
         return index < 0 ? undefined : { start: index, count: 1 };
       }
-      const first = list.indexOf(data.first);
-      const last = list.indexOf(data.last);
+      const first = find(data.first);
+      const last = find(data.last);
       const start =
         first >= 0
           ? first
@@ -370,9 +401,9 @@ export class SharedRoot {
     if (anchor) this.anchors.set(key, anchor);
     else this.anchors.delete(key);
   }
-  range(key: string, fallback: IRange): IRange | undefined {
+  range(key: string, fallback: IRange, indexOf?: RenderContext['indexOf']): IRange | undefined {
     const anchor = this.anchors.get(key);
-    return anchor && typeof anchor !== 'string' ? this.resolveRange(anchor) : fallback;
+    return anchor && typeof anchor !== 'string' ? this.resolveRange(anchor, indexOf) : fallback;
   }
   bindMetadata() {
     for (const [key, range] of this.get('mergeCells')) this.bindRange(`merge:${key}`, range);
@@ -393,6 +424,8 @@ export class SharedRoot {
       }
     }
     for (const [key, item] of this.get('drawings')) this.bindDrawing(key, item.toJSON());
+    for (const [key, rule] of this.get('conditionalFormats'))
+      this.bindRange(`cf:${key}`, rule.range);
     for (const [key, cell] of this.cells()) {
       const formula = cell.get('formula');
       if (formula) this.bindFormula(key, formula, true);
@@ -542,6 +575,9 @@ export class SharedRoot {
         ),
       });
     }
+    const getSheetName = (id: string) => workbook[id]?.name;
+    const indexOf = (id: string, axis: 'rows' | 'cols', value: string) =>
+      indices.get(id)?.[axis].get(value) ?? -1;
     const worksheets: ModelJSON['worksheets'] = {};
     for (const key of this.get('worksheets').keys()) {
       const parts = key.split('_');
@@ -551,9 +587,13 @@ export class SharedRoot {
       const index = indices.get(sheetId);
       const row = index?.rows.get(rowId);
       const col = index?.cols.get(colId);
-      if (row !== undefined && col !== undefined) {
-        const value = this.cellJSON(key);
-        if (value) worksheets[`${sheetId}_${row}_${col}`] = value;
+      if (row !== undefined && col !== undefined && this.cell(key)) {
+        worksheets[`${sheetId}_${row}_${col}`] = this.readCell(
+          key,
+          this.doc.getMap<StoredCellValue>(`${CELL_PREFIX}${key}`),
+          true,
+          { coordinate: { sheetId, row, col }, getSheetName, indexOf },
+        );
       }
     }
     const sizes = (key: 'customHeight' | 'customWidth', axis: 'rows' | 'cols') => {
@@ -581,7 +621,7 @@ export class SharedRoot {
       scroll: {},
       mergeCells: Object.fromEntries(
         Array.from(this.get('mergeCells').entries())
-          .map(([key, range]) => this.range(`merge:${key}`, range))
+          .map(([key, range]) => this.range(`merge:${key}`, range, indexOf))
           .filter((range): range is IRange => !!range && indices.has(range.sheetId))
           .map((range) => [mergeCellKey(range), range]),
       ),
@@ -590,7 +630,7 @@ export class SharedRoot {
       definedNames: Object.fromEntries(
         Array.from(this.get('definedNames')).map(([key, value]) => [
           key,
-          this.range(`name:${key}`, value) ?? {
+          this.range(`name:${key}`, value, indexOf) ?? {
             ...value,
             row: -1,
             col: -1,
@@ -609,7 +649,21 @@ export class SharedRoot {
           .map((key) => [key, this.filter(key)])
           .filter(([, value]) => value),
       ),
+      conditionalFormats: Object.fromEntries(
+        Array.from(this.get('conditionalFormats').entries())
+          .map(([key, rule]) => [key, this.conditionalFormat(key, rule, indexOf)])
+          .filter(([, value]) => value),
+      ),
     };
+  }
+  conditionalFormat(
+    key: string,
+    rule: ConditionalFormatRule,
+    indexOf?: RenderContext['indexOf'],
+  ): ConditionalFormatRule | undefined {
+    const range = this.range(`cf:${key}`, rule.range, indexOf);
+    if (!range || !this.get('workbook').has(range.sheetId)) return undefined;
+    return { ...rule, range };
   }
 }
 
@@ -659,6 +713,9 @@ export function hydrateDocument(doc: Doc, json: ModelJSON) {
     }
     for (const [id, value] of Object.entries(json.autoFilter ?? {})) {
       root.get('autoFilter').set(id, new YMap(Object.entries(value)) as TypedMap<AutoFilterItem>);
+    }
+    for (const [id, value] of Object.entries(json.conditionalFormats ?? {})) {
+      root.get('conditionalFormats').set(id, { ...value, id });
     }
     for (const key of ['customHeight', 'customWidth'] as const) {
       for (const [id, value] of Object.entries(json[key] ?? {})) {

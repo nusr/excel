@@ -1,17 +1,20 @@
 import { vi } from 'vitest';
-import { MainCanvas } from '../../canvas';
 import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import { initCanvas } from '../canvas/util';
-import { useActiveCell } from '../store';
-import { StateContext } from '../store';
+import { StateContext, getEditorStores } from '../store';
 import { CanvasContainer } from '../canvas';
 import { render, screen } from '@testing-library/react';
 import '../../__tests__/global.mock';
 
+const renderers = vi.hoisted(() => [] as unknown[]);
+
 vi.mock('../../canvas', async (original) => ({
   ...(await original<typeof import('../../canvas')>()),
   MainCanvas: class {
-    static instance: MainCanvas | undefined;
+    constructor() {
+      renderers.push(this);
+    }
     resize = vi.fn();
     render = vi.fn();
   },
@@ -25,7 +28,7 @@ test.each([
 ])(
   'canvas %sx%s keeps scrollbar-adjusted dimensions nonnegative',
   (width, height, expectedWidth, expectedHeight) => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const parent = document.createElement('div');
     Object.defineProperties(parent, {
@@ -48,8 +51,8 @@ test.each([
   },
 );
 
-test('canvas initialization binds a fresh renderer and cleanup preserves a newer renderer', () => {
-  const controller = initController();
+test('canvas initialization reuses the renderer of a canvas and binds a fresh one to a new canvas', () => {
+  const controller = initHeadlessController();
   controller.addFirstSheet();
   const parent = document.createElement('div');
   const canvas = document.createElement('canvas');
@@ -61,28 +64,26 @@ test('canvas initialization binds a fresh renderer and cleanup preserves a newer
     height: 400,
   } as DOMRect);
   const left = controller.computeCellPosition(controller.getActiveRange().range).left;
+  renderers.length = 0;
   const cleanupFirst = initCanvas(controller, canvas);
-  const first = MainCanvas.instance;
-  expect(useActiveCell.getState().left).toBe(left + 120);
+  expect(renderers).toHaveLength(1);
+  expect(getEditorStores(controller).activeCell.getState().left).toBe(left + 120);
   cleanupFirst();
   const cleanupReplay = initCanvas(controller, canvas);
-  expect(MainCanvas.instance).toBe(first);
+  expect(renderers).toHaveLength(1);
   const secondCanvas = document.createElement('canvas');
   parent.append(secondCanvas);
   const cleanupSecond = initCanvas(controller, secondCanvas);
-  const second = MainCanvas.instance;
-  expect(second).not.toBe(first);
+  expect(renderers).toHaveLength(2);
   cleanupReplay();
-  expect(MainCanvas.instance).toBe(second);
   cleanupSecond();
-  expect(MainCanvas.instance).toBeUndefined();
   controller.destroy();
   controller.getHooks().doc.destroy();
   vi.restoreAllMocks();
 });
 
 test('replacing a controller gives it a new transferable canvas even for the same Doc', () => {
-  const first = initController();
+  const first = initHeadlessController();
   first.addFirstSheet();
   const worker = new Worker('test-worker');
   const second = initController({ doc: first.getHooks().doc, worker });

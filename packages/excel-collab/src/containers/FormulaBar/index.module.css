@@ -75,7 +75,58 @@
   min-height: unset;
 }
 
+.formula-reference-overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  color: var(--field-text-color);
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.formula-reference-overlay.edit-cell {
+  position: fixed;
+  inset: auto;
+}
+
 .defined-name-select {
   border: 1px solid var(--border-color);
   display: flex;
+}
+
+.formula-suggest {
+  position: fixed;
+  z-index: 6;
+  min-width: 180px;
+  max-width: 360px;
+  padding: 4px 0;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background-color: var(--background-color);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  font-size: 12px;
+}
+.formula-suggest-item {
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.formula-suggest-item.active,
+.formula-suggest-item:hover {
+  background-color: var(--hover-color);
+}
+.formula-suggest-hint {
+  padding: 4px 10px;
+  color: var(--content-color);
+  opacity: 0.85;
+  border-top: 1px solid var(--border-color);
+  white-space: pre-wrap;
+}
+.formula-suggest-hint:first-child {
+  border-top: none;
 }

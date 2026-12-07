@@ -1,9 +1,13 @@
 import styles from './index.module.css';
 import type { ModalProps } from '../../../types';
 import { FilterModal } from './Filter';
+import { ValidationModal } from './Validation';
+import { CommentDialog } from '../dialogs/CommentDialog';
+import { useExcel } from '../../store';
 import { useLayoutEffect, useRef } from 'react';
 
 const Modal = (props: ModalProps) => {
+  const { controller } = useExcel();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
@@ -22,9 +26,25 @@ const Modal = (props: ModalProps) => {
       window.removeEventListener('resize', position);
     };
   }, [props.x, props.y]);
+  if (props.type === 'comment') {
+    return (
+      <CommentDialog
+        range={{
+          row: props.row,
+          col: props.col,
+          rowCount: 1,
+          colCount: 1,
+          sheetId: controller.getCurrentSheetId(),
+        }}
+        onClose={props.hide}
+      />
+    );
+  }
   let children = null;
   if (props.type === 'filter') {
     children = <FilterModal {...props} />;
+  } else if (props.type === 'validation') {
+    children = <ValidationModal {...props} />;
   } else {
     throw new Error(`can't handle the modal type: ${props.type}`);
   }

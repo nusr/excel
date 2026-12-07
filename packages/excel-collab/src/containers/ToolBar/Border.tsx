@@ -64,6 +64,8 @@ export const BorderToolBar = memo(() => {
         borderRight: undefined,
         borderTop: undefined,
         borderBottom: undefined,
+        borderDiagonalUp: undefined,
+        borderDiagonalDown: undefined,
       },
       controller.getActiveRange().range,
     );
@@ -139,6 +141,18 @@ export const BorderToolBar = memo(() => {
         col: col + colCount - 1,
         sheetId: '',
       },
+    );
+  };
+  const handleDiagonalUp = () => {
+    controller.updateCellStyle(
+      { borderDiagonalUp: getBorderItem() },
+      controller.getActiveRange().range,
+    );
+  };
+  const handleDiagonalDown = () => {
+    controller.updateCellStyle(
+      { borderDiagonalDown: getBorderItem() },
+      controller.getActiveRange().range,
     );
   };
   const handleOutSideBorders = () => {
@@ -238,6 +252,20 @@ export const BorderToolBar = memo(() => {
             textValue={i18n.t('right-border')}
           >
             {i18n.t('right-border')}
+          </MenuItem>
+          <MenuItem
+            onPress={handleDiagonalUp}
+            data-testid="toolbar-diagonal-up-border"
+            textValue={i18n.t('diagonal-up-border')}
+          >
+            {i18n.t('diagonal-up-border')}
+          </MenuItem>
+          <MenuItem
+            onPress={handleDiagonalDown}
+            data-testid="toolbar-diagonal-down-border"
+            textValue={i18n.t('diagonal-down-border')}
+          >
+            {i18n.t('diagonal-down-border')}
           </MenuItem>
           <MenuItem data-testid="toolbar-border-color-trigger" textValue={i18n.t('line-color')}>
             <ColorPicker

@@ -16,6 +16,9 @@ export const lightColor = Object.freeze({
   borderColor: '#cccccc',
   activeBorderColor: '#808080',
   errorFormulaColor: '#ff0000',
+  commentMarkColor: '#e03e2d',
+  commentResolvedColor: '#9e9e9e',
+  hyperlinkColor: '#0563c1',
 });
 
 export const darkColor = Object.freeze(

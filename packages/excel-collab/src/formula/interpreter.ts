@@ -14,7 +14,8 @@ import {
   CellRangeExpression,
   MissingExpression,
 } from './expression';
-import { getCustomError, anyError } from '../util';
+import { anyError } from '../util';
+import { getCustomError } from './functions';
 import { Scanner } from './scanner';
 import { Parser } from './parser';
 import { convertDateToNumber } from './numberFormat';

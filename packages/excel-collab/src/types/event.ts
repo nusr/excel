@@ -1,6 +1,12 @@
 import type { ResultType } from './parser';
 import type { IRange } from './range';
-import type { WorksheetType, ChangeEventType, AutoFilterItem, ScrollValue } from './model';
+import type {
+  WorksheetType,
+  ChangeEventType,
+  AutoFilterItem,
+  ScrollValue,
+  ConditionalFormatRule,
+} from './model';
 import type { ThemeType, CanvasOverlayPosition } from './components';
 import { type IController } from './controller';
 import { ModelJSON } from './yjs';
@@ -37,6 +43,10 @@ export type RequestRender = {
   copyRange: IRange | undefined;
   currentMergeCells: IRange[];
   autoFilter?: AutoFilterItem;
+  /** View zoom; row/column sizes sent in `customHeight` / `customWidth` are unscaled. */
+  zoom?: number;
+  conditionalFormats?: ConditionalFormatRule[];
+  formulaReferences?: Array<{ range: IRange; color: string; active: boolean }>;
   /**
    * Sheet data and custom sizes of the current sheet. Omitted when unchanged since the
    * previous render; the worker keeps the last values it received.
@@ -100,9 +110,15 @@ export type WorkerMethod = {
    * @returns A promise that resolves to a boolean indicating success.
    */
   computeFormulas(data: RequestFormulas, cb: (data: ResponseFormulas) => boolean): Promise<boolean>;
+  /** Evaluates a single formula against the given snapshot (custom data validation). */
+  evaluateFormula(
+    data: RequestFormulas,
+    formula: string,
+    coordinate: Pick<IRange, 'sheetId' | 'row' | 'col'>,
+  ): Promise<ResultType>;
 };
 
-export type WorkerType = Pick<WorkerMethod, 'computeFormulas'>;
+export type WorkerType = Pick<WorkerMethod, 'computeFormulas' | 'evaluateFormula'>;
 
 export type HitInfoResult = {
   row: number;
@@ -118,7 +134,7 @@ export type EventData = {
 };
 
 export interface ModalValue {
-  type: 'filter' | 'validation';
+  type: 'filter' | 'validation' | 'comment';
   row: number;
   col: number;
   x: number;
@@ -148,4 +164,16 @@ export interface EventHandler {
    * @returns A boolean indicating whether the event was handled, or a ModalValue.
    */
   pointerDown(data: EventData, event: React.PointerEvent<HTMLCanvasElement>): boolean | ModalValue;
+
+  /**
+   * Handles the pointer up event. Optional; only handlers that track drags need it.
+   *
+   * @returns A boolean indicating whether the event was handled.
+   */
+  pointerUp?(data: EventData, event: React.PointerEvent<HTMLCanvasElement>): boolean;
+
+  /**
+   * Returns the CSS cursor to show while hovering (no button pressed), or an empty string.
+   */
+  getCursor?(data: EventData): string;
 }

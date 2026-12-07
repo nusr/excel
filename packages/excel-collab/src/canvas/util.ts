@@ -24,8 +24,11 @@ import {
   ThemeType,
   BorderType,
 } from '../types';
-import { numberFormat, isDateFormat } from '../formula';
+import { numberFormat, isDateFormat } from '../formula/numberFormat';
 
+// Keyed by text and font; bounded so long sessions with ever-changing content cannot grow it
+// without limit.
+const MEASURE_CACHE_LIMIT = 50000;
 const measureTextMap = new Map<string, IWindowSize>();
 
 export function measureText(
@@ -44,6 +47,7 @@ export function measureText(
   const width = Math.ceil(w / dpr());
   const height = Math.ceil(h / dpr());
   const result = { width, height };
+  if (measureTextMap.size >= MEASURE_CACHE_LIMIT) measureTextMap.clear();
   measureTextMap.set(mapKey, result);
   return result;
 }
@@ -185,6 +189,13 @@ function getLineDash(type?: BorderType) {
       DEFAULT_LINE_WIDTH * 8,
       DEFAULT_LINE_WIDTH * 4,
     ];
+  } else if (type === 'slantDashDot') {
+    dash = [
+      DEFAULT_LINE_WIDTH * 4,
+      DEFAULT_LINE_WIDTH * 4,
+      DEFAULT_LINE_WIDTH * 8,
+      DEFAULT_LINE_WIDTH * 4,
+    ];
   } else if (type === 'dashDotDot' || type === 'mediumDashDotDot') {
     dash = [
       DEFAULT_LINE_WIDTH * 4,
@@ -202,7 +213,7 @@ export function renderBorderItem(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   cellInfo: CanvasOverlayPosition,
   borderItem: BorderItem | undefined,
-  position: 'top' | 'bottom' | 'left' | 'right',
+  position: 'top' | 'bottom' | 'left' | 'right' | 'diagonalUp' | 'diagonalDown',
   theme?: ThemeType,
 ) {
   if (!borderItem) {
@@ -231,12 +242,22 @@ export function renderBorderItem(
       [left + width, top],
       [left + width, top + height],
     ];
+  } else if (position === 'diagonalUp') {
+    list = [
+      [left, top + height],
+      [left + width, top],
+    ];
+  } else {
+    list = [
+      [left, top],
+      [left + width, top + height],
+    ];
   }
   const { type, color } = borderItem;
   ctx.lineWidth = BORDER_TYPE_MAP[type];
   ctx.strokeStyle = color || getThemeColor('black', theme);
   const lineDash = getLineDash(type);
-  if (type === 'double') {
+  if (type === 'double' && position !== 'diagonalUp' && position !== 'diagonalDown') {
     list = getDoubleLine(list, position, true);
   }
   if (lineDash.length > 0) {
@@ -282,13 +303,145 @@ function splitLongWords(
   });
 }
 
+export const INDENT_SIZE = 8;
+
+function isJustified(align?: EHorizontalAlign) {
+  return align === EHorizontalAlign.JUSTIFY || align === EHorizontalAlign.DISTRIBUTED;
+}
+
+function clampRotation(value?: number): number {
+  if (!value || !Number.isFinite(value)) return 0;
+  return Math.max(-90, Math.min(90, value));
+}
+
+type TextLine = { x: number; y: number; width: number; height: number; text: string };
+
+function drawTextLines(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  lines: TextLine[],
+  style: Partial<StyleType>,
+  fontSize: number,
+  strokeStyle: string,
+) {
+  const lineGap = Math.ceil((fontSize * (1.5 - 1)) / 2);
+  let list: Point[] = [];
+  for (const item of lines) {
+    fillText(ctx, item.text, item.x, item.y);
+    if (style.underline) {
+      const t = item.y + item.height + lineGap / 2;
+      const point: Point[] = [
+        [item.x, t],
+        [item.x + item.width, t],
+      ];
+      if (style.underline === EUnderLine.DOUBLE) {
+        list = list.concat(getDoubleLine(point, 'bottom', false));
+      } else {
+        list = list.concat(point);
+      }
+    }
+    if (style.isStrike) {
+      const t = item.y + item.height / 2 + lineGap / 2;
+      list = list.concat([
+        [item.x, t],
+        [item.x + item.width, t],
+      ]);
+    }
+  }
+  if (list.length > 0) {
+    ctx.strokeStyle = strokeStyle;
+    drawLines(ctx, list);
+  }
+}
+
+function renderRotatedText(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  position: CanvasOverlayPosition,
+  texts: TextItem[],
+  style: Partial<StyleType>,
+  rotation: number,
+  strokeStyle: string,
+): IWindowSize {
+  const fontSize = style.fontSize || DEFAULT_FONT_SIZE;
+  const lineGap = Math.ceil((fontSize * (1.5 - 1)) / 2);
+  const text = texts.map((item) => item.str).join('');
+  const textWidth = texts.reduce((sum, item) => sum + item.width, 0);
+  const lineHeight = Math.max(fontSize, ...texts.map((item) => item.height));
+  const boxWidth = textWidth + lineGap;
+  const boxHeight = Math.max(lineHeight, fontSize * 1.5) + lineGap;
+  const angle = (-rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(angle));
+  const sin = Math.abs(Math.sin(angle));
+  const width = Math.ceil(boxWidth * cos + boxHeight * sin);
+  const height = Math.ceil(boxWidth * sin + boxHeight * cos);
+  if (width > position.width || height > position.height) {
+    return { width, height };
+  }
+  let centerX = position.left + position.width / 2;
+  if (style.horizontalAlign === EHorizontalAlign.LEFT) {
+    centerX = position.left + lineGap + width / 2;
+  } else if (style.horizontalAlign === EHorizontalAlign.RIGHT) {
+    centerX = position.left + position.width - lineGap - width / 2;
+  }
+  let centerY = position.top + position.height / 2;
+  if (style.verticalAlign === EVerticalAlign.TOP) {
+    centerY = position.top + lineGap + height / 2;
+  } else if (style.verticalAlign === EVerticalAlign.BOTTOM) {
+    centerY = position.top + position.height - lineGap - height / 2;
+  }
+  ctx.save();
+  ctx.translate(npx(centerX), npx(centerY));
+  ctx.rotate(angle);
+  drawTextLines(
+    ctx,
+    [{ text, x: -textWidth / 2, y: -lineHeight / 2, width: textWidth, height: lineHeight }],
+    style,
+    fontSize,
+    strokeStyle,
+  );
+  ctx.restore();
+  return { width, height };
+}
+
+function renderStackedText(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  position: CanvasOverlayPosition,
+  text: string,
+  style: Partial<StyleType>,
+  strokeStyle: string,
+  indentSize: number,
+): IWindowSize {
+  const fontSize = style.fontSize || DEFAULT_FONT_SIZE;
+  const characters = Array.from(text);
+  const items = characters.flatMap((char) => {
+    if (char === '\n') return [{ str: '\n', width: 0, height: fontSize }];
+    const size = measureText(ctx, char);
+    return [
+      { str: char, width: size.width, height: size.height || fontSize },
+      { str: '\n', width: 0, height: fontSize },
+    ];
+  });
+  if (items.at(-1)?.str === '\n' && characters.at(-1) !== '\n') items.pop();
+  const { width, height, resultList } = computeCell(
+    items,
+    position,
+    { ...style, isWrapText: false },
+    indentSize,
+  );
+  if (width > 0 && height > 0) drawTextLines(ctx, resultList, style, fontSize, strokeStyle);
+  return { width: Math.ceil(width), height: Math.ceil(height) };
+}
+
 export function renderCell(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   position: CanvasOverlayPosition,
-  cellInfo: ModelCellType,
+  source: ModelCellType,
   isMergeCell?: boolean,
   theme?: ThemeType,
+  zoom = 1,
 ): IWindowSize {
+  // Zoom scales the text; cell boxes are already scaled by the caller.
+  const cellInfo: ModelCellType =
+    zoom === 1 ? source : { ...source, fontSize: (source.fontSize || DEFAULT_FONT_SIZE) * zoom };
   const { value, formula: _formula, ...style } = cellInfo;
   const result: IWindowSize = { height: 0, width: 0 };
   if (value === '' && isEmpty(style)) {
@@ -311,7 +464,9 @@ export function renderCell(
     fillRect(ctx, position.left, position.top, position.width, position.height);
   }
   // error text
-  let fillStyle = cellInfo?.fontColor || getThemeColor('contentColor', theme);
+  let fillStyle =
+    cellInfo?.fontColor ||
+    getThemeColor(cellInfo?.hyperlink ? 'hyperlinkColor' : 'contentColor', theme);
   if (anyError(text)) {
     fillStyle = getThemeColor('errorFormulaColor', theme);
   }
@@ -320,15 +475,26 @@ export function renderCell(
   ctx.fillStyle = fillStyle;
 
   const realStyle = { ...cellInfo };
+  if (cellInfo?.hyperlink && realStyle.underline === undefined) {
+    realStyle.underline = EUnderLine.SINGLE;
+  }
   let align = realStyle?.horizontalAlign;
   if (realStyle?.horizontalAlign === undefined && isRight) {
     align = EHorizontalAlign.RIGHT;
   }
+  // The worker widens the box for the span; inside it the text is simply centered.
+  if (align === EHorizontalAlign.CENTER_CONTINUOUS) align = EHorizontalAlign.CENTER;
   realStyle.horizontalAlign = align;
+  // Justified text always wraps, as in Excel.
+  if (isJustified(align)) realStyle.isWrapText = true;
+  if (realStyle.textRotation === 255 && text) {
+    return renderStackedText(ctx, position, text, realStyle, fillStyle, INDENT_SIZE * zoom);
+  }
+  const rotation = clampRotation(realStyle.textRotation);
 
   // show all date text
   const isDate = !realStyle?.isWrapText && isDateFormat(format);
-  const texts = isDate ? [text] : splitWords(text, cellInfo?.isWrapText, isMergeCell);
+  const texts = isDate || rotation ? [text] : splitWords(text, realStyle?.isWrapText, isMergeCell);
   const measuredTexts: TextItem[] = texts.map((item) => {
     const size = measureText(ctx, item);
     return {
@@ -337,6 +503,12 @@ export function renderCell(
       height: size.height === 0 ? fontSize : size.height,
     };
   });
+  if (rotation && text) {
+    const size = renderRotatedText(ctx, position, measuredTexts, realStyle, rotation, fillStyle);
+    result.height = Math.ceil(size.height);
+    result.width = Math.ceil(size.width);
+    return result;
+  }
   const textList = realStyle?.isWrapText
     ? splitLongWords(
         ctx,
@@ -347,36 +519,14 @@ export function renderCell(
     : measuredTexts;
 
   // fill text
-  const { width, height, resultList } = computeCell(textList, position, realStyle);
+  const { width, height, resultList } = computeCell(
+    textList,
+    position,
+    realStyle,
+    INDENT_SIZE * zoom,
+  );
   if (width > 0 && height > 0) {
-    const lineGap = Math.ceil((fontSize * (1.5 - 1)) / 2);
-    let list: Point[] = [];
-    for (const item of resultList) {
-      fillText(ctx, item.text, item.x, item.y);
-      if (realStyle?.underline) {
-        ctx.strokeStyle = fillStyle;
-        const t = item.y + item.height + lineGap / 2;
-        const point: Point[] = [
-          [item.x, t],
-          [item.x + item.width, t],
-        ];
-        if (realStyle?.underline === EUnderLine.DOUBLE) {
-          list = list.concat(getDoubleLine(point, 'bottom', false));
-        } else {
-          list = list.concat(point);
-        }
-      }
-      if (realStyle?.isStrike) {
-        ctx.strokeStyle = fillStyle;
-        const t = item.y + item.height / 2 + lineGap / 2;
-        list = list.concat([
-          [item.x, t],
-          [item.x + item.width, t],
-        ]);
-      }
-    }
-    // underline strike
-    drawLines(ctx, list);
+    drawTextLines(ctx, resultList, realStyle, fontSize, fillStyle);
   }
 
   result.height = Math.ceil(height);
@@ -384,23 +534,61 @@ export function renderCell(
 
   return result;
 }
+
+type ComputedLine = { text: string; width: number; height: number; items: TextItem[] };
+
+/** Positions the items of one line so it fills `targetWidth`, widening spaces first. */
+function justifyLine(line: ComputedLine, x: number, y: number, targetWidth: number): TextLine[] {
+  const items = line.items.filter((item) => item.str !== '');
+  // Spaces at the ends of a wrapped line do not take part in the distribution.
+  while (items.length && items[0].str.trim() === '') items.shift();
+  while (items.length && items[items.length - 1].str.trim() === '') items.pop();
+  if (items.length === 0) return [];
+  const lineWidth = items.reduce((sum, item) => sum + item.width, 0);
+  const extra = targetWidth - lineWidth;
+  const text = items.map((item) => item.str).join('');
+  if (extra <= 0) {
+    return [{ text, x, y, width: lineWidth, height: line.height }];
+  }
+  if (items.length === 1) {
+    return [{ text, x: x + extra / 2, y, width: lineWidth, height: line.height }];
+  }
+  const spaces = items.filter((item) => item.str.trim() === '').length;
+  const perSpace = spaces > 0 ? extra / spaces : 0;
+  const perGap = spaces > 0 ? 0 : extra / (items.length - 1);
+  const result: TextLine[] = [];
+  let cursor = x;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    const isSpace = item.str.trim() === '';
+    const width = item.width + (isSpace ? perSpace : 0);
+    result.push({ text: item.str, x: cursor, y, width, height: item.height });
+    cursor += width + (index < items.length - 1 ? perGap : 0);
+  }
+  return result;
+}
+
 function computeCell(
   texts: TextItem[],
   cellInfo: CanvasOverlayPosition,
   style?: Partial<StyleType>,
+  indentSize = INDENT_SIZE,
 ) {
   const fontSize = style?.fontSize ? style.fontSize : DEFAULT_FONT_SIZE;
   const lineGap = Math.ceil((fontSize * (1.5 - 1)) / 2);
   const verticalAlign = style?.verticalAlign ?? EVerticalAlign.MIDDLE;
+  const align = style?.horizontalAlign;
+  const indent =
+    align === EHorizontalAlign.LEFT || align === undefined || align === EHorizontalAlign.RIGHT
+      ? Math.max(0, style?.indent ?? 0) * indentSize
+      : 0;
   const { left, top, height } = cellInfo;
   const width = style?.isWrapText
     ? cellInfo.width
     : Math.max(cellInfo.width, ...texts.map((v) => v.width));
-  const lines: Array<{
-    text: string;
-    width: number;
-    height: number;
-  }> = [];
+  const lines: ComputedLine[] = [];
+  // Index of the last line of each paragraph; justified text leaves those ragged.
+  const paragraphEnds = new Set<number>();
   const sourceLines: TextItem[][] = [[]];
   for (const item of texts) {
     if (item.str === '\n') sourceLines.push([]);
@@ -409,25 +597,29 @@ function computeCell(
 
   for (const sourceLine of sourceLines) {
     if (style?.isWrapText) {
-      const maxLineWidth = Math.max(0, width - lineGap);
+      const maxLineWidth = Math.max(0, width - lineGap - indent);
       let line = '';
       let lineWidth = 0;
       let lineHeight = 0;
+      let items: TextItem[] = [];
       const addLine = () => {
         lines.push({
           text: line,
           width: lineWidth,
           height: lineHeight || fontSize,
+          items,
         });
         line = '';
         lineWidth = 0;
         lineHeight = 0;
+        items = [];
       };
       for (const item of sourceLine) {
         if (line && lineWidth + item.width > maxLineWidth) addLine();
         line += item.str;
         lineWidth += item.width;
         lineHeight = Math.max(lineHeight, item.height);
+        items.push(item);
       }
       addLine();
     } else {
@@ -435,22 +627,26 @@ function computeCell(
       let lineWidth = 0;
       let lineHeight = 0;
       let remainingWidth = width;
+      const items: TextItem[] = [];
       for (const item of sourceLine) {
         if (remainingWidth < item.width) break;
         line += item.str;
         lineWidth += item.width;
         lineHeight = Math.max(lineHeight, item.height);
         remainingWidth -= item.width;
+        items.push(item);
       }
       lines.push({
         text: line,
         width: lineWidth,
         height: lineHeight || fontSize,
+        items,
       });
     }
+    paragraphEnds.add(lines.length - 1);
   }
 
-  const textWidth = Math.max(0, ...lines.map((line) => line.width)) + lineGap;
+  const textWidth = Math.max(0, ...lines.map((line) => line.width)) + lineGap + indent;
   const contentHeight = lines.reduce(
     (total, line, index) =>
       total + line.height + (style?.isWrapText || index > 0 ? lineGap * 2 : 0),
@@ -458,39 +654,49 @@ function computeCell(
   );
   const textHeight = Math.max(contentHeight, fontSize * 1.5) + lineGap;
   if (textWidth > width || textHeight > height) {
-    return { width: textWidth, height: textHeight, resultList: [] };
+    return { width: textWidth, height: textHeight, resultList: [] as TextLine[] };
   }
 
-  let x = left + lineGap;
+  let x = left + lineGap + indent;
   let y = top + (height - textHeight) / 2 + lineGap;
   if (verticalAlign === EVerticalAlign.TOP) {
     y = top + lineGap;
   } else if (verticalAlign === EVerticalAlign.BOTTOM) {
     y = top + (height - textHeight) + lineGap;
   }
-  if (style?.horizontalAlign === EHorizontalAlign.CENTER) {
+  if (align === EHorizontalAlign.CENTER) {
     x = left + (width - textWidth) / 2;
-  } else if (style?.horizontalAlign === EHorizontalAlign.RIGHT) {
-    x = left + (width - textWidth) - lineGap;
+  } else if (align === EHorizontalAlign.RIGHT) {
+    x = left + (width - textWidth) - lineGap - indent;
   }
+  const innerWidth = width - lineGap * 2;
   let lineTop = y;
-  const resultList = [];
+  const resultList: TextLine[] = [];
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     if (line.text) {
-      resultList.push({
-        text: line.text,
-        x:
-          x +
-          (style?.horizontalAlign === EHorizontalAlign.CENTER
-            ? (textWidth - lineGap - line.width) / 2
-            : style?.horizontalAlign === EHorizontalAlign.RIGHT
-              ? textWidth - lineGap - line.width
-              : 0),
-        y: lineTop,
-        width: line.width,
-        height: line.height,
-      });
+      const lineX =
+        x +
+        (align === EHorizontalAlign.CENTER
+          ? (textWidth - lineGap - line.width) / 2
+          : align === EHorizontalAlign.RIGHT
+            ? textWidth - lineGap - line.width
+            : 0);
+      if (align === EHorizontalAlign.FILL) {
+        // Repeat the text until the cell is full.
+        let cursor = left + lineGap;
+        do {
+          resultList.push({ text: line.text, x: cursor, y: lineTop, ...sizeOf(line) });
+          cursor += line.width;
+        } while (line.width > 0 && cursor + line.width <= left + lineGap + innerWidth);
+      } else if (
+        align === EHorizontalAlign.DISTRIBUTED ||
+        (align === EHorizontalAlign.JUSTIFY && !paragraphEnds.has(index))
+      ) {
+        resultList.push(...justifyLine(line, left + lineGap, lineTop, innerWidth));
+      } else {
+        resultList.push({ text: line.text, x: lineX, y: lineTop, ...sizeOf(line) });
+      }
     }
     lineTop += line.height + (style?.isWrapText || index < lines.length - 1 ? lineGap * 2 : 0);
   }
@@ -499,4 +705,8 @@ function computeCell(
     height: textHeight,
     resultList,
   };
+}
+
+function sizeOf(line: ComputedLine) {
+  return { width: line.width, height: line.height };
 }

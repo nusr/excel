@@ -1,0 +1,301 @@
+import type {
+  CellMeta,
+  ClipboardSnapshot,
+  CommentItem,
+  ConditionalFormatRule,
+  DataValidationItem,
+  IRange,
+  ModelCellType,
+  PasteMode,
+  PasteOptions,
+  PlacedSnapshot,
+} from '../types';
+import { CELL_META_KEYS } from './constant';
+
+// Pasted from another page, so every field is bounded and type-checked before use.
+const MAX_TEXT = 32767;
+const MAX_ITEMS = 10000;
+const VALIDATION_OPERATORS = new Set([
+  'between',
+  'notBetween',
+  'equal',
+  'notEqual',
+  'greaterThan',
+  'lessThan',
+  'greaterThanOrEqual',
+  'lessThanOrEqual',
+]);
+
+/** Content modes whose pasted cells carry the source's whole metadata, like a same-editor paste. */
+const FULL_META_MODES = new Set<PasteMode>([
+  'all',
+  'allExceptBorders',
+  'allMergingConditionalFormats',
+]);
+
+/**
+ * Captures what the clipboard HTML cannot carry — cell metadata and conditional formats —
+ * as offsets from the copied range's top-left cell, so another editor can restore them.
+ */
+export function buildClipboardSnapshot(
+  range: Omit<IRange, 'sheetId'>,
+  getCell: (row: number, col: number) => ModelCellType | undefined,
+  rules: ConditionalFormatRule[],
+): ClipboardSnapshot | undefined {
+  const meta: ClipboardSnapshot['meta'] = [];
+  for (let r = 0; r < range.rowCount; r++) {
+    for (let c = 0; c < range.colCount; c++) {
+      const cell = getCell(range.row + r, range.col + c);
+      if (!cell) continue;
+      const item: CellMeta = {};
+      for (const key of CELL_META_KEYS) {
+        if (cell[key] !== undefined) (item as Record<string, unknown>)[key] = cell[key];
+      }
+      if (Object.keys(item).length) meta.push({ row: r, col: c, ...item });
+    }
+  }
+  const copiedRules: ClipboardSnapshot['rules'] = [];
+  for (const rule of rules) {
+    const r0 = Math.max(rule.range.row, range.row);
+    const c0 = Math.max(rule.range.col, range.col);
+    const r1 = Math.min(rule.range.row + rule.range.rowCount, range.row + range.rowCount);
+    const c1 = Math.min(rule.range.col + rule.range.colCount, range.col + range.colCount);
+    if (r1 <= r0 || c1 <= c0) continue;
+    const { id: _id, range: _range, ...rest } = rule;
+    copiedRules.push({
+      ...rest,
+      range: { row: r0 - range.row, col: c0 - range.col, rowCount: r1 - r0, colCount: c1 - c0 },
+    } as ClipboardSnapshot['rules'][number]);
+  }
+  if (meta.length === 0 && copiedRules.length === 0) return undefined;
+  return { rowCount: range.rowCount, colCount: range.colCount, meta, rules: copiedRules };
+}
+
+function isInt(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
+}
+function isText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_TEXT;
+}
+function isColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%]+\)$/i.test(value);
+}
+
+function parseComment(value: unknown): CellMeta['comment'] {
+  if (isText(value)) return value;
+  if (!Array.isArray(value) || value.length > MAX_ITEMS) return undefined;
+  const items: CommentItem[] = [];
+  for (const item of value) {
+    if (!item || !isText(item.id) || !isText(item.author) || !isText(item.text)) return undefined;
+    if (typeof item.time !== 'number' || !Number.isFinite(item.time)) return undefined;
+    const mentions = Array.isArray(item.mentions) ? item.mentions.filter(isText) : undefined;
+    items.push({
+      id: item.id,
+      author: item.author,
+      text: item.text,
+      time: item.time,
+      ...(item.resolved === true ? { resolved: true } : {}),
+      ...(mentions?.length ? { mentions } : {}),
+    });
+  }
+  return items.length ? items : undefined;
+}
+
+function parseValidation(value: unknown): DataValidationItem | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const item = value as Record<string, unknown>;
+  if (item.type === 'list')
+    return isText(item.source) ? { type: 'list', source: item.source } : undefined;
+  if (item.type === 'custom') {
+    return isText(item.formula) ? { type: 'custom', formula: item.formula } : undefined;
+  }
+  if (
+    (item.type === 'whole' ||
+      item.type === 'decimal' ||
+      item.type === 'date' ||
+      item.type === 'textLength') &&
+    VALIDATION_OPERATORS.has(item.operator as string) &&
+    isText(item.value1) &&
+    (item.value2 === undefined || isText(item.value2))
+  ) {
+    return {
+      type: item.type,
+      operator: item.operator as Extract<DataValidationItem, { operator: unknown }>['operator'],
+      value1: item.value1,
+      ...(item.value2 === undefined ? {} : { value2: item.value2 }),
+    };
+  }
+  return undefined;
+}
+
+function parseRule(value: unknown, rows: number, cols: number) {
+  if (!value || typeof value !== 'object') return undefined;
+  const rule = value as Record<string, unknown>;
+  const range = rule.range as Record<string, unknown> | undefined;
+  if (
+    !range ||
+    !isInt(range.row, rows - 1) ||
+    !isInt(range.col, cols - 1) ||
+    !isInt(range.rowCount) ||
+    !isInt(range.colCount) ||
+    (range.rowCount as number) < 1 ||
+    (range.colCount as number) < 1
+  ) {
+    return undefined;
+  }
+  const box = {
+    row: range.row as number,
+    col: range.col as number,
+    rowCount: Math.min(range.rowCount as number, rows - (range.row as number)),
+    colCount: Math.min(range.colCount as number, cols - (range.col as number)),
+  };
+  const stopIfTrue = rule.stopIfTrue === true ? { stopIfTrue: true } : {};
+  if (rule.type === 'dataBar' && isColor(rule.color)) {
+    return { type: 'dataBar' as const, color: rule.color, range: box, ...stopIfTrue };
+  }
+  if (
+    rule.type === 'colorScale' &&
+    isColor(rule.minColor) &&
+    isColor(rule.maxColor) &&
+    (rule.midColor === undefined || isColor(rule.midColor))
+  ) {
+    return {
+      type: 'colorScale' as const,
+      minColor: rule.minColor,
+      maxColor: rule.maxColor,
+      ...(rule.midColor === undefined ? {} : { midColor: rule.midColor as string }),
+      range: box,
+      ...stopIfTrue,
+    };
+  }
+  if (
+    rule.type === 'cellValue' &&
+    VALIDATION_OPERATORS.has(rule.operator as string) &&
+    isText(rule.value1) &&
+    (rule.value2 === undefined || isText(rule.value2)) &&
+    rule.style &&
+    typeof rule.style === 'object'
+  ) {
+    // Only plain style fields; anything else in an untrusted rule is dropped.
+    const style: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(rule.style as Record<string, unknown>)) {
+      if (typeof item === 'boolean' || typeof item === 'number' || isText(item)) style[key] = item;
+    }
+    return {
+      type: 'cellValue' as const,
+      operator: rule.operator as Extract<ConditionalFormatRule, { operator: unknown }>['operator'],
+      value1: rule.value1,
+      ...(rule.value2 === undefined ? {} : { value2: rule.value2 as string }),
+      style,
+      range: box,
+      ...stopIfTrue,
+    };
+  }
+  return undefined;
+}
+
+/** Validates an untrusted snapshot, dropping entries that are malformed or out of range. */
+export function parseClipboardSnapshot(value: unknown): ClipboardSnapshot | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const data = value as Record<string, unknown>;
+  const rows = data.rowCount;
+  const cols = data.colCount;
+  if (!isInt(rows) || !isInt(cols) || rows < 1 || cols < 1) return undefined;
+  const meta: ClipboardSnapshot['meta'] = [];
+  for (const entry of Array.isArray(data.meta) ? data.meta.slice(0, MAX_ITEMS) : []) {
+    if (!entry || !isInt(entry.row, rows - 1) || !isInt(entry.col, cols - 1)) continue;
+    const item: ClipboardSnapshot['meta'][number] = { row: entry.row, col: entry.col };
+    if (isText(entry.hyperlink)) item.hyperlink = entry.hyperlink;
+    const comment = parseComment(entry.comment);
+    if (comment !== undefined) item.comment = comment;
+    const validation = parseValidation(entry.validation);
+    if (validation) item.validation = validation;
+    if (Object.keys(item).length > 2) meta.push(item);
+  }
+  const rules: ClipboardSnapshot['rules'] = [];
+  for (const entry of Array.isArray(data.rules) ? data.rules.slice(0, MAX_ITEMS) : []) {
+    const rule = parseRule(entry, rows, cols);
+    if (rule) rules.push(rule as ClipboardSnapshot['rules'][number]);
+  }
+  if (meta.length === 0 && rules.length === 0) return undefined;
+  return { rowCount: rows, colCount: cols, meta, rules };
+}
+
+/**
+ * Maps a snapshot onto the paste destination for a content mode: which metadata fields and
+ * which conditional formats travel, transposing offsets when asked. Returns undefined when the
+ * mode carries neither.
+ */
+export function placeClipboardSnapshot(
+  snapshot: ClipboardSnapshot,
+  origin: { sheetId: string; row: number; col: number },
+  bounds: { rowCount: number; colCount: number },
+  content: PasteMode,
+  options: PasteOptions,
+  createId: () => string,
+): PlacedSnapshot | undefined {
+  const transpose = Boolean(options.transpose);
+  const fullMeta = FULL_META_MODES.has(content);
+  const metaKeys: ReadonlyArray<keyof CellMeta> = fullMeta
+    ? CELL_META_KEYS
+    : content === 'comments'
+      ? ['comment']
+      : content === 'validation'
+        ? ['validation']
+        : [];
+  const replaceRules = content === 'all' || content === 'formats';
+  const withRules = replaceRules || content === 'allMergingConditionalFormats';
+  if (metaKeys.length === 0 && !withRules) return undefined;
+  const area: IRange = {
+    ...origin,
+    rowCount: Math.min(
+      transpose ? snapshot.colCount : snapshot.rowCount,
+      bounds.rowCount - origin.row,
+    ),
+    colCount: Math.min(
+      transpose ? snapshot.rowCount : snapshot.colCount,
+      bounds.colCount - origin.col,
+    ),
+  };
+  if (area.rowCount <= 0 || area.colCount <= 0) return undefined;
+  const place = (row: number, col: number) => ({
+    row: origin.row + (transpose ? col : row),
+    col: origin.col + (transpose ? row : col),
+  });
+  const inside = (cell: { row: number; col: number }) =>
+    cell.row < area.row + area.rowCount && cell.col < area.col + area.colCount;
+  const meta: PlacedSnapshot['meta'] = [];
+  for (const entry of snapshot.meta) {
+    const cell = place(entry.row, entry.col);
+    if (!inside(cell)) continue;
+    const picked: CellMeta = {};
+    for (const key of metaKeys) {
+      if (entry[key] !== undefined) (picked as Record<string, unknown>)[key] = entry[key];
+    }
+    if (Object.keys(picked).length) meta.push({ ...cell, meta: picked });
+  }
+  const rules: ConditionalFormatRule[] = [];
+  if (withRules) {
+    for (const rule of snapshot.rules) {
+      const start = place(rule.range.row, rule.range.col);
+      const range = {
+        sheetId: origin.sheetId,
+        ...start,
+        rowCount: transpose ? rule.range.colCount : rule.range.rowCount,
+        colCount: transpose ? rule.range.rowCount : rule.range.colCount,
+      };
+      range.rowCount = Math.min(range.rowCount, area.row + area.rowCount - range.row);
+      range.colCount = Math.min(range.colCount, area.col + area.colCount - range.col);
+      if (range.rowCount <= 0 || range.colCount <= 0) continue;
+      rules.push({ ...rule, id: createId(), range } as ConditionalFormatRule);
+    }
+  }
+  return {
+    area,
+    meta,
+    // Skip blanks never clears what is already there.
+    replaceAllMeta: fullMeta && !options.skipBlanks,
+    rules,
+    replaceRules,
+  };
+}

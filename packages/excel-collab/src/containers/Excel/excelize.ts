@@ -7,7 +7,7 @@ export type Excelize = Awaited<ReturnType<typeof init>>;
 let pending: Promise<Excelize> | undefined;
 
 async function initialize(module: typeof import('excelize-wasm')): Promise<Excelize> {
-  if (typeof process !== 'undefined' && process.versions?.node) {
+  if ((globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node) {
     return module.init(wasmUrl);
   }
   const response = await fetch(wasmUrl);

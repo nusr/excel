@@ -1,10 +1,10 @@
 import { IController } from '../../types';
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 
 describe('row.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   describe('setRowHeight', () => {

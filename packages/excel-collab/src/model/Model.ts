@@ -15,6 +15,16 @@ import {
   ModelScroll,
   SYNC_FLAG,
   ModelEventEmitterType,
+  PasteMode,
+  PasteOptions,
+  FindOptions,
+  ReplaceOptions,
+  CellMeta,
+  ConditionalFormatRule,
+  SortKey,
+  SeriesDirection,
+  SeriesOptions,
+  PlacedSnapshot,
 } from '../types';
 import { XLSX_MAX_ROW_COUNT, XLSX_MAX_COL_COUNT, EventEmitter, containRange } from '../util';
 import { Workbook } from './workbook';
@@ -27,6 +37,7 @@ import { RowManager } from './row';
 import { ColManager } from './col';
 import { FilterManger } from './filter';
 import { ScrollManager } from './scroll';
+import { ConditionalFormatManager } from './conditionalFormat';
 import { Doc, UndoManager, type Map as YMap } from 'yjs';
 import { SharedRoot, type SharedType } from '../protocol';
 
@@ -36,6 +47,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   private readonly drawingsManager: Drawing;
   private readonly definedNameManager: DefinedName;
   private readonly worksheetManager: Worksheet;
+  private readonly conditionalFormatManager: ConditionalFormatManager;
   private readonly mergeCellManager: MergeCell;
   private readonly rowManager: RowManager;
   private readonly colManager: ColManager;
@@ -45,14 +57,29 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   private readonly undoManager: UndoManager;
   private readonly root: SharedRoot;
   private readonly observedTypes = new Set<SharedType>();
+  // UndoManager.addToScope copies its whole scope on every call, so newly seen types are
+  // registered in one batch per transaction instead of one call per cell.
+  private pendingScope: SharedType[] = [];
+  private readonly flushScope = () => {
+    if (this.pendingScope.length === 0) return;
+    const types = this.pendingScope;
+    this.pendingScope = [];
+    this.undoManager.addToScope(types);
+  };
+  private sharedTypeCount = -1;
   private readonly observeTypes = () => {
-    for (const type of this.root.types) this.observeType(type);
+    // Root types are never removed, so an unchanged count means there is nothing new to observe.
+    if (this.doc.share.size !== this.sharedTypeCount) {
+      for (const type of this.root.types) this.observeType(type);
+      this.sharedTypeCount = this.doc.share.size;
+    }
+    this.flushScope();
   };
   private readonly observeType = (type: SharedType) => {
     if (this.observedTypes.has(type)) return;
     this.observedTypes.add(type);
     type.observeDeep(this.handleModelChange);
-    if (type !== this.root.get('worksheets')) this.undoManager.addToScope(type);
+    if (type !== this.root.get('worksheets')) this.pendingScope.push(type);
   };
   private readonly handleModelChange: Parameters<YMap<unknown>['observeDeep']>[0] = (event) => {
     this.emit('modelChange', { event });
@@ -72,6 +99,8 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     );
     this.observeTypes();
     root.onType(this.observeType);
+    // Runs before the UndoManager inspects the transaction, so cells created in it are tracked.
+    doc.on('beforeObserverCalls', this.flushScope);
     doc.on('afterTransaction', this.observeTypes);
 
     this.workbookManager = new Workbook(this);
@@ -79,6 +108,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.drawingsManager = new Drawing(this);
     this.definedNameManager = new DefinedName(this);
     this.worksheetManager = new Worksheet(this, worker);
+    this.conditionalFormatManager = new ConditionalFormatManager(this);
     this.mergeCellManager = new MergeCell(this);
     this.rowManager = new RowManager(this);
     this.colManager = new ColManager(this);
@@ -95,6 +125,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     return this.root;
   }
   destroy() {
+    this.doc.off('beforeObserverCalls', this.flushScope);
     this.doc.off('afterTransaction', this.observeTypes);
     this.root.onType();
     this.observedTypes.forEach((type) => type.unobserveDeep(this.handleModelChange));
@@ -197,6 +228,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
       this.rowManager.fromJSON(json);
       this.colManager.fromJSON(json);
       this.filterManager.fromJSON(json);
+      this.conditionalFormatManager.fromJSON(json);
       this.scrollManager.fromJSON(json);
     }, SYNC_FLAG.SKIP_UNDO_REDO);
   toJSON = (): ModelJSON => {
@@ -351,14 +383,52 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     return this.undoManager.canUndo();
   }
   undo(): void {
+    this.flushScope();
     this.undoManager.undo();
   }
   redo(): void {
+    this.flushScope();
     this.undoManager.redo();
   }
 
-  pasteRange(fromRange: IRange, isCut: boolean): IRange {
-    return this.worksheetManager.pasteRange(fromRange, isCut);
+  pasteRange(fromRange: IRange, isCut: boolean, mode?: PasteMode, options?: PasteOptions): IRange {
+    return this.worksheetManager.pasteRange(fromRange, isCut, mode, options);
+  }
+  applyClipboardSnapshot(placed: PlacedSnapshot): void {
+    this.worksheetManager.applyClipboardSnapshot(placed);
+  }
+  sortRange(range: IRange, keys: SortKey[]): void {
+    this.worksheetManager.sortRange(range, keys);
+  }
+  getConditionalFormats(sheetId?: string): ConditionalFormatRule[] {
+    return this.conditionalFormatManager.getConditionalFormats(sheetId);
+  }
+  setConditionalFormat(rule: ConditionalFormatRule): void {
+    this.conditionalFormatManager.setConditionalFormat(rule);
+  }
+  deleteConditionalFormat(id: string): void {
+    this.conditionalFormatManager.deleteConditionalFormat(id);
+  }
+  moveSheet(sheetId: string, beforeSheetId?: string): void {
+    this.workbookManager.moveSheet(sheetId, beforeSheetId);
+  }
+  findCells(options: FindOptions): IRange[] {
+    return this.worksheetManager.findCells(options);
+  }
+  replaceCells(options: ReplaceOptions, ranges?: IRange[]): number {
+    return this.worksheetManager.replaceCells(options, ranges);
+  }
+  fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void {
+    this.worksheetManager.fillSeries(range, direction, options);
+  }
+  removeDuplicates(range: IRange, cols: number[]): number {
+    return this.worksheetManager.removeDuplicates(range, cols);
+  }
+  autoFill(source: IRange, target: IRange): void {
+    this.worksheetManager.autoFill(source, target);
+  }
+  updateCellMeta(meta: CellMeta, range: IRange): void {
+    this.worksheetManager.updateCellMeta(meta, range);
   }
   deleteAll(sheetId?: string, preserveDefinedNames = false): void {
     this.rowManager.deleteAll(sheetId);
@@ -368,6 +438,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.drawingsManager.deleteAll(sheetId);
     if (!preserveDefinedNames) this.definedNameManager.deleteAll(sheetId);
     this.filterManager.deleteAll(sheetId);
+    this.conditionalFormatManager.deleteAll(sheetId);
   }
   getDefineNameList(): DefinedNameItem[] {
     return this.definedNameManager.getDefineNameList();

@@ -3,6 +3,7 @@ import { useUserInfo, useExcel, useCoreStore, useScrollStore } from '../store';
 import { UserItem, CanvasOverlayPosition } from '../../types';
 import styles from './index.module.css';
 import i18n from '../../i18n';
+import { userDisplayName } from '../../util';
 
 function getBytesFromUint32(num: number) {
   const bytes = [];
@@ -32,6 +33,7 @@ export const Collaboration = () => {
 export const User: React.FunctionComponent<UserItem & { row: number; col: number }> = ({
   range,
   clientId,
+  name,
   row,
   col,
 }) => {
@@ -60,7 +62,7 @@ export const User: React.FunctionComponent<UserItem & { row: number; col: number
   return (
     <div className={styles.user} style={{ ...position, border: `2px solid ${color}` }}>
       <div className={styles.userContent} style={{ color }}>
-        {`${i18n.t('user-name')} ${clientId}`}
+        {userDisplayName({ clientId, name }, i18n.t('user-name'))}
       </div>
     </div>
   );

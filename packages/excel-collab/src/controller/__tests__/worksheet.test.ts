@@ -1,11 +1,11 @@
 import { DEFAULT_TEXT_FORMAT_CODE } from '../../util';
 import { ModelCellType, WorksheetData, IController } from '../../types';
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 
 describe('worksheet.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   describe('cell value', () => {

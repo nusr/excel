@@ -2,7 +2,7 @@ import i18n from '../../i18n';
 import { EUnderLine, OptionItem, EMergeCellType } from '../../types';
 import { getFormatCode } from '../../util';
 
-export const underlineOptionList: OptionItem[] = [
+export const getUnderlineOptionList = (): OptionItem[] => [
   {
     value: EUnderLine.NONE,
     label: i18n.t('none'),
@@ -17,7 +17,16 @@ export const underlineOptionList: OptionItem[] = [
   },
 ];
 
-export const mergeOptionList: OptionItem[] = [
+export const getTextRotationOptionList = (): OptionItem[] => [
+  { value: 0, label: i18n.t('no-rotation') },
+  { value: 45, label: i18n.t('angle-counterclockwise') },
+  { value: -45, label: i18n.t('angle-clockwise') },
+  { value: 90, label: i18n.t('rotate-text-up') },
+  { value: -90, label: i18n.t('rotate-text-down') },
+  { value: 255, label: i18n.t('stacked-text') },
+];
+
+export const getMergeOptionList = (): OptionItem[] => [
   {
     value: EMergeCellType.MERGE_CENTER,
     label: i18n.t('merge-and-center'),
@@ -32,7 +41,7 @@ export const mergeOptionList: OptionItem[] = [
   },
 ];
 
-export const numberFormatOptionList = [
+export const getNumberFormatOptionList = () => [
   {
     value: getFormatCode(0),
     label: i18n.t('general'),

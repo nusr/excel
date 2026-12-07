@@ -1,17 +1,19 @@
 import { ExcelEditor, EditorProps, StateContext, StateContextValue } from './containers';
-import { memo, useEffect, useRef, useState } from 'react';
-import { initController } from './controller';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { initController } from './controller/init';
 import Worker from './worker?worker&inline';
 import { Doc } from 'yjs';
 import i18n from './i18n';
-import { RTL_LANGUAGE_LIST } from './util/constant';
 
 export type DocConfig = ConstructorParameters<typeof Doc>[0];
 
 export type ExcelProps = EditorProps & {
   doc?: Doc;
   docConfig?: DocConfig;
-} & Pick<StateContextValue, 'provider' | 'awareness' | 'whenSynced'>;
+} & Pick<
+    StateContextValue,
+    'provider' | 'awareness' | 'whenSynced' | 'userName' | 'mentionDirectory'
+  >;
 
 export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
   const { doc, provider, awareness, docConfig, whenSynced } = props;
@@ -20,13 +22,23 @@ export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
     undefined,
   );
   const generation = useRef(0);
+  // Wait for the remembered language so the editor does not flash English first.
+  const [languageReady, setLanguageReady] = useState(i18n.isLoaded);
 
   useEffect(() => {
-    i18n.init();
-    if (RTL_LANGUAGE_LIST.includes(i18n.current as any)) {
-      document.documentElement.dataset.layoutDirection = 'rtl';
-    }
+    let cancelled = false;
+    i18n
+      .init()
+      .catch((error: unknown) => console.error('Failed to load translations', error))
+      .then(() => {
+        if (!cancelled) setLanguageReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
+  useEffect(() => {
     let realDoc: Doc | undefined = undefined;
 
     if (doc) {
@@ -61,9 +73,22 @@ export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
     }
   }, [doc, provider, awareness, whenSynced, docConfig]);
 
+  // The display name can change without recreating the controller.
+  const contextValue = useMemo(
+    () =>
+      value
+        ? {
+            ...value,
+            userName: props.userName,
+            mentionDirectory: props.mentionDirectory,
+          }
+        : undefined,
+    [value, props.userName, props.mentionDirectory],
+  );
+
   return (
-    <StateContext.Provider value={value}>
-      {value && <ExcelEditor key={value.editorKey} {...props} />}
+    <StateContext.Provider value={contextValue}>
+      {value && languageReady && <ExcelEditor key={value.editorKey} {...props} />}
     </StateContext.Provider>
   );
 });

@@ -17,23 +17,18 @@ import {
   DEFAULT_FORMAT_CODE,
   getFormatCode,
   parseNumber,
-  isTestEnv,
   KEY_LIST,
 } from '../../util';
 import { getThemeColor } from '../../theme';
 import {
-  CoreStore,
-  useActiveCell,
-  useCoreStore,
-  useScrollStore,
-  FloatElementItem,
-  useStyleStore,
-  useUserInfo,
+  type CoreStore,
+  type FloatElementItem,
+  type EditorStores,
+  getEditorStores,
 } from '../../containers/store';
 import { MainCanvas, registerGlobalEvent, scrollSheetToView } from '../../canvas';
-import { numberFormat as numberFormatUtil, isDateFormat } from '../../formula';
+import { numberFormat as numberFormatUtil, isDateFormat } from '../../formula/numberFormat';
 import { initFontFamilyList } from './isSupportFontFamily';
-import { queue } from '../../component/Toast';
 
 function updateStore<T>(store: StoreApi<T>, patch: Partial<T>) {
   store.setState((state) => {
@@ -114,7 +109,11 @@ function getActiveCellPosition(controller: IController, canvas: HTMLCanvasElemen
   };
 }
 
-function updateActiveCell(controller: IController, canvas: HTMLCanvasElement) {
+function updateActiveCell(
+  controller: IController,
+  canvas: HTMLCanvasElement,
+  stores: EditorStores,
+) {
   const { range: activeCell, isMerged } = controller.getActiveRange();
   const sheetId = activeCell.sheetId || controller.getCurrentSheetId();
   const cell = controller.getCell(activeCell);
@@ -128,7 +127,7 @@ function updateActiveCell(controller: IController, canvas: HTMLCanvasElement) {
   let fontFamily = cell?.fontFamily ?? '';
   if (!fontFamily) {
     let defaultFontFamily = '';
-    const list = useCoreStore.getState().fontFamilies;
+    const list = stores.core.getState().fontFamilies;
     for (const item of list) {
       if (!item.disabled) {
         defaultFontFamily = String(item.value);
@@ -148,6 +147,8 @@ function updateActiveCell(controller: IController, canvas: HTMLCanvasElement) {
     underline = EUnderLine.NONE,
     horizontalAlign,
     verticalAlign = EVerticalAlign.MIDDLE,
+    indent = 0,
+    textRotation = 0,
   } = cell || {};
 
   const numberFormat = cell?.numberFormat || DEFAULT_FORMAT_CODE;
@@ -173,14 +174,14 @@ function updateActiveCell(controller: IController, canvas: HTMLCanvasElement) {
     }
   }
 
-  updateStore(useActiveCell, {
+  updateStore(stores.activeCell, {
     ...getActiveCellPosition(controller, canvas),
     value: cell?.formula || realValue,
     defineName,
     displayValue: cell?.formula || displayValue,
   });
 
-  updateStore(useStyleStore, {
+  updateStore(stores.style, {
     isBold,
     isItalic,
     isStrike,
@@ -195,6 +196,8 @@ function updateActiveCell(controller: IController, canvas: HTMLCanvasElement) {
     mergeType,
     horizontalAlign: horAlign,
     verticalAlign,
+    indent,
+    textRotation,
   });
 }
 
@@ -203,6 +206,10 @@ const handleStateChange = (
   controller: IController,
   canvas: HTMLCanvasElement,
 ) => {
+  const stores = getEditorStores(controller);
+  if (stores.core.getState().zoom !== controller.getZoom()) {
+    stores.core.getState().setZoom(controller.getZoom());
+  }
   const activeCellChanged =
     changeSet.has('rangeMap') ||
     changeSet.has('cellStyle') ||
@@ -216,13 +223,13 @@ const handleStateChange = (
     changeSet.has('customWidth');
 
   if (activeCellChanged) {
-    updateActiveCell(controller, canvas);
+    updateActiveCell(controller, canvas, stores);
   } else {
     if (viewportChanged) {
-      updateStore(useActiveCell, getActiveCellPosition(controller, canvas));
+      updateStore(stores.activeCell, getActiveCellPosition(controller, canvas));
     }
     if (changeSet.has('definedNames')) {
-      updateStore(useActiveCell, {
+      updateStore(stores.activeCell, {
         defineName: controller.getDefineName(controller.getActiveRange().range),
       });
     }
@@ -292,12 +299,12 @@ const handleStateChange = (
     }
     core.drawings = result;
   }
-  updateStore(useCoreStore, core);
+  updateStore(stores.core, core);
 
   if (viewportChanged) {
     const scroll = controller.getScroll();
     const canvasSize = controller.getCanvasSize();
-    updateStore(useScrollStore, {
+    updateStore(stores.scroll, {
       top: scroll.top,
       left: scroll.left,
       scrollLeft: scroll.scrollLeft,
@@ -334,20 +341,20 @@ const canvasRenderers = new WeakMap<
 >();
 
 export function initCanvas(controller: IController, canvas: HTMLCanvasElement): () => void {
-  useCoreStore.getState().setFontFamilies(initFontFamilyList());
-  useUserInfo.getState().setClientId(controller.getHooks().doc.clientID);
+  const stores = getEditorStores(controller);
+  stores.core.getState().setFontFamilies(initFontFamilyList());
+  stores.user.getState().setClientId(controller.getHooks().doc.clientID);
 
   const cached = canvasRenderers.get(canvas);
   const mainCanvas =
     cached?.controller === controller ? cached.renderer : new MainCanvas(controller, canvas);
   canvasRenderers.set(canvas, { controller, renderer: mainCanvas });
-  MainCanvas.instance = mainCanvas;
   let sheetScrollTimeout: ReturnType<typeof setTimeout> | undefined;
   const syncState = (changeSet: Set<ChangeEventType>) => {
     handleStateChange(changeSet, controller, canvas);
     if (changeSet.has('currentSheetId')) {
       clearTimeout(sheetScrollTimeout);
-      if (useCoreStore.getState().sheetList.length > 5) {
+      if (stores.core.getState().sheetList.length > 5) {
         const sheetId = controller.getCurrentSheetId();
         sheetScrollTimeout = setTimeout(() => {
           scrollSheetToView(sheetId);
@@ -367,12 +374,36 @@ export function initCanvas(controller: IController, canvas: HTMLCanvasElement): 
   const resize = () => {
     renderCanvas(new Set<ChangeEventType>(['customWidth']));
   };
+
+  // The first change in a frame is painted right away; further changes in the same frame
+  // (pointer drags, bursts of remote updates) are merged into one paint on the next frame.
+  let pendingRender: Set<ChangeEventType> | undefined;
+  let renderFrame: number | undefined;
+  const requestRender = (changeSet: Set<ChangeEventType>) => {
+    if (renderFrame !== undefined) {
+      pendingRender ??= new Set();
+      for (const key of changeSet) pendingRender.add(key);
+      return;
+    }
+    renderFrame = requestAnimationFrame(() => {
+      renderFrame = undefined;
+      const next = pendingRender;
+      pendingRender = undefined;
+      if (next) requestRender(next);
+    });
+    mainCanvas.render({ changeSet });
+  };
   const offRenderChange = controller.on('renderChange', ({ changeSet }) => {
     syncState(changeSet);
-    mainCanvas.render({ changeSet });
+    requestRender(changeSet);
+  });
+  const offFormulaReferences = stores.core.subscribe((state, previous) => {
+    if (state.formulaReferences !== previous.formulaReferences) {
+      requestRender(new Set<ChangeEventType>(['antLine']));
+    }
   });
 
-  const offGlobalEvent = registerGlobalEvent(controller, resize);
+  const offGlobalEvent = registerGlobalEvent(controller, resize, canvas);
 
   const changeSet = new Set<ChangeEventType>([
     ...KEY_LIST,
@@ -383,25 +414,32 @@ export function initCanvas(controller: IController, canvas: HTMLCanvasElement): 
     'redo',
   ]);
   renderCanvas(changeSet);
-  let initialRender: ReturnType<typeof setTimeout> | undefined;
-  if (!isTestEnv()) {
-    initialRender = setTimeout(() => {
-      renderCanvas(changeSet);
-    }, 50);
+
+  // The container can change size without the window resizing (side panels, split views) and
+  // may not be laid out yet when the editor mounts.
+  let resizeObserver: ResizeObserver | undefined;
+  if (typeof ResizeObserver === 'function' && canvas.parentElement) {
+    resizeObserver = new ResizeObserver(() => {
+      const next = computeCanvasSize(canvas);
+      const current = controller.getCanvasSize();
+      if (next && (next.width !== current.width || next.height !== current.height)) resize();
+    });
+    resizeObserver.observe(canvas.parentElement);
   }
 
   const offToastMessage = controller.on('toastMessage', ({ message, duration = 5 }) => {
-    queue.add({ title: message }, { timeout: duration * 1000 });
+    stores.toast.add({ title: message }, { timeout: duration * 1000 });
   });
   const offModelToastMessage = controller.model.on('toastMessage', ({ message, duration = 5 }) => {
-    queue.add({ title: message }, { timeout: duration * 1000 });
+    stores.toast.add({ title: message }, { timeout: duration * 1000 });
   });
   return () => {
-    clearTimeout(initialRender);
     clearTimeout(sheetScrollTimeout);
-    if (MainCanvas.instance === mainCanvas) MainCanvas.instance = undefined;
+    if (renderFrame !== undefined) cancelAnimationFrame(renderFrame);
+    resizeObserver?.disconnect();
     offGlobalEvent();
     offRenderChange();
+    offFormulaReferences();
     offToastMessage();
     offModelToastMessage();
   };

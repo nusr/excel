@@ -1,13 +1,13 @@
 import React, { memo, Fragment, useMemo, useState } from 'react';
-import { Dialog } from '../../components';
+import { ConfirmDialog } from '../../component/ConfirmDialog';
 import styles from './index.module.css';
 import { useClickOutside } from '../hooks';
-import { SheetItem, useExcel } from '../store';
+import { SheetItem, useExcel, useEditorStores } from '../store';
 import i18n from '../../i18n';
 import { Select, SelectItem } from '../../component/Select';
-import { queue } from '../../component/Toast';
 import { Menu, MenuItem } from '../../component/Menu';
 import { ColorPicker } from '../../component/ColorPicker';
+import { TextField } from '../../component/TextField';
 
 interface Props {
   position: number;
@@ -18,10 +18,23 @@ interface Props {
 }
 
 export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
-  ({ position, sheetList, hideMenu, editSheetName }) => {
+  ({ position, sheetList, currentSheetId, hideMenu, editSheetName }) => {
     const { controller } = useExcel();
+    const visibleSheets = useMemo(() => sheetList.filter((v) => !v.isHide), [sheetList]);
+    const currentIndex = visibleSheets.findIndex((v) => v.sheetId === currentSheetId);
+    const moveSheet = (offset: -1 | 1) => {
+      hideMenu();
+      if (currentIndex < 0) return;
+      // Moving right means placing the sheet before the one after its right neighbour.
+      const target = visibleSheets[currentIndex + (offset === 1 ? 2 : -1)];
+      controller.moveSheet(currentSheetId, target?.sheetId);
+    };
+    const { toast: queue } = useEditorStores();
     const [isOpen, onOpenChange] = useState(false);
     const [sheetId, setSheetId] = useState('');
+    const [passwordDialog, setPasswordDialog] = useState<'protect' | 'unprotect' | null>(null);
+    const [password, setPassword] = useState('');
+    const [verifying, setVerifying] = useState(false);
     const ref = useClickOutside(true, hideMenu);
     const hideSheetList = useMemo(() => {
       return sheetList
@@ -80,6 +93,49 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               {i18n.t('rename')}
             </MenuItem>
             <MenuItem
+              data-testid="sheet-bar-context-menu-duplicate"
+              onPress={() => {
+                hideMenu();
+                controller.duplicateSheet();
+              }}
+              textValue={i18n.t('duplicate')}
+            >
+              {i18n.t('duplicate')}
+            </MenuItem>
+            <MenuItem
+              data-testid="sheet-bar-context-menu-move-left"
+              isDisabled={currentIndex <= 0}
+              onPress={() => moveSheet(-1)}
+              textValue={i18n.t('move-left')}
+            >
+              {i18n.t('move-left')}
+            </MenuItem>
+            <MenuItem
+              data-testid="sheet-bar-context-menu-move-right"
+              isDisabled={currentIndex < 0 || currentIndex >= visibleSheets.length - 1}
+              onPress={() => moveSheet(1)}
+              textValue={i18n.t('move-right')}
+            >
+              {i18n.t('move-right')}
+            </MenuItem>
+            <MenuItem
+              data-testid="sheet-bar-context-menu-protect"
+              onAction={() => {
+                const protectedNow = controller.isSheetProtected();
+                if (protectedNow && !controller.hasProtectionPassword()) {
+                  hideMenu();
+                  controller.protectSheet(false);
+                  return;
+                }
+                setPasswordDialog(protectedNow ? 'unprotect' : 'protect');
+              }}
+              textValue={i18n.t(
+                controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet',
+              )}
+            >
+              {i18n.t(controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet')}
+            </MenuItem>
+            <MenuItem
               data-testid="sheet-bar-context-menu-hide"
               onPress={() => {
                 hideMenu();
@@ -109,7 +165,7 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
             </MenuItem>
           </Menu>
         </div>
-        <Dialog
+        <ConfirmDialog
           title={i18n.t('unhide-sheet')}
           isOpen={isOpen}
           onOpenChange={onOpenChange}
@@ -136,7 +192,46 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               </SelectItem>
             ))}
           </Select>
-        </Dialog>
+        </ConfirmDialog>
+        <ConfirmDialog
+          title={i18n.t(passwordDialog === 'unprotect' ? 'unprotect-sheet' : 'protect-sheet')}
+          isOpen={passwordDialog !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setPasswordDialog(null);
+              setPassword('');
+              hideMenu();
+            }
+          }}
+          onOk={() => {
+            if (passwordDialog === 'protect') {
+              controller.protectSheet(true, password);
+              setPassword('');
+              return true;
+            }
+            // Modern (SHA) hashes are verified asynchronously; keep the dialog open until then.
+            if (verifying) return false;
+            setVerifying(true);
+            void controller.unprotectSheet(password).then((ok) => {
+              setVerifying(false);
+              if (!ok) return;
+              setPassword('');
+              setPasswordDialog(null);
+              hideMenu();
+            });
+            return false;
+          }}
+        >
+          <TextField
+            label={i18n.t('password')}
+            description={passwordDialog === 'protect' ? i18n.t('protect-password-hint') : undefined}
+            value={password}
+            onChange={setPassword}
+            isDisabled={verifying}
+            autoFocus
+            inputProps={{ 'data-testid': 'sheet-protect-password', type: 'password' }}
+          />
+        </ConfirmDialog>
       </Fragment>
     );
   },

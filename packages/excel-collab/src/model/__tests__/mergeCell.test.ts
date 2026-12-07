@@ -46,6 +46,7 @@ describe('mergeCell.test.ts', () => {
         drawings: {},
         rangeMap: {},
         autoFilter: {},
+        conditionalFormats: {},
       });
 
       expect(model.toJSON().mergeCells).toEqual({

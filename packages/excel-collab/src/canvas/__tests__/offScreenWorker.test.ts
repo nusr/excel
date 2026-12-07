@@ -146,4 +146,33 @@ describe('OffScreenWorker rendering regressions', () => {
     worker.render(data);
     expect(colors.at(-1)).toBe(getThemeColor('primaryColor', 'light'));
   });
+
+  test('formula references follow their sheet and are clipped to frozen panes', () => {
+    data.currentSheetInfo.freezeRow = 1;
+    data.currentSheetInfo.freezeCol = 1;
+    data.scroll = { ...data.scroll, row: 2, col: 2 };
+    data.formulaReferences = [
+      { range: { ...data.range, rowCount: 4, colCount: 4 }, color: '#d32f2f', active: true },
+      { range: { ...data.range, sheetId: 'other' }, color: '#1976d2', active: true },
+    ];
+    const colors: string[] = [];
+    const stroke = ctx.strokeRect.bind(ctx);
+    vi.spyOn(ctx, 'strokeRect').mockImplementation((...args) => {
+      colors.push(ctx.strokeStyle as string);
+      stroke(...args);
+    });
+    const clip = vi.spyOn(ctx, 'clip');
+    const rect = vi.spyOn(ctx, 'rect');
+    worker.render(data);
+    expect(colors.filter((color) => color === '#d32f2f')).toHaveLength(4);
+    expect(colors).not.toContain('#1976d2');
+    expect(clip).toHaveBeenCalled();
+    expect(rect).toHaveBeenCalledWith(npx(38), npx(22), npx(CELL_WIDTH), npx(CELL_HEIGHT));
+    expect(rect).toHaveBeenCalledWith(
+      npx(38 + CELL_WIDTH),
+      npx(22 + CELL_HEIGHT),
+      expect.any(Number),
+      expect.any(Number),
+    );
+  });
 });

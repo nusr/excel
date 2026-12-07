@@ -121,3 +121,15 @@
   border: 1px solid black;
   border-radius: 50%;
 }
+
+.validationList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.validationList button {
+  justify-content: flex-start;
+  text-align: left;
+}

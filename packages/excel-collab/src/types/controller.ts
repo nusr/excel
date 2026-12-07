@@ -6,7 +6,20 @@ import {
   ChangeEventType,
   ModelEventEmitterType,
   IModel,
+  PasteMode,
+  PasteOptions,
+  SortOrder,
+  FindOptions,
+  ReplaceOptions,
+  CellMeta,
+  ConditionalFormatRule,
+  SortKey,
+  SeriesDirection,
+  SeriesOptions,
+  TextToColumnsOptions,
+  MentionNotification,
 } from './model';
+import type { ResultType } from './parser';
 import { CanvasOverlayPosition, IHooks, DocumentItem } from './components';
 import { IRange } from './range';
 import { IWindowSize, IPosition } from './event';
@@ -17,6 +30,7 @@ export type ControllerEventEmitterType = {
   };
   rangeChange: IRange;
   toastMessage: ModelEventEmitterType['toastMessage'];
+  mention: MentionNotification;
 };
 
 /**
@@ -57,11 +71,115 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   computeCellPosition(range: IRange): IPosition;
 
   /**
+   * Finds the row or column that contains an offset measured from the start of the sheet.
+   * @param axis - Whether to look up a row or a column.
+   * @param offset - The distance in pixels from the first row or column.
+   * @param sheetId - The ID of the sheet (optional).
+   * @returns {number} The index of the row or column, clamped to the sheet.
+   */
+  getIndexAtOffset(axis: 'row' | 'col', offset: number, sheetId?: string): number;
+
+  /**
    * Pastes content from the clipboard.
    * @param event - The clipboard event (optional).
    * @returns {Promise<void>} A promise that resolves when the paste operation is complete.
    */
   paste(event?: ClipboardEvent): Promise<void>;
+
+  /**
+   * Pastes only the values or only the formats of the copied range into the active range.
+   * Never removes the source cells, even after a cut.
+   */
+  /**
+   * Pastes the clipboard with a content mode plus optional operation / skip blanks / transpose.
+   * The options only apply to ranges copied inside the editor.
+   */
+  pasteSpecial(mode: PasteMode, options?: PasteOptions): Promise<void>;
+
+  /**
+   * Sorts the rows around the active cell by the given column. Uses the filter range when the
+   * column is filtered, otherwise the selection or the contiguous data region.
+   */
+  sortColumn(col: number, order: SortOrder): void;
+
+  /**
+   * Copies a sheet (cells, sizes, merges) right after the source sheet and activates the copy.
+   */
+  duplicateSheet(sheetId?: string): WorksheetType | undefined;
+  /** Copies a sheet to another workbook controller, optionally deleting the source after copy. */
+  copySheetTo(target: IController, sheetId?: string, move?: boolean): WorksheetType | undefined;
+
+  /**
+   * Moves a sheet in front of another sheet, or to the end when no target is given.
+   */
+  moveSheet(sheetId: string, beforeSheetId?: string): void;
+
+  /** Finds matching cells; see {@link FindOptions}. */
+  findCells(options: FindOptions): IRange[];
+
+  /** Replaces matches in the given cells (or all matches) and returns how many changed. */
+  replaceCells(options: ReplaceOptions, ranges?: IRange[]): number;
+
+  /** Fills `target` from `source` as a series (drag of the fill handle, Ctrl+D on steroids). */
+  autoFill(source: IRange, target: IRange): void;
+  /** Fills the selection from its first row / column with an explicit numeric or date series. */
+  fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  /** Removes rows of `range` whose `cols` repeat an earlier row; returns how many were removed. */
+  removeDuplicates(range: IRange, cols: number[]): number;
+  /** Splits the selected single column into adjacent cells; refuses to overwrite existing data. */
+  textToColumns(range: IRange, options: TextToColumnsOptions): boolean;
+
+  /** Sets or clears hyperlink / comment / data validation on a range. */
+  updateCellMeta(meta: CellMeta, range: IRange): void;
+
+  /** Resolves the options of a cell's list validation, or undefined when it has none. */
+  getValidationOptions(range: IRange): string[] | undefined;
+
+  /**
+   * Freezes the first `row` rows and `col` columns of a sheet. Zero for both unfreezes.
+   */
+  setFreeze(row: number, col: number, sheetId?: string): void;
+
+  /** Frozen row/column counts and their pixel size, used by layout and hit testing. */
+  getFreeze(sheetId?: string): { row: number; col: number; width: number; height: number };
+
+  /** Moves the cells of `source` so that its top-left lands on `target`. */
+  moveRange(source: IRange, target: IRange): void;
+
+  /** Sorts a range by several columns; later keys break ties. */
+  sortRangeBy(range: IRange, keys: SortKey[]): void;
+
+  getConditionalFormats(sheetId?: string): ConditionalFormatRule[];
+  /** Adds a rule, or replaces the one with the same id. */
+  setConditionalFormat(rule: ConditionalFormatRule): void;
+  deleteConditionalFormat(id: string): void;
+
+  /** Blocks (or re-allows) edits on a sheet. Not part of the undo history. */
+  /**
+   * Protects the sheet (optionally with a password) or lifts the protection. Returns false
+   * when the password needed to unprotect does not match, or when the sheet carries a modern
+   * (SHA) hash, which only `unprotectSheet` can verify.
+   */
+  protectSheet(isProtected: boolean, password?: string, sheetId?: string): boolean;
+  /** Lifts protection after verifying the password against a legacy or modern hash. */
+  unprotectSheet(password?: string, sheetId?: string): Promise<boolean>;
+  isSheetProtected(sheetId?: string): boolean;
+  /** True when every cell in the range is unlocked, or the sheet is not protected. */
+  isRangeEditable(range: IRange): boolean;
+  hasProtectionPassword(sheetId?: string): boolean;
+
+  /** Evaluates a formula in the worker, optionally with one cell's value replaced. */
+  evaluateFormula(
+    formula: string,
+    range: IRange,
+    override?: { range: IRange; value: ResultType },
+  ): Promise<ResultType>;
+  /** Whether a manual entry satisfies the cell's data validation. */
+  validateCellInput(range: IRange, value: string): Promise<boolean>;
+
+  /** View zoom factor (1 = 100%). Scales row heights, column widths and text; not persisted. */
+  getZoom(): number;
+  setZoom(zoom: number): void;
 
   /**
    * Copies content to the clipboard.

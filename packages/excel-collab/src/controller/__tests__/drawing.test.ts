@@ -1,11 +1,11 @@
 import { IController } from '../../types';
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 import { IMAGE_FORMAT } from '../../util';
 
 describe('drawing.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
   describe('addDrawing', () => {

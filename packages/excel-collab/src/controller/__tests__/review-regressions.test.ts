@@ -1,15 +1,18 @@
 import { vi } from 'vitest';
 import { applyUpdate, Doc, encodeStateAsUpdate } from 'yjs';
 import { initController } from '..';
+import { initHeadlessController } from '../headless';
 import * as util from '../../util';
 import { Model } from '../../model';
 import { getMockHooks } from '../../model/__tests__/util';
+import workerMethod from '../../canvas/worker';
+import type { RequestFormulas, ResponseFormulas } from '../../types';
 
 describe('controller review regressions', () => {
   afterEach(() => vi.restoreAllMocks());
 
   test('positions cells above and left of the viewport relative to the visible headers', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     controller.setColWidth(1, 100);
     controller.setRowHeight(1, 40);
@@ -31,7 +34,7 @@ describe('controller review regressions', () => {
   });
 
   test('coalesces repeated view-size changes until dimensions are requested', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const initial = controller.getSheetViewSize();
     const rowReads = vi.spyOn(controller.model, 'getRow');
@@ -51,7 +54,7 @@ describe('controller review regressions', () => {
   });
 
   test('range events reflect merged selections and reject invalid coordinates without mutating inputs', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const range = { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' };
     controller.addMergeCell({ ...range, colCount: 2 });
@@ -79,7 +82,7 @@ describe('controller review regressions', () => {
             finishRead = resolve;
           }),
       );
-      const controller = initController();
+      const controller = initHeadlessController();
       controller.addFirstSheet();
       const range = controller.getActiveRange().range;
       const pasting = controller.paste();
@@ -112,7 +115,7 @@ describe('controller review regressions', () => {
           finishRead = resolve;
         }),
     );
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const render = vi.fn();
     controller.on('renderChange', render);
@@ -129,7 +132,7 @@ describe('controller review regressions', () => {
   });
 
   test('importing a document invalidates a previous cut without deleting imported cells', async () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const range = controller.getActiveRange().range;
     controller.setCellValue('copied', range);
@@ -153,7 +156,7 @@ describe('controller review regressions', () => {
   });
 
   test('setting scroll for another sheet leaves active-sheet scroll untouched', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     const first = controller.addSheet()!;
     controller.addSheet();
     controller.setScroll(
@@ -178,7 +181,7 @@ describe('controller review regressions', () => {
   });
 
   test('undo/redo respect read-only mode', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const range = {
       row: 0,
@@ -209,7 +212,7 @@ describe('controller review regressions', () => {
       [util.CUSTOM_FORMAT]: null,
       [util.IMAGE_FORMAT]: null,
     });
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const range = {
       row: 0,
@@ -236,7 +239,7 @@ describe('controller review regressions', () => {
           finishWrite = resolve;
         }),
     );
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     let finished = false;
     const copying = controller.copy().then(() => {
@@ -258,7 +261,7 @@ describe('controller review regressions', () => {
           finishRead = resolve;
         }),
     );
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const pasting = controller.paste();
     controller.setReadOnly(true);
@@ -273,8 +276,59 @@ describe('controller review regressions', () => {
     controller.destroy();
   });
 
+  test('local edits recompute formulas when the worker answers asynchronously', async () => {
+    const hooks = getMockHooks();
+    const controller = initController({
+      doc: hooks.doc,
+      worker: {
+        ...hooks.worker,
+        computeFormulas: async (
+          data: RequestFormulas,
+          cb: (result: ResponseFormulas) => boolean,
+        ) => {
+          await Promise.resolve();
+          return workerMethod.computeFormulas(structuredClone(data), cb);
+        },
+      } as unknown as Worker,
+    });
+    controller.addFirstSheet();
+    const range = {
+      row: 0,
+      col: 0,
+      rowCount: 1,
+      colCount: 1,
+      sheetId: controller.getCurrentSheetId(),
+    };
+    controller.setCell([[1, '=A1+1']], [], range);
+    await vi.waitFor(() => expect(controller.getCell({ ...range, col: 1 })?.value).toBe(2));
+    controller.setCellValue(10, range);
+    await vi.waitFor(() => expect(controller.getCell({ ...range, col: 1 })?.value).toBe(11));
+    controller.destroy();
+  });
+
+  test('a local edit notifies renderers once, after the transaction, with a cached snapshot', () => {
+    const controller = initHeadlessController();
+    controller.addFirstSheet();
+    const root = controller.model.getRoot();
+    const snapshots: unknown[] = [];
+    const inTransaction: boolean[] = [];
+    controller.on('renderChange', () => {
+      inTransaction.push(!!controller.getHooks().doc._transaction);
+      snapshots.push(root.snapshot(), root.snapshot());
+    });
+    const serialize = vi.spyOn(root, 'toJSON');
+    controller.transaction(() => {
+      controller.setCellValue(1, { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' });
+      controller.setActiveRange({ row: 1, col: 0, rowCount: 1, colCount: 1, sheetId: '' });
+    });
+    expect(inTransaction).toEqual([false]);
+    expect(snapshots[0]).toBe(snapshots[1]);
+    expect(serialize).toHaveBeenCalledTimes(1);
+    controller.destroy();
+  });
+
   test('undo and structural edits recompute formulas and invalidate drawing/size caches', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     controller.addFirstSheet();
     const range = {
       row: 0,
@@ -302,7 +356,7 @@ describe('controller review regressions', () => {
   });
 
   test('renaming a referenced nonactive sheet rewrites formulas atomically with undo/redo and synchronization', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     const source = controller.addFirstSheet()!;
     const range = { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: source.sheetId };
     controller.setCellValue(7, range);
@@ -333,7 +387,7 @@ describe('controller review regressions', () => {
   });
 
   test('direct name updates preserve string literals, formatting and other-sheet references', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     const source = controller.addFirstSheet()!;
     const range = { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: source.sheetId };
     controller.setCellValue(7, range);
@@ -353,7 +407,7 @@ describe('controller review regressions', () => {
   });
 
   test('rejected and case-only renames do not corrupt formula references', () => {
-    const controller = initController();
+    const controller = initHeadlessController();
     const source = controller.addFirstSheet()!;
     const target = controller.addSheet()!;
     const range = { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: source.sheetId };

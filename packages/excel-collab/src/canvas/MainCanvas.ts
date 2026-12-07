@@ -11,6 +11,7 @@ import type {
 import { dpr } from '../util';
 import { getTheme } from '../theme';
 import { transfer, proxy } from 'comlink';
+import { getEditorStores } from '../containers/store';
 
 function pickSheet<T>(data: Record<string, T>, sheetId: string, pattern: RegExp) {
   const prefix = `${sheetId}_`;
@@ -22,7 +23,6 @@ function pickSheet<T>(data: Record<string, T>, sheetId: string, pattern: RegExp)
 }
 
 export class MainCanvas implements MainView {
-  static instance: MainCanvas | undefined;
   private readonly controller: IController;
   private readonly canvas: HTMLCanvasElement;
   private lastSent: { snapshot: ModelJSON; sheetId: string } | undefined;
@@ -49,25 +49,26 @@ export class MainCanvas implements MainView {
     if (colKeys.length === 0 && rowKeys.length === 0) {
       return;
     }
+    // The worker measures in zoomed pixels; sizes are stored unzoomed.
+    const zoom = this.controller.getZoom();
     this.controller.transaction(() => {
       for (const [row, h] of Object.entries(rowMap)) {
         const r = parseInt(row, 10);
-
-        const old = this.controller.getRowHeight(r, sheetId);
-        if (old === h) {
+        const next = Math.round(h / zoom);
+        if (this.controller.getRow(r, sheetId).len === next) {
           continue;
         }
 
-        this.controller.setRowHeight(r, h, sheetId);
+        this.controller.setRowHeight(r, next, sheetId);
       }
       for (const [col, w] of Object.entries(colMap)) {
         const c = parseInt(col, 10);
-        const old = this.controller.getColWidth(c, sheetId);
-        if (old === w) {
+        const next = Math.round(w / zoom);
+        if (this.controller.getCol(c, sheetId).len === next) {
           continue;
         }
 
-        this.controller.setColWidth(c, w, sheetId);
+        this.controller.setColWidth(c, next, sheetId);
       }
     });
   };
@@ -92,6 +93,9 @@ export class MainCanvas implements MainView {
       copyRange,
       currentMergeCells: controller.getMergeCellList(currentId),
       autoFilter: filter,
+      zoom: controller.getZoom(),
+      conditionalFormats: controller.getConditionalFormats(currentId),
+      formulaReferences: getEditorStores(controller).core.getState().formulaReferences,
     };
     // Sheet data only changes with the document, so skip re-sending it on scroll/selection.
     if (this.lastSent?.snapshot !== snapshot || this.lastSent.sheetId !== currentId) {

@@ -1,5 +1,5 @@
-import React, { memo, useMemo, Fragment, useState } from 'react';
-import { Dialog } from '../../components';
+import React, { memo, useMemo, useCallback, Fragment, useState } from 'react';
+import { ConfirmDialog } from '../../component/ConfirmDialog';
 import type { ChartType } from 'chart.js';
 import {
   saveAs,
@@ -10,14 +10,13 @@ import {
   extractImageType,
   CHART_TYPE_LIST,
 } from '../../util';
-import { useExcel, type FloatElementItem } from '../../containers/store';
+import { useExcel, type FloatElementItem, useEditorStores } from '../../containers/store';
 import { IWindowSize } from '../../types';
 import i18n, { type TranslationKeys } from '../../i18n';
 import { Menu, MenuItem } from '../../component/Menu';
 import { Select, SelectItem } from '../../component/Select';
 import { useClickOutside } from '../hooks';
 import styles from './FloatElement.module.css';
-import { queue } from '../../component/Toast';
 import { TextField } from '../../component/TextField';
 
 type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType';
@@ -45,12 +44,13 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     hideContextMenu,
   } = props;
   const { controller } = useExcel();
+  const { toast: queue } = useEditorStores();
   const [dataSource, setDataSource] = useState('');
   const [isOpen, onOpenChange] = useState(false);
   const ref = useClickOutside(!isOpen, hideContextMenu);
   const [modalType, setModalType] = useState<ModalType>('selectData');
 
-  const selectData = () => {
+  const selectData = useCallback(() => {
     const value = convertToReference(props.chartRange!, 'absolute', (sheetId: string) => {
       return controller.getSheetInfo(sheetId)?.name || '';
     });
@@ -58,18 +58,18 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     setDataSource(value);
     setModalType('selectData');
     onOpenChange(true);
-  };
-  const changeChartTitle = () => {
+  }, [controller, props.chartRange]);
+  const changeChartTitle = useCallback(() => {
     setDataSource(title.trim());
     setModalType('changeChartTitle');
     onOpenChange(true);
-  };
-  const changeChartType = () => {
+  }, [title]);
+  const changeChartType = useCallback(() => {
     setDataSource(chartType ?? CHART_TYPE_LIST[0].value);
     setModalType('changeChartType');
     onOpenChange(true);
-  };
-  const saveAsPicture = () => {
+  }, [chartType]);
+  const saveAsPicture = useCallback(() => {
     const list = controller.getDrawingList(controller.getCurrentSheetId());
     const item = list.find((v) => v.uuid === uuid);
     if (!item) {
@@ -87,7 +87,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
       const chartData = dom.toDataURL();
       saveAs(chartData, item.title + '.png');
     }
-  };
+  }, [controller, uuid, type]);
 
   const actionList = useMemo(() => {
     const actions: {
@@ -172,9 +172,10 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     controller,
     uuid,
     type,
-    chartType,
-    title,
-    props.chartRange,
+    selectData,
+    changeChartTitle,
+    changeChartType,
+    saveAsPicture,
     originHeight,
     originWidth,
     width,
@@ -220,7 +221,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
           ))}
         </Menu>
       </div>
-      <Dialog
+      <ConfirmDialog
         title={modalTitle[modalType]}
         isOpen={isOpen}
         onOpenChange={onOpenChange}
@@ -307,7 +308,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
             ))}
           </Select>
         )}
-      </Dialog>
+      </ConfirmDialog>
     </Fragment>
   );
 });

@@ -6,11 +6,11 @@ import { LANGUAGE_LIST } from '../../util';
 import { Select, SelectItem } from '../../component/Select';
 
 export const I18N: React.FunctionComponent = memo(() => {
+  // The editor re-renders in the new language by itself; see ExcelEditor.
   const handleChange = useCallback((c: LanguageType) => {
-    i18n.changeLanguage(c);
-    if (process.env.NODE_ENV !== 'test') {
-      location.reload();
-    }
+    i18n
+      .changeLanguage(c)
+      .catch((error: unknown) => console.error('Failed to load translations', error));
   }, []);
   return (
     <div className={styles.i18n} data-testid="menubar-i18n">

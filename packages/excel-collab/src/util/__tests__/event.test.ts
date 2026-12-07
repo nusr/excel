@@ -8,6 +8,7 @@ function controller(widths = [10, 10], heights = [10, 10]) {
     getSheetInfo: () => ({ rowCount: heights.length, colCount: widths.length }),
     getScroll: () => ({ row: 0, col: 0 }),
     getHeaderSize: () => ({ width: 5, height: 5 }),
+    getFreeze: () => ({ row: 0, col: 0, width: 0, height: 0 }),
     getColWidth: vi.fn((col: number) => {
       if (col >= widths.length) throw new Error('column outside sheet');
       return widths[col];
@@ -32,5 +33,19 @@ describe('getHitInfo', () => {
     expect(getHitInfo(controller([0, 0]), 10, 10)).toBeUndefined();
     expect(getHitInfo(controller([10], [0, 0]), 10, 10)).toBeUndefined();
     expect(getHitInfo(controller([], []), 10, 10)).toBeUndefined();
+  });
+  test('frozen rows and columns are hit at their fixed position regardless of scroll', () => {
+    const c = controller([10, 10, 10, 10], [10, 10, 10, 10]);
+    (c as unknown as { getScroll: () => unknown }).getScroll = () => ({ row: 2, col: 2 });
+    (c as unknown as { getFreeze: () => unknown }).getFreeze = () => ({
+      row: 1,
+      col: 1,
+      width: 10,
+      height: 10,
+    });
+    // Inside the frozen corner.
+    expect(getHitInfo(c, 7, 8)).toEqual({ row: 0, col: 0, marginX: 2, marginY: 3 });
+    // Right after the frozen pane the scrolled rows/columns start.
+    expect(getHitInfo(c, 17, 18)).toEqual({ row: 2, col: 2, marginX: 2, marginY: 3 });
   });
 });

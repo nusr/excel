@@ -1,26 +1,34 @@
 import { IController, KeyboardEventItem, EditorStatus, IRange } from '../types';
-import { isTestEnv, throttle, CUSTOM_FORMAT, deepEqual, paste, reactLog } from '../util';
+import { CUSTOM_FORMAT, deepEqual, paste, reactLog } from '../util';
+import { isEditableTarget, ownsEvent } from './editorScope';
 import { keyboardEventList, scrollBar } from './shortcut';
-import { useCoreStore } from '../containers/store';
+import { getEditorStores } from '../containers/store';
 import { flushSync } from 'react-dom';
 
-type EventType = {
-  target?: {
-    tagName?: string;
-  };
-};
-
-function isInputEvent(event: any): boolean {
-  const targetName = event?.target?.tagName || '';
-  const currentTargetName = event?.currentTarget?.tagName || '';
-  return (
-    ['INPUT', 'TEXTAREA'].includes(targetName) || ['INPUT', 'TEXTAREA'].includes(currentTargetName)
-  );
+function isInputEvent(event: Event): boolean {
+  return isEditableTarget(event.target);
 }
 
-export function registerGlobalEvent(controller: IController, resizeWindow: () => void) {
+async function canReadClipboardSilently(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions?.query({
+      name: 'clipboard-read' as PermissionName,
+    });
+    return status?.state === 'granted';
+  } catch {
+    // Browsers without the clipboard-read permission prompt on every read.
+    return false;
+  }
+}
+
+export function registerGlobalEvent(
+  controller: IController,
+  resizeWindow: () => void,
+  canvas?: HTMLCanvasElement,
+) {
+  let disposed = false;
   function handleKeydown(event: KeyboardEvent) {
-    if (isInputEvent(event)) {
+    if (isInputEvent(event) || !ownsEvent(controller, event)) {
       return;
     }
     reactLog('keydown:', event);
@@ -49,20 +57,38 @@ export function registerGlobalEvent(controller: IController, resizeWindow: () =>
     if (event.key.length === 1 && !event.altKey && !event.isComposing) {
       event.preventDefault();
       flushSync(() => {
-        useCoreStore.getState().setEditorStatus(EditorStatus.EDIT_CELL, event.key);
+        getEditorStores(controller)
+          .core.getState()
+          .setEditorStatus(EditorStatus.EDIT_CELL, event.key);
       });
     }
   }
 
-  const handleWheel = throttle((event: WheelEvent) => {
-    const tagName = (event as EventType)?.target?.tagName?.toLowerCase();
-    if (tagName === 'canvas' || isTestEnv()) {
-      scrollBar(controller, event.deltaX, event.deltaY);
-    }
-  }, 1000 / 60);
+  // Deltas are summed per frame: the first event scrolls right away, later ones in the same
+  // frame are applied together instead of being dropped.
+  let wheelX = 0;
+  let wheelY = 0;
+  let wheelFrame: number | undefined;
+  const flushWheel = () => {
+    wheelFrame = undefined;
+    if (wheelX === 0 && wheelY === 0) return;
+    const x = wheelX;
+    const y = wheelY;
+    wheelX = 0;
+    wheelY = 0;
+    scrollBar(controller, x, y);
+    wheelFrame = requestAnimationFrame(flushWheel);
+  };
+  function handleWheel(event: WheelEvent) {
+    // The sheet scrolls instead of the page while the pointer is over it.
+    event.preventDefault();
+    wheelX += event.deltaX;
+    wheelY += event.deltaY;
+    if (wheelFrame === undefined) flushWheel();
+  }
 
   function handlePaste(event: ClipboardEvent) {
-    if (isInputEvent(event)) {
+    if (isInputEvent(event) || !ownsEvent(controller, event)) {
       return;
     }
     event.preventDefault();
@@ -70,7 +96,7 @@ export function registerGlobalEvent(controller: IController, resizeWindow: () =>
   }
 
   function handleCopy(event: ClipboardEvent) {
-    if (isInputEvent(event)) {
+    if (isInputEvent(event) || !ownsEvent(controller, event)) {
       return;
     }
 
@@ -79,39 +105,39 @@ export function registerGlobalEvent(controller: IController, resizeWindow: () =>
   }
 
   function handleCut(event: ClipboardEvent) {
-    if (isInputEvent(event)) {
+    if (isInputEvent(event) || !ownsEvent(controller, event)) {
       return;
     }
     event.preventDefault();
     controller.cut(event);
   }
 
-  function handleFocus(event: FocusEvent) {
-    if (isInputEvent(event)) {
-      return;
+  // Keeps the copy outline in sync with what other tabs or apps put on the clipboard, but only
+  // when reading it cannot trigger a permission prompt.
+  async function handleFocus() {
+    if (!(await canReadClipboardSilently()) || disposed) return;
+    const result = await paste();
+    if (disposed) return;
+    const oldRange = controller.getCopyRange();
+    let newRange: IRange | undefined = undefined;
+    if (result[CUSTOM_FORMAT]) {
+      const data = result[CUSTOM_FORMAT];
+      newRange = !data.floatElementUuid && data.range ? data.range : undefined;
+      controller.setFloatElementUuid(data.floatElementUuid);
+    } else {
+      controller.setFloatElementUuid('');
     }
-    paste().then((result) => {
-      const oldRange = controller.getCopyRange();
-      let newRange: IRange | undefined = undefined;
-      if (result[CUSTOM_FORMAT]) {
-        const data = result[CUSTOM_FORMAT];
-        newRange = !data.floatElementUuid && data.range ? data.range : undefined;
-        controller.setFloatElementUuid(data.floatElementUuid);
-      } else {
-        controller.setFloatElementUuid('');
-      }
-      if (!deepEqual(newRange, oldRange)) {
-        controller.setCopyRange(newRange);
-        controller.emit('renderChange', {
-          changeSet: new Set(['cellStyle']),
-        });
-      }
-    });
+    if (!deepEqual(newRange, oldRange)) {
+      controller.setCopyRange(newRange);
+      controller.emit('renderChange', {
+        changeSet: new Set(['cellStyle']),
+      });
+    }
   }
 
   window.addEventListener('resize', resizeWindow);
   document.body.addEventListener('keydown', handleKeydown);
-  document.body.addEventListener('wheel', handleWheel);
+  canvas?.addEventListener('wheel', handleWheel, { passive: false });
   document.body.addEventListener('paste', handlePaste);
   document.body.addEventListener('copy', handleCopy);
   document.body.addEventListener('cut', handleCut);
@@ -120,7 +146,9 @@ export function registerGlobalEvent(controller: IController, resizeWindow: () =>
   return () => {
     window.removeEventListener('resize', resizeWindow);
     document.body.removeEventListener('keydown', handleKeydown);
-    document.body.removeEventListener('wheel', handleWheel);
+    disposed = true;
+    canvas?.removeEventListener('wheel', handleWheel);
+    if (wheelFrame !== undefined) cancelAnimationFrame(wheelFrame);
     document.body.removeEventListener('paste', handlePaste);
     document.body.removeEventListener('copy', handleCopy);
     document.body.removeEventListener('cut', handleCut);

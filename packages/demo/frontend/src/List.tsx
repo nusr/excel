@@ -23,11 +23,11 @@ export const List = (
 
   useEffect(() => {
     getList();
-  }, []);
+  }, [getList]);
 
   const handleAdd = useCallback(async () => {
     await provider?.addDocument(v4());
-  }, []);
+  }, [provider]);
 
   return (
     <div className={styles.container}>

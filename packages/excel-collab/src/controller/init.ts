@@ -1,30 +1,25 @@
 import { Model } from '../model';
-import type { IController } from '../types';
+import type { IController, IHooks, WorkerMethod } from '../types';
 import { Controller } from './Controller';
-import method from '../canvas/worker';
-import { Doc } from 'yjs';
-import { wrap } from 'comlink';
+import type { Doc } from 'yjs';
+import { wrap, type Remote } from 'comlink';
 
-function getMockHooks() {
-  return {
-    worker: method as any,
-    doc: new Doc(),
-  };
-}
-
-export function initController(
-  options: {
-    worker: Worker;
-    doc: Doc;
-  } = getMockHooks(),
-): IController {
-  const worker = options.worker instanceof Worker ? wrap(options.worker) : (options.worker as any);
-
-  const hooks = {
-    worker,
+/**
+ * Creates a controller for `doc`. `worker` is either a Web Worker running the editor's worker
+ * script or an object implementing the same methods on the current thread.
+ */
+export function initController(options: {
+  worker: Worker | Remote<WorkerMethod> | WorkerMethod;
+  doc: Doc;
+}): IController {
+  const { worker } = options;
+  const hooks: IHooks = {
+    worker:
+      typeof Worker !== 'undefined' && worker instanceof Worker
+        ? wrap<WorkerMethod>(worker)
+        : (worker as Remote<WorkerMethod>),
     doc: options.doc,
   };
   const model = new Model(hooks);
-  const controller = new Controller(model, hooks);
-  return controller;
+  return new Controller(model, hooks);
 }

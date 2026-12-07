@@ -5,13 +5,11 @@ import { Theme } from '../MenuBar/Theme';
 import { MultipleLineEditor } from '../FormulaBar/FormulaEditor';
 import { InsertFloatingPicture } from '../FloatElement/Toolbar';
 import { FloatElementContextMenu } from '../FloatElement/ContextMenu';
-import { StateContext, useCoreStore } from '../store';
+import { StateContext, getEditorStores } from '../store';
 import FormulaBarContainer from '../FormulaBar';
 import { registerGlobalEvent } from '../../canvas/event';
-import { EditorStatus } from '../../types';
-import { initController } from '../../controller';
+import { initHeadlessController } from '../../controller/headless';
 import * as utils from '../../util';
-import { queue } from '../../component/Toast';
 import { ScrollBar } from '../canvas/ScrollBar';
 import { User as CollaborationUser } from '../canvas/Collaboration';
 import '../../__tests__/global.mock';
@@ -26,9 +24,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const controllers: ReturnType<typeof initController>[] = [];
+const controllers: ReturnType<typeof initHeadlessController>[] = [];
 function controller() {
-  const value = initController();
+  const value = initHeadlessController();
   value.addFirstSheet();
   controllers.push(value);
   return value;
@@ -132,9 +130,9 @@ test('failed image downloads show an error instead of loading forever', async ()
 test('image upload failures are handled without inserting a drawing', async () => {
   vi.spyOn(utils, 'convertFileToTextOrBase64').mockResolvedValue('data:image/png;base64,image');
   vi.spyOn(utils, 'getImageSize').mockResolvedValue({ width: 10, height: 10 });
-  const notify = vi.spyOn(queue, 'add');
   const uploadFile = vi.fn().mockRejectedValue(new Error('upload unavailable'));
   const value = controller();
+  const notify = vi.spyOn(getEditorStores(value).toast, 'add');
   render(
     <StateContext.Provider value={{ controller: value, provider: { uploadFile } }}>
       <InsertFloatingPicture />
@@ -260,7 +258,6 @@ test.each(['Enter', 'Tab'])(
 
 test('keyboard activation focuses the editor with its first character before later input', () => {
   const value = controller();
-  useCoreStore.getState().setEditorStatus(EditorStatus.NONE);
   const cleanup = registerGlobalEvent(value, vi.fn());
   try {
     render(
@@ -285,10 +282,9 @@ test('keyboard activation focuses the editor with its first character before lat
         sheetId: '',
       })?.value,
     ).toBe('Hello');
-    expect(useCoreStore.getState().editorInitialValue).toBeUndefined();
+    expect(getEditorStores(value).core.getState().editorInitialValue).toBeUndefined();
   } finally {
     cleanup();
-    useCoreStore.getState().setEditorStatus(EditorStatus.NONE);
   }
 });
 

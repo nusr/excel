@@ -12,7 +12,7 @@ import {
   ArrayExpression,
   MissingExpression,
 } from './expression';
-import { getCustomError } from '../util';
+import { getCustomError } from './functions';
 import { TokenType } from '../types';
 
 export class Parser {

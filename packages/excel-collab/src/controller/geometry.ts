@@ -8,9 +8,17 @@ export interface GeometryHost {
   getScroll(sheetId?: string): ScrollValue;
   getRowHeight(row: number, sheetId?: string): number;
   getColWidth(col: number, sheetId?: string): number;
+  getFreeze(sheetId?: string): { row: number; col: number; width: number; height: number };
+  getZoom(): number;
 }
 
-type Axes = { snapshot: ModelJSON; sheetId: string; rows: AxisSizes; cols: AxisSizes };
+type Axes = {
+  snapshot: ModelJSON;
+  sheetId: string;
+  zoom: number;
+  rows: AxisSizes;
+  cols: AxisSizes;
+};
 
 /**
  * Cell geometry (sizes and positions). Row/column sizes are derived from the cached document
@@ -25,9 +33,14 @@ export class SheetGeometry {
     // Sizes may change mid-transaction; fall back to direct reads instead of a full snapshot.
     if (root.doc._transaction) return undefined;
     const snapshot = root.snapshot();
-    if (this.axesCache?.snapshot !== snapshot || this.axesCache.sheetId !== sheetId) {
-      const rows = AxisSizes.fromCustomItems(CELL_HEIGHT, snapshot.customHeight, sheetId);
-      const cols = AxisSizes.fromCustomItems(CELL_WIDTH, snapshot.customWidth, sheetId);
+    const zoom = this.host.getZoom();
+    if (
+      this.axesCache?.snapshot !== snapshot ||
+      this.axesCache.sheetId !== sheetId ||
+      this.axesCache.zoom !== zoom
+    ) {
+      const rows = AxisSizes.fromCustomItems(CELL_HEIGHT, snapshot.customHeight, sheetId, zoom);
+      const cols = AxisSizes.fromCustomItems(CELL_WIDTH, snapshot.customWidth, sheetId, zoom);
       const filter = this.host.model.getFilter(sheetId);
       const rowCount = this.host.model.getSheetInfo(sheetId)?.rowCount ?? 0;
       if (filter) {
@@ -38,7 +51,7 @@ export class SheetGeometry {
         }
         rows.rebuild();
       }
-      this.axesCache = { snapshot, sheetId, rows, cols };
+      this.axesCache = { snapshot, sheetId, zoom, rows, cols };
     }
     return this.axesCache;
   }
@@ -90,15 +103,45 @@ export class SheetGeometry {
     const sheetId = range.sheetId || this.host.getCurrentSheetId();
     const size = this.host.getHeaderSize();
     const scroll = this.host.getScroll(sheetId);
+    const freeze = this.host.getFreeze(sheetId);
+    // Frozen rows/columns sit right after the headers; the rest scrolls below/right of them.
     const left =
-      col >= scroll.col
-        ? size.width + this.colSum(sheetId, scroll.col, col)
-        : size.width - this.colSum(sheetId, col, scroll.col);
+      col < freeze.col
+        ? size.width + this.colSum(sheetId, 0, col)
+        : size.width +
+          freeze.width +
+          (col >= scroll.col
+            ? this.colSum(sheetId, scroll.col, col)
+            : -this.colSum(sheetId, col, scroll.col));
     const top =
-      row >= scroll.row
-        ? size.height + this.rowSum(sheetId, scroll.row, row)
-        : size.height - this.rowSum(sheetId, row, scroll.row);
+      row < freeze.row
+        ? size.height + this.rowSum(sheetId, 0, row)
+        : size.height +
+          freeze.height +
+          (row >= scroll.row
+            ? this.rowSum(sheetId, scroll.row, row)
+            : -this.rowSum(sheetId, row, scroll.row));
     return { top, left };
+  }
+
+  /** Index of the row or column that contains `offset`, measured from the start of the sheet. */
+  getIndexAtOffset(axis: 'row' | 'col', offset: number, sheetId?: string): number {
+    const id = sheetId || this.host.getCurrentSheetId();
+    const sheetInfo = this.host.model.getSheetInfo(id);
+    if (!sheetInfo) return 0;
+    const count = axis === 'row' ? sheetInfo.rowCount : sheetInfo.colCount;
+    const axes = this.axes(id);
+    if (axes) return (axis === 'row' ? axes.rows : axes.cols).indexAt(offset, count);
+    let index = 0;
+    let rest = offset;
+    while (rest > 0 && index < count - 1) {
+      const size =
+        axis === 'row' ? this.host.getRowHeight(index, id) : this.host.getColWidth(index, id);
+      if (size > rest) break;
+      rest -= size;
+      index++;
+    }
+    return index;
   }
 
   getSheetViewSize(): IWindowSize | null {

@@ -22,6 +22,11 @@ export enum EHorizontalAlign {
   LEFT,
   CENTER,
   RIGHT,
+  JUSTIFY,
+  DISTRIBUTED,
+  FILL,
+  /** Centered across this cell and the empty cells to its right that share the alignment. */
+  CENTER_CONTINUOUS,
 }
 export enum EUnderLine {
   NONE = 0,
@@ -41,8 +46,8 @@ export type BorderType =
   | 'mediumDashed'
   | 'mediumDashDot'
   | 'mediumDashDotDot'
+  | 'slantDashDot'
   | 'thick';
-// | 'slantDashDot'
 
 export type BorderItem = {
   color: string;
@@ -75,10 +80,18 @@ export interface StyleType {
   isBold: boolean;
   isStrike: boolean;
   numberFormat: string;
+  /** Indent level applied to left/right aligned text. */
+  indent: number;
+  /** Rotation in degrees, -90 to 90; positive rotates counterclockwise like Excel. */
+  textRotation: number;
   borderLeft?: BorderItem;
   borderRight?: BorderItem;
   borderTop?: BorderItem;
   borderBottom?: BorderItem;
+  borderDiagonalUp?: BorderItem;
+  borderDiagonalDown?: BorderItem;
+  /** False makes this cell editable while its worksheet is protected; defaults to true. */
+  locked?: boolean;
 }
 export interface WorksheetType {
   sheetId: string;
@@ -88,6 +101,14 @@ export interface WorksheetType {
   colCount: number;
   sort: number; // sort
   tabColor?: string;
+  /** Number of rows frozen at the top of the sheet. */
+  freezeRow?: number;
+  /** Number of columns frozen at the left of the sheet. */
+  freezeCol?: number;
+  /** When true, editing the sheet is blocked until it is unprotected. */
+  isProtected?: boolean;
+  /** Legacy Excel 16-bit password hash (`sheetProtection@password`); unprotecting requires it. */
+  protectionHash?: string;
 }
 export interface ModelScroll {
   row: number;
@@ -100,10 +121,129 @@ export interface ScrollValue extends ModelScroll {
   scrollTop: number;
 }
 
-export interface ModelCellType extends Partial<StyleType> {
+export type ValidationOperator =
+  | 'between'
+  | 'notBetween'
+  | 'equal'
+  | 'notEqual'
+  | 'greaterThan'
+  | 'lessThan'
+  | 'greaterThanOrEqual'
+  | 'lessThanOrEqual';
+
+/**
+ * Data validation of a cell. `list` takes comma-separated values or a range reference;
+ * the numeric kinds compare the entry with `value1` / `value2`; `custom` must evaluate to a
+ * truthy formula result (`value1` / `value2` may also be formulas or references).
+ */
+export type DataValidationItem =
+  | { type: 'list'; source: string }
+  | {
+      type: 'whole' | 'decimal' | 'date' | 'textLength';
+      operator: ValidationOperator;
+      value1: string;
+      value2?: string;
+    }
+  | { type: 'custom'; formula: string };
+
+export type CommentItem = {
+  id: string;
+  author: string;
+  text: string;
+  time: number;
+  /** Set on the first item: the whole thread is marked resolved. */
+  resolved?: boolean;
+  /** Display names of collaborators mentioned with `@name`. */
+  mentions?: string[];
+};
+
+export type MentionRecipient = {
+  id: string;
+  name: string;
+  email?: string;
+  clientId?: number;
+};
+
+export type MentionNotification = {
+  recipients: MentionRecipient[];
+  from: string;
+  cell: string;
+  text: string;
+  time: number;
+};
+
+/** Cell fields that are neither content nor style; they stay out of format-only operations. */
+export interface CellMeta {
+  /** External URL, or `#Sheet1!A1` for a jump inside the workbook. */
+  hyperlink?: string;
+  /** A plain note, or a thread of comments (newest last). */
+  comment?: string | CommentItem[];
+  validation?: DataValidationItem;
+}
+
+export type ConditionalFormatRule = { id: string; range: IRange; stopIfTrue?: boolean } & (
+  | {
+      type: 'cellValue';
+      operator: ValidationOperator;
+      value1: string;
+      value2?: string;
+      style: Partial<StyleType>;
+    }
+  | { type: 'colorScale'; minColor: string; maxColor: string; midColor?: string }
+  | { type: 'dataBar'; color: string }
+);
+
+export type SortKey = { col: number; order: SortOrder };
+
+export type SeriesDirection = 'rows' | 'columns';
+export type SeriesType = 'linear' | 'growth' | 'date';
+export type SeriesDateUnit = 'day' | 'weekday' | 'month' | 'year';
+/** Options of the "Series" dialog; `stop` bounds the values, the range bounds the count. */
+export type SeriesOptions = {
+  type: SeriesType;
+  step: number;
+  stop?: number;
+  dateUnit?: SeriesDateUnit;
+  /**
+   * Best-fit trend from the leading numbers of each line (linear: least squares, growth:
+   * exponential). Step and stop are ignored and the leading values are replaced by the fit.
+   */
+  trend?: boolean;
+};
+
+export type TextToColumnsOptions =
+  | {
+      type: 'delimited';
+      delimiters: string[];
+      textQualifier?: string;
+      consecutive?: boolean;
+    }
+  | { type: 'fixedWidth'; breaks: number[] };
+
+export interface ModelCellType extends Partial<StyleType>, CellMeta {
   value: ResultType;
   formula?: string;
 }
+
+export type FindOptions = {
+  query: string;
+  matchCase?: boolean;
+  /** Match the whole cell text instead of a substring. */
+  wholeCell?: boolean;
+  /** Search formula text instead of displayed values. */
+  inFormulas?: boolean;
+  scope?: 'sheet' | 'workbook';
+  /** `wildcard` understands `*` and `?`; `regex` takes a JavaScript pattern. */
+  mode?: 'plain' | 'wildcard' | 'regex';
+  /** Only cells whose style contains every listed field match; alone it finds by format. */
+  style?: Partial<StyleType>;
+};
+
+export type ReplaceOptions = FindOptions & {
+  replacement: string;
+  /** Style merged into every replaced cell; with an empty query it restyles format matches. */
+  replacementStyle?: Partial<StyleType>;
+};
 
 export interface Coordinate {
   row: number;
@@ -215,6 +355,57 @@ export type AutoFilterItem = {
 export type DefinedNameItem = { range: IRange; name: string };
 
 /**
+ * What a paste writes into the destination cells. `transpose` swaps rows and columns,
+ * `skipBlanks` leaves destination cells alone where the source is empty, and the arithmetic
+ * modes combine source and destination numbers.
+ */
+export type PasteMode =
+  | 'all'
+  | 'values'
+  | 'formats'
+  | 'transpose'
+  | 'skipBlanks'
+  | 'add'
+  | 'subtract'
+  | 'multiply'
+  | 'divide'
+  | 'columnWidths'
+  | 'comments'
+  | 'validation'
+  | 'link'
+  | 'formulas'
+  | 'formulasAndNumberFormats'
+  | 'valuesAndNumberFormats'
+  | 'allExceptBorders'
+  | 'allMergingConditionalFormats';
+
+export type PasteOperation = 'add' | 'subtract' | 'multiply' | 'divide';
+/**
+ * Extra switches of the Paste Special dialog, combinable with any content mode. The legacy
+ * single modes `transpose` / `skipBlanks` / `add` … map onto these.
+ */
+export type PasteOptions = {
+  operation?: PasteOperation;
+  skipBlanks?: boolean;
+  transpose?: boolean;
+};
+
+/** A clipboard snapshot mapped onto a paste destination (see `placeClipboardSnapshot`). */
+export type PlacedSnapshot = {
+  /** Area the snapshot covers at the destination, clipped to the sheet. */
+  area: IRange;
+  /** Metadata to write per cell. */
+  meta: Array<{ row: number; col: number; meta: CellMeta }>;
+  /** Clears the metadata of the other cells in `area`, like a same-editor "All" paste. */
+  replaceAllMeta: boolean;
+  rules: ConditionalFormatRule[];
+  /** "All" / "Formats" replace the target's rules; "All merging…" appends. */
+  replaceRules: boolean;
+};
+
+export type SortOrder = 'ascending' | 'descending';
+
+/**
  * Interface representing a base manager for handling models.
  */
 export interface IBaseManager {
@@ -288,6 +479,14 @@ export interface IWorkbook extends IBaseManager {
    * @param {string} [sheetId] - The ID of the sheet to rename. If not provided, the current sheet will be renamed.
    */
   renameSheet(sheetName: string, sheetId?: string): void;
+
+  /**
+   * Moves a sheet in front of another sheet, or to the end when no target is given.
+   *
+   * @param sheetId - The ID of the sheet to move.
+   * @param beforeSheetId - The ID of the sheet the moved sheet is placed before.
+   */
+  moveSheet(sheetId: string, beforeSheetId?: string): void;
 
   /**
    * Gets information about a sheet in the workbook.
@@ -627,9 +826,47 @@ export interface IWorksheet extends IBaseManager {
    *
    * @param {IRange} fromRange - The range of cells to paste.
    * @param {boolean} isCut - Whether the operation is a cut-paste.
+   * @param {PasteMode} [mode] - Which parts of the cells to paste; defaults to everything.
    * @returns {IRange} - The range of cells that were pasted.
    */
-  pasteRange(fromRange: IRange, isCut: boolean): IRange;
+  pasteRange(fromRange: IRange, isCut: boolean, mode?: PasteMode, options?: PasteOptions): IRange;
+  /** Writes clipboard metadata / conditional formats copied in another editor. */
+  applyClipboardSnapshot(placed: PlacedSnapshot): void;
+
+  /**
+   * Sorts the rows of a range by one or more columns. Rows move as a whole; later keys break
+   * ties of earlier ones.
+   *
+   * @param {IRange} range - The rows to sort.
+   * @param {SortKey[]} keys - Columns (absolute indices) and directions, most significant first.
+   */
+  sortRange(range: IRange, keys: SortKey[]): void;
+
+  /**
+   * Finds cells whose text (or formula) matches the query, in reading order.
+   */
+  findCells(options: FindOptions): IRange[];
+
+  /**
+   * Replaces the query in the given cells (or in every match when omitted).
+   *
+   * @returns The number of cells changed.
+   */
+  replaceCells(options: ReplaceOptions, ranges?: IRange[]): number;
+
+  /**
+   * Extends the values of `source` into `target` (which must contain `source`) as a series:
+   * numbers and dates step, text ending in a number counts up, anything else repeats.
+   */
+  autoFill(source: IRange, target: IRange): void;
+  fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  /** Keeps the first row of each distinct key (columns `cols`); returns the rows removed. */
+  removeDuplicates(range: IRange, cols: number[]): number;
+
+  /**
+   * Sets or clears hyperlink / comment / validation of every cell in the range.
+   */
+  updateCellMeta(meta: CellMeta, range: IRange): void;
 
   /**
    * Retrieves worksheet data.
@@ -821,9 +1058,34 @@ export interface IModel
    *
    * @param range - The range of cells to paste.
    * @param isCut - A boolean indicating if the operation is a cut-paste.
+   * @param mode - Which parts of the cells to paste; defaults to everything.
    * @returns The range of cells that were pasted.
    */
-  pasteRange(range: IRange, isCut: boolean): IRange;
+  pasteRange(range: IRange, isCut: boolean, mode?: PasteMode, options?: PasteOptions): IRange;
+  /** Writes clipboard metadata / conditional formats copied in another editor. */
+  applyClipboardSnapshot(placed: PlacedSnapshot): void;
+
+  sortRange(range: IRange, keys: SortKey[]): void;
+
+  moveSheet(sheetId: string, beforeSheetId?: string): void;
+
+  findCells(options: FindOptions): IRange[];
+
+  replaceCells(options: ReplaceOptions, ranges?: IRange[]): number;
+
+  autoFill(source: IRange, target: IRange): void;
+  fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  /** Keeps the first row of each distinct key (columns `cols`); returns the rows removed. */
+  removeDuplicates(range: IRange, cols: number[]): number;
+
+  updateCellMeta(meta: CellMeta, range: IRange): void;
+
+  getConditionalFormats(sheetId?: string): ConditionalFormatRule[];
+
+  /** Adds a rule, or replaces the one with the same id. */
+  setConditionalFormat(rule: ConditionalFormatRule): void;
+
+  deleteConditionalFormat(id: string): void;
 
   computeFormulas(): Promise<boolean>;
 
@@ -840,6 +1102,8 @@ export type NumberFormatValue = number | string | boolean | Date | null | undefi
 export type UserItem = {
   range: IRange;
   clientId: number;
+  /** Display name published through awareness, when the collaborator shares one. */
+  name?: string;
 };
 export type MessageType = 'success' | 'error' | 'info' | 'warning';
 

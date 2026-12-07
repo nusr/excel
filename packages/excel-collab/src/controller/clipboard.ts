@@ -6,6 +6,10 @@ import {
   type ClipboardData,
   type DrawingElement,
   type CustomClipboardData,
+  type PasteMode,
+  type PasteOptions,
+  type StyleType,
+  type ClipboardSnapshot,
 } from '../types';
 import {
   PLAIN_FORMAT,
@@ -29,9 +33,35 @@ import {
   extractCustomData,
   copyOrCut,
   paste,
+  normalizePasteMode,
+  transposeGrid,
+  buildClipboardSnapshot,
+  parseClipboardSnapshot,
+  placeClipboardSnapshot,
+  isBlankPasteCell,
+  applyPasteOperation,
+  convertStringToResultType,
+  VALUE_PASTE_MODES,
 } from '../util';
-import { numberFormat } from '../formula';
+import { numberFormat } from '../formula/numberFormat';
 import { v4 } from 'uuid';
+
+// Modes that paste cell content but leave the target's sizes and (most) style alone.
+const CONTENT_ONLY_MODES = new Set<PasteMode>([
+  'values',
+  'formulas',
+  'valuesAndNumberFormats',
+  'formulasAndNumberFormats',
+]);
+
+// Plain-text clipboard data carries nothing these modes could paste.
+const EXTERNAL_TEXT_IGNORED = new Set<PasteMode>([
+  'formats',
+  'link',
+  'comments',
+  'validation',
+  'columnWidths',
+]);
 
 export type ClipboardHost = Pick<
   IController,
@@ -79,34 +109,170 @@ export class Clipboard {
       colCount,
     };
   }
-  private parseText(text: string) {
-    const textList = parseText(text);
+  private parseText(text: string, mode: PasteMode, options: PasteOptions) {
+    const { content, options: opts } = normalizePasteMode(mode, options);
+    if (EXTERNAL_TEXT_IGNORED.has(content)) return undefined;
+    let textList: ResultType[][] = parseText(text);
+    if (opts.transpose) textList = transposeGrid(textList, '');
     const range = this.getPasteRange(textList);
     if (textList.length > 0) {
-      this.host.model.setCell(textList, [], range);
+      this.writeGrid(textList, [], range, content, opts);
       return range;
     }
     return undefined;
   }
-  private parseHTML(htmlString: string) {
-    const { textList, styleList, rowMap, colMap } = parseHTML(htmlString);
-    const range = this.getPasteRange(textList);
-    for (const [row, height] of rowMap.entries()) {
-      if (row >= range.rowCount) continue;
-      this.host.model.setRowHeight(range.row + row, height, range.sheetId);
-      this.host.markChanged('customHeight');
+  /**
+   * Writes an external grid. Without switches this is a plain `setCell`; skip blanks and
+   * operations need the target cell, so they go cell by cell.
+   */
+  private writeGrid(
+    values: ResultType[][],
+    styles: Array<Array<Partial<StyleType>>>,
+    range: IRange,
+    content: PasteMode,
+    opts: PasteOptions,
+  ) {
+    const operation = opts.operation && VALUE_PASTE_MODES.has(content) ? opts.operation : undefined;
+    if (!opts.skipBlanks && !operation) {
+      this.host.model.setCell(values, styles, range);
+      return;
     }
-    for (const [col, width] of colMap.entries()) {
-      if (col >= range.colCount) continue;
-      this.host.model.setColWidth(range.col + col, width, range.sheetId);
-      this.host.markChanged('customWidth');
+    for (let r = 0; r < range.rowCount; r++) {
+      for (let c = 0; c < range.colCount; c++) {
+        let value: ResultType = values[r]?.[c] ?? '';
+        const style = styles[r]?.[c];
+        if (opts.skipBlanks && isBlankPasteCell(value, style)) continue;
+        const target: IRange = {
+          sheetId: range.sheetId,
+          row: range.row + r,
+          col: range.col + c,
+          rowCount: 1,
+          colCount: 1,
+        };
+        if (operation) {
+          const existing = this.host.model.getCell(target)?.value ?? '';
+          const result = applyPasteOperation(operation, existing, convertStringToResultType(value));
+          if (result === undefined) continue;
+          value = result;
+        }
+        this.host.model.setCell([[value]], style ? [[style]] : [], target);
+      }
+    }
+  }
+  private applyStyles(styleList: Array<Array<Partial<StyleType>>>, range: IRange) {
+    for (let r = 0; r < Math.min(styleList.length, range.rowCount); r++) {
+      for (let c = 0; c < Math.min(styleList[r]?.length ?? 0, range.colCount); c++) {
+        const style = styleList[r][c];
+        if (!style || Object.keys(style).length === 0) continue;
+        this.host.model.updateCellStyle(style, {
+          sheetId: range.sheetId,
+          row: range.row + r,
+          col: range.col + c,
+          rowCount: 1,
+          colCount: 1,
+        });
+      }
+    }
+  }
+  private parseHTML(htmlString: string, pasteMode: PasteMode, options: PasteOptions) {
+    const { content: mode, options: opts } = normalizePasteMode(pasteMode, options);
+    if (mode === 'link' || mode === 'comments' || mode === 'validation') return undefined;
+    const parsed = parseHTML(htmlString);
+    const textList: ResultType[][] = opts.transpose
+      ? transposeGrid<ResultType>(parsed.textList, '')
+      : parsed.textList;
+    let styleList: Array<Array<Partial<StyleType>>> = opts.transpose
+      ? transposeGrid<Partial<StyleType>>(parsed.styleList, {})
+      : parsed.styleList;
+    if (opts.skipBlanks) {
+      // A skipped cell keeps its own format as well as its value.
+      styleList = styleList.map((row, r) =>
+        row.map((style, c) => (isBlankPasteCell(textList[r]?.[c], style) ? {} : style)),
+      );
+    }
+    // Row heights and column widths do not survive a transpose.
+    const rowMap = opts.transpose ? new Map<number, number>() : parsed.rowMap;
+    const colMap = opts.transpose ? new Map<number, number>() : parsed.colMap;
+    const range = this.getPasteRange(textList);
+    const contentOnly = CONTENT_ONLY_MODES.has(mode);
+    if (!contentOnly) {
+      for (const [row, height] of mode === 'columnWidths' ? [] : rowMap.entries()) {
+        if (row >= range.rowCount) continue;
+        this.host.model.setRowHeight(range.row + row, height, range.sheetId);
+        this.host.markChanged('customHeight');
+      }
+      for (const [col, width] of colMap.entries()) {
+        if (col >= range.colCount) continue;
+        this.host.model.setColWidth(range.col + col, width, range.sheetId);
+        this.host.markChanged('customWidth');
+      }
+    }
+    if (mode === 'columnWidths') return colMap.size > 0 ? range : undefined;
+    if (mode === 'formats') {
+      if (styleList.length === 0) return undefined;
+      this.applyStyles(styleList, range);
+      return range;
     }
     if (textList.length > 0 || styleList.length > 0) {
-      this.host.model.setCell(textList, styleList, range);
+      if (contentOnly) {
+        this.writeGrid(textList, [], range, mode, opts);
+        if (mode === 'valuesAndNumberFormats' || mode === 'formulasAndNumberFormats') {
+          this.applyStyles(
+            styleList.map((row) =>
+              row.map((style) =>
+                style?.numberFormat === undefined ? {} : { numberFormat: style.numberFormat },
+              ),
+            ),
+            range,
+          );
+        }
+        return range;
+      }
+      const styles =
+        mode === 'allExceptBorders'
+          ? styleList.map((row) =>
+              row.map(
+                ({
+                  borderTop: _top,
+                  borderBottom: _bottom,
+                  borderLeft: _left,
+                  borderRight: _right,
+                  ...rest
+                }) => rest,
+              ),
+            )
+          : styleList;
+      this.writeGrid(textList, styles, range, mode, opts);
       return range;
     }
 
     return undefined;
+  }
+  /** Applies a snapshot from another editor; returns the area it covered, if any. */
+  private restoreSnapshot(
+    snapshot: ClipboardSnapshot | undefined,
+    origin: IRange,
+    mode: PasteMode,
+    options: PasteOptions,
+  ): IRange | undefined {
+    if (!snapshot) return undefined;
+    const sheetId = origin.sheetId || this.host.getCurrentSheetId();
+    const info = this.host.getSheetInfo(sheetId);
+    if (!info) return undefined;
+    const { content, options: opts } = normalizePasteMode(mode, options);
+    const placed = placeClipboardSnapshot(
+      snapshot,
+      { sheetId, row: origin.row, col: origin.col },
+      info,
+      content,
+      opts,
+      v4,
+    );
+    if (!placed) return undefined;
+    this.host.model.applyClipboardSnapshot(placed);
+    this.host.markChanged('worksheets');
+    if (placed.rules.length || placed.replaceRules) this.host.markChanged('conditionalFormats');
+    return placed.area;
   }
   private getCopyData(type: 'cut' | 'copy'): [ClipboardData, string] {
     const { range: activeCell, isMerged } = this.host.getActiveRange();
@@ -162,11 +328,27 @@ export class Clipboard {
         break;
       }
     }
+    const floatElementUuid = this.host.getFloatElementUuid();
+    const snapshot = floatElementUuid
+      ? undefined
+      : buildClipboardSnapshot(
+          { row, col, rowCount: isMerged ? 1 : rowCount, colCount: isMerged ? 1 : colCount },
+          (r, c) =>
+            this.host.model.getCell({
+              row: r,
+              col: c,
+              rowCount: 1,
+              colCount: 1,
+              sheetId: currentSheetId,
+            }),
+          this.host.model.getConditionalFormats(currentSheetId),
+        );
     const customData: CustomClipboardData = {
       range: activeCell,
       type,
-      floatElementUuid: this.host.getFloatElementUuid(),
+      floatElementUuid,
       clipboardId: this.clipboardId,
+      ...(snapshot ? { snapshot } : {}),
     };
     const customDataStr = JSON.stringify(customData);
     const htmlData = generateHTML(
@@ -271,10 +453,14 @@ export class Clipboard {
     return true;
   }
   /** Resolves to true when something was pasted. */
-  paste(event?: ClipboardEvent): Promise<boolean> {
+  paste(
+    event?: ClipboardEvent,
+    mode: PasteMode = 'all',
+    options: PasteOptions = {},
+  ): Promise<boolean> {
     const version = ++this.pasteVersion;
     const destination = { ...this.host.getActiveRange().range };
-    return this.basePaste(event, version, destination);
+    return this.basePaste(event, version, destination, mode, options);
   }
   private canPaste(version: number, destination: IRange): boolean {
     return (
@@ -289,7 +475,11 @@ export class Clipboard {
     event: ClipboardEvent | undefined,
     version: number,
     destination: IRange,
+    mode: PasteMode,
+    options: PasteOptions,
   ): Promise<boolean> {
+    // Only a plain "all" paste moves cut cells; any switch turns it into a copy.
+    const plain = mode === 'all' && !options.operation && !options.skipBlanks && !options.transpose;
     let html = '';
     let text = '';
     let custom: CustomClipboardData | null = null;
@@ -317,6 +507,13 @@ export class Clipboard {
       }
     }
     custom = custom || extractCustomData(html);
+    // Copied in another editor (or document): its cells cannot be read here, but the metadata
+    // and conditional formats it captured can be restored after the HTML / text paste.
+    const foreign =
+      custom && !custom.floatElementUuid && custom.clipboardId !== this.clipboardId
+        ? parseClipboardSnapshot(custom.snapshot)
+        : undefined;
+    const origin = this.host.getActiveRange().range;
     if (
       custom &&
       (!this.clipboardId ||
@@ -335,7 +532,7 @@ export class Clipboard {
       custom = null;
       this.clearCopyState();
     }
-    if (files.length > 0 && !custom) {
+    if (files.length > 0 && !custom && mode === 'all') {
       const list: DrawingElement[] = [];
       for (const file of files) {
         if (file.size <= 0 || !file.type.startsWith('image/')) {
@@ -375,6 +572,7 @@ export class Clipboard {
       }
     }
     if (custom && custom.floatElementUuid) {
+      if (!plain) return false;
       if (this.pasteFloatElement(custom.floatElementUuid, custom.type === 'cut')) {
         this.host.markChanged('drawings');
         return true;
@@ -382,10 +580,11 @@ export class Clipboard {
       return false;
     }
     if (custom) {
+      const isCut = custom.type === 'cut' && plain;
       const activeCell = this.host.transaction(() =>
-        this.host.model.pasteRange(custom.range, custom.type === 'cut'),
+        this.host.model.pasteRange(custom.range, isCut, mode, options),
       );
-      if (custom.type === 'cut') {
+      if (isCut) {
         this.clearCopyState();
       }
       this.host.setActiveRange(activeCell);
@@ -393,20 +592,29 @@ export class Clipboard {
     }
     html = html.trim();
     if (html) {
-      const result = this.host.transaction(() => this.parseHTML(html));
+      const result = this.host.transaction(() => {
+        const pasted = this.parseHTML(html, mode, options);
+        const restored = this.restoreSnapshot(foreign, origin, mode, options);
+        return pasted ?? restored;
+      });
       if (result) {
         this.host.setActiveRange(result);
         return true;
       }
     }
     if (text) {
-      const result = this.host.transaction(() => this.parseText(text));
+      const result = this.host.transaction(() => {
+        const pasted = this.parseText(text, mode, options);
+        const restored = this.restoreSnapshot(foreign, origin, mode, options);
+        return pasted ?? restored;
+      });
       if (result) {
         this.host.setActiveRange(result);
         return true;
       }
     }
     if (!event && this.copiedFloatElementUuid) {
+      if (!plain) return false;
       if (this.pasteFloatElement(this.copiedFloatElementUuid, this.isCut)) {
         this.host.markChanged('drawings');
         return true;
@@ -416,11 +624,12 @@ export class Clipboard {
       return false;
     }
     if (!event && this.copyRange) {
+      const isCut = this.isCut && plain;
       const activeCell = this.host.transaction(() =>
-        this.host.model.pasteRange(this.copyRange!, this.isCut),
+        this.host.model.pasteRange(this.copyRange!, isCut, mode, options),
       );
       this.host.setActiveRange(activeCell);
-      if (this.isCut) {
+      if (isCut) {
         this.clearCopyState();
       }
       return true;

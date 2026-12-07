@@ -12,15 +12,8 @@ import type {
   RequestFormulas,
   ResponseFormulas,
 } from '../types';
-import {
-  isFormula,
-  getWorksheetKey,
-  convertWorksheetKey,
-  SheetRange,
-  getFunction,
-  getCustomError,
-  anyError,
-} from '../util';
+import { isFormula, getWorksheetKey, convertWorksheetKey, SheetRange, anyError } from '../util';
+import { getFunction, getCustomError } from './functions';
 
 const dataSources = new WeakMap<CellDataMap, number>();
 let nextDataSource = 0;
@@ -176,20 +169,12 @@ export class CellDataMapImpl implements CellDataMap {
   }
 }
 
-export function computeFormulas(
-  eventData: RequestFormulas,
-  cb: (data: ResponseFormulas) => boolean,
-) {
+function createCellDataMap(eventData: RequestFormulas): CellDataMap {
   const { currentSheetId, worksheets, workbook, definedNames } = eventData;
-  const formulaCache = new Map<string, InterpreterResult>();
-  const formulaErrorCache = new Map<string, Error>();
   const names = new Map(
     Object.entries(definedNames).map(([name, range]) => [name.toLowerCase(), range]),
   );
-  const result: ResponseFormulas = {
-    list: [],
-  };
-  const cellDataMap: CellDataMap = {
+  return {
     handleCell: () => {
       return [];
     },
@@ -220,6 +205,37 @@ export function computeFormulas(
       return SheetRange.makeRange(r);
     },
   };
+}
+
+/**
+ * Evaluates one formula against a document snapshot, e.g. for custom data validation.
+ * Returns the first result value, or the error code when evaluation fails.
+ */
+export function evaluateFormula(
+  eventData: RequestFormulas,
+  formula: string,
+  coordinate: Pick<IRange, 'sheetId' | 'row' | 'col'>,
+): ResultType {
+  const cellDataMap = createCellDataMap(eventData);
+  try {
+    const result = parseFormula(formula, coordinate, cellDataMap);
+    return result.result[0] ?? '';
+  } catch (error) {
+    return error instanceof Error ? error.message : '#VALUE!';
+  }
+}
+
+export function computeFormulas(
+  eventData: RequestFormulas,
+  cb: (data: ResponseFormulas) => boolean,
+) {
+  const { worksheets } = eventData;
+  const formulaCache = new Map<string, InterpreterResult>();
+  const formulaErrorCache = new Map<string, Error>();
+  const result: ResponseFormulas = {
+    list: [],
+  };
+  const cellDataMap = createCellDataMap(eventData);
   for (const [k, data] of Object.entries(worksheets)) {
     const range = convertWorksheetKey(k);
     if (!range || !data?.formula) {

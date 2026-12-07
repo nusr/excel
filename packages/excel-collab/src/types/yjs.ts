@@ -6,6 +6,7 @@ import type {
   DrawingElement,
   AutoFilterItem,
   ModelScroll,
+  ConditionalFormatRule,
 } from './model';
 import type { IRange } from './range';
 
@@ -53,6 +54,7 @@ export type YRange = TypedMap<Record<string, IRange>>;
 export type YCustomSize = TypedMap<Record<string, CustomItem>>;
 export type YDrawings = TypedMap<Record<string, TypedMap<DrawingElement>>>;
 export type YAutoFilter = TypedMap<Record<string, TypedMap<AutoFilterItem>>>;
+export type YConditionalFormats = TypedMap<Record<string, ConditionalFormatRule>>;
 export type YScroll = TypedMap<Record<string, TypedMap<ModelScroll>>>;
 
 export type YjsModelJson = {
@@ -66,6 +68,7 @@ export type YjsModelJson = {
   drawings: YDrawings; // key: uuid, chart floatImage
   rangeMap: YRange; // key: sheetId
   autoFilter: YAutoFilter; // key: sheetId
+  conditionalFormats: YConditionalFormats; // key: rule id
   scroll: YScroll; // key: sheetId
 };
 

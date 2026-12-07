@@ -1,7 +1,7 @@
 import { type EventHandler, type EventData, EditorStatus } from '../../../types';
 import { PointerEvent } from 'react';
-import { isSameRange } from '../../../util';
-import { useCoreStore } from '../../../containers/store';
+import { isSameRange, containRange } from '../../../util';
+import { getEditorStores } from '../../../containers/store';
 import { checkFocus, setActiveCellValue } from '../../../canvas';
 
 const DOUBLE_CLICK_TIME = 300;
@@ -59,6 +59,26 @@ export class MainHandler implements EventHandler {
     if (!position) {
       return false;
     }
+    // A right-click inside the current selection keeps it, so the context menu acts on it.
+    if (event.button === 2) {
+      const current = controller.getActiveRange().range;
+      const clicked = {
+        row: position.row,
+        col: position.col,
+        rowCount: 1,
+        colCount: 1,
+        sheetId: '',
+      };
+      const singleCell =
+        current.rowCount === 1 &&
+        current.colCount === 1 &&
+        current.row === position.row &&
+        current.col === position.col;
+      if (!singleCell && containRange(clicked, current)) {
+        this.lastTimeStamp = undefined;
+        return false;
+      }
+    }
     // select all
     if (headerSize.width > x && headerSize.height > y) {
       controller.setActiveRange({
@@ -104,11 +124,11 @@ export class MainHandler implements EventHandler {
       if (event.button === 0 && this.lastTimeStamp !== undefined) {
         const delay = timeStamp - this.lastTimeStamp;
         if (delay >= 0 && delay < DOUBLE_CLICK_TIME) {
-          useCoreStore.getState().setEditorStatus(EditorStatus.EDIT_CELL);
+          getEditorStores(controller).core.getState().setEditorStatus(EditorStatus.EDIT_CELL);
         }
       }
     } else {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         setActiveCellValue(controller);
       }
       controller.setActiveRange({

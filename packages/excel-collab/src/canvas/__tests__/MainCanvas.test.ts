@@ -46,6 +46,9 @@ describe('MainCanvas.test.ts', () => {
     customWidth: {},
     sheetData: {},
     autoFilter: undefined,
+    zoom: 1,
+    conditionalFormats: [],
+    formulaReferences: [],
   };
 
   beforeEach(() => {

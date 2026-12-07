@@ -1,10 +1,10 @@
 import React, { FunctionComponent, memo } from 'react';
-import i18n from '../../i18n';
-import { Modal } from '../../component/Modal';
-import { Dialog as AriaDialog, Heading } from '../../component/Dialog';
-import { Button } from '../../component/Button';
+import i18n from '../i18n';
+import { Modal } from './Modal';
+import { Dialog as AriaDialog, Heading } from './Dialog';
+import { Button } from './Button';
 
-interface DialogProps {
+export interface ConfirmDialogProps {
   title: string;
   isOpen?: boolean;
   children: React.ReactNode;
@@ -14,7 +14,8 @@ interface DialogProps {
   isDismissable?: boolean;
 }
 
-export const Dialog: FunctionComponent<DialogProps> = memo((props) => {
+/** A modal dialog with a title and Cancel / Confirm buttons. */
+export const ConfirmDialog: FunctionComponent<ConfirmDialogProps> = memo((props) => {
   const { children, title, onOk, onCancel, isDismissable = true, isOpen, onOpenChange } = props;
   return (
     <Modal isDismissable={isDismissable} isOpen={isOpen} onOpenChange={onOpenChange}>

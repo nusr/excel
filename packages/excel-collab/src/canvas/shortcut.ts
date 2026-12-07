@@ -5,6 +5,8 @@ import {
   EditorStatus,
   IRange,
   ScrollValue,
+  StyleType,
+  ResultType,
 } from '../types';
 import {
   isMac,
@@ -13,8 +15,12 @@ import {
   MERGE_CELL_LINE_BREAK,
   LINE_BREAK,
   isMergeContent,
+  isRow,
+  isCol,
 } from '../util';
-import { useCoreStore } from '../containers/store';
+import { getEditorStores } from '../containers/store';
+import { ownsElement } from './editorScope';
+import i18n from '../i18n';
 
 export function handleTabClick(controller: IController) {
   controller.transaction(() => {
@@ -34,38 +40,20 @@ export function handleEnterClick(controller: IController) {
 
 export function computeScrollRowAndCol(controller: IController, left: number, top: number) {
   const oldScroll = controller.getScroll();
-  const sheetInfo = controller.getSheetInfo(controller.getCurrentSheetId());
-  if (!sheetInfo) {
+  if (!controller.getSheetInfo(controller.getCurrentSheetId())) {
     return { row: 0, col: 0 };
   }
-  let { row, col } = oldScroll;
-  if (oldScroll.top !== top) {
-    row = 0;
-    let t = top;
-    while (t > 0 && row < sheetInfo.rowCount - 1) {
-      const a = controller.getRowHeight(row);
-      if (a > t) {
-        break;
-      }
-      t -= a;
-      row++;
-    }
-  }
-  if (oldScroll.left !== left) {
-    col = 0;
-    let t = left;
-    while (t > 0 && col < sheetInfo.colCount - 1) {
-      const a = controller.getColWidth(col);
-      if (a > t) {
-        break;
-      }
-      t -= a;
-      col++;
-    }
-  }
+  const freeze = controller.getFreeze();
+  // Scroll offsets are measured from the first unfrozen row/column.
   return {
-    row,
-    col,
+    row:
+      oldScroll.top === top
+        ? oldScroll.row
+        : Math.max(freeze.row, controller.getIndexAtOffset('row', top + freeze.height)),
+    col:
+      oldScroll.left === left
+        ? oldScroll.col
+        : Math.max(freeze.col, controller.getIndexAtOffset('col', left + freeze.width)),
   };
 }
 
@@ -195,12 +183,13 @@ export function recalculateScroll(controller: IController) {
     return;
   }
   const headerSize = controller.getHeaderSize();
+  const freeze = controller.getFreeze();
   const buff = 5;
   const size = computeScrollPosition(controller);
   const { maxHeight, maxWidth, maxScrollHeight, maxScrollWidth } = size;
   if (position.left + cellSize.width + buff > domRect.width) {
     if (oldScroll.col <= sheetInfo.colCount - 2) {
-      const left = oldScroll.left + controller.getCol(oldScroll.col).len;
+      const left = oldScroll.left + controller.getColWidth(oldScroll.col);
       const scrollLeft = maxWidth > 0 ? Math.floor((left * maxScrollWidth) / maxWidth) : 0;
       controller.setScroll({
         ...oldScroll,
@@ -211,9 +200,12 @@ export function recalculateScroll(controller: IController) {
     }
   }
 
-  if (position.left - headerSize.width < domRect.left + buff) {
-    if (oldScroll.col >= 1) {
-      const left = oldScroll.left - controller.getCol(oldScroll.col).len;
+  if (
+    activeCell.col >= freeze.col &&
+    position.left - headerSize.width - freeze.width < domRect.left + buff
+  ) {
+    if (oldScroll.col >= freeze.col + 1) {
+      const left = oldScroll.left - controller.getColWidth(oldScroll.col);
       const scrollLeft = maxWidth > 0 ? Math.floor((left * maxScrollWidth) / maxWidth) : 0;
       controller.setScroll({
         ...oldScroll,
@@ -236,8 +228,11 @@ export function recalculateScroll(controller: IController) {
     }
   }
 
-  if (position.top - headerSize.height < domRect.top + buff) {
-    if (oldScroll.row >= 1) {
+  if (
+    activeCell.row >= freeze.row &&
+    position.top - headerSize.height - freeze.height < domRect.top + buff
+  ) {
+    if (oldScroll.row >= freeze.row + 1) {
       const top = oldScroll.top - controller.getRowHeight(oldScroll.row);
       const scrollTop = maxHeight > 0 ? Math.floor((top * maxScrollHeight) / maxHeight) : 0;
       controller.setScroll({
@@ -250,12 +245,55 @@ export function recalculateScroll(controller: IController) {
   }
 }
 
-export function checkFocus() {
+/** Whether the cell editor of this editor instance currently has focus. */
+export function checkFocus(controller: IController) {
   const dom = document.activeElement;
   if (!dom || dom.getAttribute('data-role') !== FORMULA_EDITOR_ROLE) {
     return false;
   }
-  return true;
+  return ownsElement(controller, dom);
+}
+
+/**
+ * Whether a manually entered value passes the cell's validation. Shows a toast when it does
+ * not. List rules resolve synchronously; the other kinds (which may evaluate formulas in the
+ * worker) return a promise. Programmatic writes are never restricted.
+ */
+export function isAllowedByValidation(
+  controller: IController,
+  range: IRange,
+  value: string,
+): boolean | Promise<boolean> {
+  const validation = controller.getCell(range)?.validation;
+  if (!validation || value === '') return true;
+  const reject = (key: 'validation-not-allowed' | 'validation-rejected') => {
+    controller.emit('toastMessage', { type: 'error', message: i18n.t(key, { value }) });
+    return false;
+  };
+  if (validation.type === 'list') {
+    const allowed = controller.getValidationOptions(range);
+    return !allowed || allowed.includes(value) ? true : reject('validation-not-allowed');
+  }
+  return controller
+    .validateCellInput(range, value)
+    .then((ok) => ok || reject('validation-rejected'));
+}
+
+/** Runs `commit` once the entry passes validation; synchronously when the rule allows it. */
+export function commitIfAllowed(
+  controller: IController,
+  range: IRange,
+  value: string,
+  commit: () => void,
+) {
+  const allowed = isAllowedByValidation(controller, range, value);
+  if (allowed === true) {
+    commit();
+  } else if (allowed !== false) {
+    allowed.then((ok) => {
+      if (ok) commit();
+    });
+  }
 }
 
 export function setActiveCellValue(controller: IController) {
@@ -266,25 +304,257 @@ export function setActiveCellValue(controller: IController) {
   if (typeof cellData?.value === 'string' && isMergeContent(isMerged, cellData?.value)) {
     value = value.replaceAll(LINE_BREAK, MERGE_CELL_LINE_BREAK);
   }
-  controller.setCellValue(value, range);
+  commitIfAllowed(controller, range, value, () => controller.setCellValue(value, range));
   inputDom.value = '';
   inputDom.blur();
-  useCoreStore.getState().setEditorStatus(EditorStatus.NONE);
+  getEditorStores(controller).core.getState().setEditorStatus(EditorStatus.NONE);
 }
 
 function checkActiveElement(controller: IController) {
-  if (!checkFocus()) {
+  if (!checkFocus(controller)) {
     return;
   }
   setActiveCellValue(controller);
 }
+
+// The cell a Shift+Arrow selection grows from. Kept per editor; reset when the selection no
+// longer contains it (e.g. after a click elsewhere).
+const selectionAnchors = new WeakMap<IController, { row: number; col: number }>();
+
+export function extendSelection(
+  controller: IController,
+  direction: 'left' | 'right' | 'up' | 'down',
+) {
+  const range = controller.getActiveRange().range;
+  const sheetInfo = controller.getSheetInfo(range.sheetId);
+  if (!sheetInfo || isRow(range) || isCol(range)) return;
+  const endRow = range.row + range.rowCount - 1;
+  const endCol = range.col + range.colCount - 1;
+  let anchor = selectionAnchors.get(controller);
+  if (
+    !anchor ||
+    anchor.row < range.row ||
+    anchor.row > endRow ||
+    anchor.col < range.col ||
+    anchor.col > endCol
+  ) {
+    anchor = { row: range.row, col: range.col };
+  }
+  const focus = {
+    row: anchor.row === range.row ? endRow : range.row,
+    col: anchor.col === range.col ? endCol : range.col,
+  };
+  if (direction === 'up') focus.row = Math.max(0, focus.row - 1);
+  if (direction === 'down') focus.row = Math.min(sheetInfo.rowCount - 1, focus.row + 1);
+  if (direction === 'left') focus.col = Math.max(0, focus.col - 1);
+  if (direction === 'right') focus.col = Math.min(sheetInfo.colCount - 1, focus.col + 1);
+  selectionAnchors.set(controller, anchor);
+  controller.setActiveRange({
+    sheetId: range.sheetId,
+    row: Math.min(anchor.row, focus.row),
+    col: Math.min(anchor.col, focus.col),
+    rowCount: Math.abs(anchor.row - focus.row) + 1,
+    colCount: Math.abs(anchor.col - focus.col) + 1,
+  });
+}
+
+/** Ctrl+D / Ctrl+R: copies the first row (or column) of the selection into the rest of it. */
+export function fillSelection(controller: IController, direction: 'down' | 'right') {
+  const { range } = controller.getActiveRange();
+  const sheetInfo = controller.getSheetInfo(range.sheetId);
+  if (!sheetInfo) return;
+  const rowCount = range.rowCount || sheetInfo.rowCount - range.row;
+  const colCount = range.colCount || sheetInfo.colCount - range.col;
+  let { row, col } = range;
+  let rows = rowCount;
+  let cols = colCount;
+  // A single cell is filled from its upper (or left) neighbour, like Excel.
+  if (direction === 'down' && rowCount === 1) {
+    if (row === 0) return;
+    row--;
+    rows = 2;
+  } else if (direction === 'right' && colCount === 1) {
+    if (col === 0) return;
+    col--;
+    cols = 2;
+  }
+  const sourceCount = direction === 'down' ? cols : rows;
+  const values: ResultType[][] = [];
+  const styles: Array<Array<Partial<StyleType>>> = [];
+  for (let r = 0; r < rows; r++) {
+    values.push([]);
+    styles.push([]);
+    for (let c = 0; c < cols; c++) {
+      const sourceIndex = direction === 'down' ? c : r;
+      if (sourceIndex >= sourceCount) continue;
+      const cell = controller.getCell({
+        sheetId: range.sheetId,
+        row: direction === 'down' ? row : row + r,
+        col: direction === 'down' ? col + c : col,
+        rowCount: 1,
+        colCount: 1,
+      });
+      const { value = '', formula, ...style } = cell ?? { value: '' };
+      values[r].push(formula || value);
+      styles[r].push(style);
+    }
+  }
+  controller.setCell(values, styles, {
+    sheetId: range.sheetId,
+    row,
+    col,
+    rowCount: rows,
+    colCount: cols,
+  });
+}
+
+function lastUsedCell(controller: IController): IRange {
+  const sheetId = controller.getCurrentSheetId();
+  let row = 0;
+  let col = 0;
+  for (const cell of controller.getWorksheet(sheetId)) {
+    if (cell.value === '' && !cell.formula) continue;
+    row = Math.max(row, cell.row);
+    col = Math.max(col, cell.col);
+  }
+  return { sheetId, row, col, rowCount: 1, colCount: 1 };
+}
+
 const modifierKey: KeyboardEventItem['modifierKey'] = [isMac() ? 'meta' : 'ctrl'];
+const shiftKey: KeyboardEventItem['modifierKey'] = ['shift'];
+const arrowDirections = {
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+} as const;
+const shiftArrowShortcuts: KeyboardEventItem[] = Object.entries(arrowDirections).map(
+  ([key, direction]) => ({
+    key,
+    modifierKey: shiftKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.transaction(() => {
+        extendSelection(controller, direction);
+        return true;
+      });
+    },
+  }),
+);
 /* jscpd:ignore-start */
 export const keyboardEventList: KeyboardEventItem[] = [
   {
     key: 'Enter',
     modifierKey: [],
     handler: handleEnterClick,
+  },
+  ...shiftArrowShortcuts,
+  {
+    key: 'a',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.setActiveRange({ row: 0, col: 0, rowCount: 0, colCount: 0, sheetId: '' });
+    },
+  },
+  {
+    key: 'Home',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      scrollToView(controller, { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' });
+    },
+  },
+  {
+    key: 'End',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      scrollToView(controller, lastUsedCell(controller));
+    },
+  },
+  {
+    key: 'Home',
+    modifierKey: [],
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      const { range } = controller.getActiveRange();
+      scrollToView(controller, { ...range, col: 0, rowCount: 1, colCount: 1 });
+    },
+  },
+  {
+    key: 'd',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      fillSelection(controller, 'down');
+    },
+  },
+  {
+    key: 'r',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      fillSelection(controller, 'right');
+    },
+  },
+  {
+    key: 'f',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      getEditorStores(controller).core.getState().setFindReplace('find');
+    },
+  },
+  {
+    key: 'h',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      getEditorStores(controller).core.getState().setFindReplace('replace');
+    },
+  },
+  {
+    key: '=',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.setZoom(controller.getZoom() + 0.1);
+    },
+  },
+  {
+    key: '-',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.setZoom(controller.getZoom() - 0.1);
+    },
+  },
+  {
+    key: '0',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.setZoom(1);
+    },
+  },
+  {
+    key: 'F2',
+    modifierKey: [],
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      getEditorStores(controller).core.getState().setEditorStatus(EditorStatus.EDIT_CELL);
+    },
+  },
+  {
+    key: 'Escape',
+    modifierKey: [],
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      const core = getEditorStores(controller).core.getState();
+      if (core.formatPainterStyle) core.setFormatPainterStyle(undefined);
+      if (core.findReplace) core.setFindReplace(undefined);
+    },
   },
   {
     key: 'Tab',
@@ -295,7 +565,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowDown',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -310,7 +580,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowUp',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -325,7 +595,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowRight',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -340,7 +610,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowLeft',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -355,7 +625,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowDown',
     modifierKey: [],
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       handleEnterClick(controller);
@@ -365,7 +635,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowUp',
     modifierKey: [],
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -380,7 +650,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowRight',
     modifierKey: [],
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       handleTabClick(controller);
@@ -390,7 +660,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'ArrowLeft',
     modifierKey: [],
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       controller.transaction(() => {
@@ -405,7 +675,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'b',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       const cellData = controller.getCell(controller.getActiveRange().range);
@@ -416,7 +686,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'i',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
 
@@ -431,7 +701,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: '5',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       const cellData = controller.getCell(controller.getActiveRange().range);
@@ -445,7 +715,7 @@ export const keyboardEventList: KeyboardEventItem[] = [
     key: 'u',
     modifierKey,
     handler: (controller) => {
-      if (checkFocus()) {
+      if (checkFocus(controller)) {
         return;
       }
       const cellData = controller.getCell(controller.getActiveRange().range);

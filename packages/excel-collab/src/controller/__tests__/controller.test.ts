@@ -1,4 +1,4 @@
-import { initController } from '..';
+import { initHeadlessController } from '../headless';
 import { HTML_FORMAT, PLAIN_FORMAT, CUSTOM_FORMAT, parseHTML } from '../../util';
 import { ModelJSON, EUnderLine, ModelCellType, WorksheetData, IController } from '../../types';
 import { waitFor } from '@testing-library/react';
@@ -7,7 +7,7 @@ import { mergeCellKey } from '../../protocol';
 describe('controller.test.ts', () => {
   let controller: IController;
   beforeEach(() => {
-    controller = initController();
+    controller = initHeadlessController();
     controller.addSheet();
   });
 
@@ -496,6 +496,7 @@ describe('controller.test.ts', () => {
           },
         },
         autoFilter: {},
+        conditionalFormats: {},
       };
       expect(controller.toJSON()).toEqual(result);
     });
@@ -573,6 +574,7 @@ describe('controller.test.ts', () => {
           },
         },
         autoFilter: {},
+        conditionalFormats: {},
       };
       controller.fromJSON(result);
       expect(controller.getCol(40).len).toEqual(300);

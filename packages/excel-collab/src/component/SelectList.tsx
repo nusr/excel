@@ -1,10 +1,10 @@
 import React, { FunctionComponent, memo, useEffect, useMemo, useState } from 'react';
-import { classnames } from '../../util';
-import { OptionItem } from '../../types';
-import styles from './index.module.css';
-import { Button } from '../../component/Button';
+import { classnames } from '../util';
+import { OptionItem } from '../types';
+import styles from './SelectList.module.css';
+import { Button } from './Button';
 import { ChevronDown } from 'lucide-react';
-import { MenuTrigger, Menu, MenuItem } from '../../component/Menu';
+import { MenuTrigger, Menu, MenuItem } from './Menu';
 
 export interface SelectListProps {
   value: string;

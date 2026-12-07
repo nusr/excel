@@ -5,6 +5,8 @@ export {
   computeScrollRowAndCol,
   checkFocus,
   setActiveCellValue,
+  isAllowedByValidation,
+  commitIfAllowed,
   scrollBar,
   scrollToView,
   scrollSheetToView,

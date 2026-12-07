@@ -1,13 +1,25 @@
-import React, { useMemo, memo, useCallback, Key } from 'react';
-import { FONT_SIZE_LIST, QUERY_ALL_LOCAL_FONT, LOCAL_FONT_KEY } from '../../util';
+import React, { useMemo, memo, useCallback, useState, Key } from 'react';
+import {
+  FONT_SIZE_LIST,
+  QUERY_ALL_LOCAL_FONT,
+  LOCAL_FONT_KEY,
+  splitCell,
+  ZOOM_LEVELS,
+} from '../../util';
 import { EUnderLine, OptionItem, EHorizontalAlign, EVerticalAlign } from '../../types';
 import styles from './index.module.css';
 import { useStyleStore, useCoreStore, useExcel } from '../../containers/store';
+import { useEditorRoot } from '../hooks';
 import { InsertFloatingPicture, InsertChart } from '../FloatElement/Toolbar';
 import i18n from '../../i18n';
 import { BorderToolBar } from './Border';
 import { isSupportFontFamily } from '../canvas/isSupportFontFamily';
-import { numberFormatOptionList, underlineOptionList, mergeOptionList } from './constant';
+import {
+  getNumberFormatOptionList,
+  getUnderlineOptionList,
+  getMergeOptionList,
+  getTextRotationOptionList,
+} from './constant';
 import { Select, SelectItem } from '../../component/Select';
 import { ColorPicker, type ColorPickerProps } from '../../component/ColorPicker';
 import { ToggleButton } from '../../component/ToggleButton';
@@ -18,10 +30,18 @@ import {
   Baseline,
   ChevronDown,
   PaintBucket,
+  Paintbrush,
+  Search,
   Redo,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignStart,
+  TextAlignJustify,
+  AlignHorizontalSpaceAround,
+  StretchHorizontal,
+  AlignHorizontalJustifyCenter,
+  IndentIncrease,
+  IndentDecrease,
   Undo,
   ArrowDownToLine,
   ChevronsDownUp,
@@ -32,14 +52,25 @@ type ToolbarClickHandler = NonNullable<React.ComponentProps<typeof ToggleButton>
 export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> = memo(
   ({ children }) => {
     const { controller } = useExcel();
+    const rootRef = useEditorRoot<HTMLDivElement>();
     const canRedo = useCoreStore((s) => s.canRedo);
     const canUndo = useCoreStore((s) => s.canUndo);
     const isFilter = useCoreStore((s) => s.isFilter);
+    const formatPainterStyle = useCoreStore((s) => s.formatPainterStyle);
+    const setFormatPainterStyle = useCoreStore((s) => s.setFormatPainterStyle);
+    const findReplace = useCoreStore((s) => s.findReplace);
+    const setFindReplace = useCoreStore((s) => s.setFindReplace);
+    const zoom = useCoreStore((s) => s.zoom);
     const fontFamilies = useCoreStore((s) => s.fontFamilies);
     const setFontFamilies = useCoreStore((s) => s.setFontFamilies);
     const cellStyle = useStyleStore();
 
     const fontFamilyList = useCoreStore((s) => s.fontFamilies);
+    // Labels are translated, so the lists are built when the toolbar mounts for a language.
+    const [numberFormatOptionList] = useState(getNumberFormatOptionList);
+    const [underlineOptionList] = useState(getUnderlineOptionList);
+    const [mergeOptionList] = useState(getMergeOptionList);
+    const [textRotationOptionList] = useState(getTextRotationOptionList);
 
     const [numberFormatLabel, numberFormatValue] = useMemo(() => {
       let item: OptionItem = numberFormatOptionList[0];
@@ -52,42 +83,48 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
         }
       }
       return [item.label, String(item.value)];
-    }, [cellStyle.numberFormat]);
+    }, [cellStyle.numberFormat, numberFormatOptionList]);
 
-    const handleFontFamilyChange = useCallback((value: Key | null) => {
-      if (!value) {
-        return;
-      }
-      if (String(value) === QUERY_ALL_LOCAL_FONT && typeof window.queryLocalFonts === 'function') {
-        window.queryLocalFonts().then((list) => {
-          let fontList = list.map((v) => v.fullName);
-          fontList = Array.from(new Set(fontList)).filter((v) => isSupportFontFamily(v));
-          fontList.sort((a, b) => a.localeCompare(b));
-          const l = fontList.map((v) => ({
-            label: v,
-            value: v,
-            disabled: false,
-          }));
-          if (fontList.length > 0) {
-            setFontFamilies(l);
-            localStorage.setItem(LOCAL_FONT_KEY, JSON.stringify(fontList));
-          } else {
-            setFontFamilies(fontFamilies.filter((v) => v.value !== QUERY_ALL_LOCAL_FONT));
-          }
-        });
-      } else {
-        controller.updateCellStyle(
-          { fontFamily: String(value) },
-          controller.getActiveRange().range,
-        );
-      }
-    }, []);
+    const handleFontFamilyChange = useCallback(
+      (value: Key | null) => {
+        if (!value) {
+          return;
+        }
+        if (
+          String(value) === QUERY_ALL_LOCAL_FONT &&
+          typeof window.queryLocalFonts === 'function'
+        ) {
+          window.queryLocalFonts().then((list) => {
+            let fontList = list.map((v) => v.fullName);
+            fontList = Array.from(new Set(fontList)).filter((v) => isSupportFontFamily(v));
+            fontList.sort((a, b) => a.localeCompare(b));
+            const l = fontList.map((v) => ({
+              label: v,
+              value: v,
+              disabled: false,
+            }));
+            if (fontList.length > 0) {
+              setFontFamilies(l);
+              localStorage.setItem(LOCAL_FONT_KEY, JSON.stringify(fontList));
+            } else {
+              setFontFamilies(fontFamilies.filter((v) => v.value !== QUERY_ALL_LOCAL_FONT));
+            }
+          });
+        } else {
+          controller.updateCellStyle(
+            { fontFamily: String(value) },
+            controller.getActiveRange().range,
+          );
+        }
+      },
+      [setFontFamilies, controller, fontFamilies],
+    );
     const undo = useCallback(() => {
       controller.undo();
-    }, []);
+    }, [controller]);
     const redo = useCallback(() => {
       controller.redo();
-    }, []);
+    }, [controller]);
     const copy = useCallback<ToolbarClickHandler>(
       (event) => {
         controller.copy();
@@ -109,52 +146,64 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
       },
       [controller],
     );
-    const setFontSize = useCallback((value: Key | null) => {
-      controller.updateCellStyle({ fontSize: Number(value) }, controller.getActiveRange().range);
-    }, []);
+    const setFontSize = useCallback(
+      (value: Key | null) => {
+        controller.updateCellStyle({ fontSize: Number(value) }, controller.getActiveRange().range);
+      },
+      [controller],
+    );
     const toggleBold = useCallback(() => {
       controller.updateCellStyle({ isBold: !cellStyle.isBold }, controller.getActiveRange().range);
-    }, [cellStyle.isBold]);
+    }, [cellStyle.isBold, controller]);
     const toggleItalic = useCallback(() => {
       controller.updateCellStyle(
         { isItalic: !cellStyle.isItalic },
         controller.getActiveRange().range,
       );
-    }, [cellStyle.isItalic]);
+    }, [cellStyle.isItalic, controller]);
     const toggleStrike = useCallback(() => {
       controller.updateCellStyle(
         { isStrike: !cellStyle.isStrike },
         controller.getActiveRange().range,
       );
-    }, [cellStyle.isStrike]);
-    const setUnderline = useCallback((value: Key | null) => {
-      const t = Number(value);
-      let underline = EUnderLine.NONE;
-      if (t === EUnderLine.SINGLE) {
-        underline = EUnderLine.SINGLE;
-      } else if (t === EUnderLine.DOUBLE) {
-        underline = EUnderLine.DOUBLE;
-      }
-      controller.updateCellStyle({ underline }, controller.getActiveRange().range);
-    }, []);
-    const setFillColor: ColorPickerProps['onChange'] = useCallback((value) => {
-      controller.updateCellStyle(
-        { fillColor: value.toString('hex') },
-        controller.getActiveRange().range,
-      );
-    }, []);
-    const setFontColor: ColorPickerProps['onChange'] = useCallback((value) => {
-      controller.updateCellStyle(
-        { fontColor: value.toString('hex') },
-        controller.getActiveRange().range,
-      );
-    }, []);
+    }, [cellStyle.isStrike, controller]);
+    const setUnderline = useCallback(
+      (value: Key | null) => {
+        const t = Number(value);
+        let underline = EUnderLine.NONE;
+        if (t === EUnderLine.SINGLE) {
+          underline = EUnderLine.SINGLE;
+        } else if (t === EUnderLine.DOUBLE) {
+          underline = EUnderLine.DOUBLE;
+        }
+        controller.updateCellStyle({ underline }, controller.getActiveRange().range);
+      },
+      [controller],
+    );
+    const setFillColor: ColorPickerProps['onChange'] = useCallback(
+      (value) => {
+        controller.updateCellStyle(
+          { fillColor: value.toString('hex') },
+          controller.getActiveRange().range,
+        );
+      },
+      [controller],
+    );
+    const setFontColor: ColorPickerProps['onChange'] = useCallback(
+      (value) => {
+        controller.updateCellStyle(
+          { fontColor: value.toString('hex') },
+          controller.getActiveRange().range,
+        );
+      },
+      [controller],
+    );
     const toggleWrapText = useCallback(() => {
       controller.updateCellStyle(
         { isWrapText: !cellStyle.isWrapText },
         controller.getActiveRange().range,
       );
-    }, [cellStyle.isWrapText]);
+    }, [cellStyle.isWrapText, controller]);
     const toggleMergeCell = useCallback(() => {
       const { range, isMerged } = controller.getActiveRange();
       if (isMerged) {
@@ -162,61 +211,97 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
       } else {
         controller.addMergeCell(range);
       }
-    }, []);
-    const handleMergeCell = useCallback((value: string) => {
-      if (!value) {
-        return;
-      }
-      const { range, isMerged } = controller.getActiveRange();
-      if (isMerged) {
-        controller.deleteMergeCell(range);
-      } else {
-        controller.addMergeCell(range, Number(value));
-      }
-    }, []);
-    const handleNumberFormat = useCallback((value: string) => {
-      if (!value) {
-        return;
-      }
-      controller.updateCellStyle({ numberFormat: value }, controller.getActiveRange().range);
-    }, []);
+    }, [controller]);
+    const handleMergeCell = useCallback(
+      (value: string) => {
+        if (!value) {
+          return;
+        }
+        const { range, isMerged } = controller.getActiveRange();
+        if (isMerged) {
+          controller.deleteMergeCell(range);
+        } else {
+          controller.addMergeCell(range, Number(value));
+        }
+      },
+      [controller],
+    );
+    const handleNumberFormat = useCallback(
+      (value: string) => {
+        if (!value) {
+          return;
+        }
+        controller.updateCellStyle({ numberFormat: value }, controller.getActiveRange().range);
+      },
+      [controller],
+    );
     const horizontalLeft = useCallback(() => {
       controller.updateCellStyle(
         { horizontalAlign: EHorizontalAlign.LEFT },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
     const horizontalCenter = useCallback(() => {
       controller.updateCellStyle(
         { horizontalAlign: EHorizontalAlign.CENTER },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
     const horizontalRight = useCallback(() => {
       controller.updateCellStyle(
         { horizontalAlign: EHorizontalAlign.RIGHT },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
+    const setHorizontalAlign = useCallback(
+      (horizontalAlign: EHorizontalAlign) => {
+        controller.updateCellStyle({ horizontalAlign }, controller.getActiveRange().range);
+      },
+      [controller],
+    );
+    const changeIndent = useCallback(
+      (delta: number) => {
+        const indent = Math.max(0, (cellStyle.indent || 0) + delta);
+        controller.updateCellStyle({ indent }, controller.getActiveRange().range);
+      },
+      [cellStyle.indent, controller],
+    );
+    const setTextRotation = useCallback(
+      (value: Key | null) => {
+        if (value === null) return;
+        controller.updateCellStyle(
+          { textRotation: Number(value) },
+          controller.getActiveRange().range,
+        );
+      },
+      [controller],
+    );
+    const toggleFormatPainter = useCallback(() => {
+      if (formatPainterStyle) {
+        setFormatPainterStyle(undefined);
+        return;
+      }
+      setFormatPainterStyle(splitCell(controller.getCell(controller.getActiveRange().range)).style);
+    }, [controller, formatPainterStyle, setFormatPainterStyle]);
 
     const verticalTop = useCallback(() => {
       controller.updateCellStyle(
         { verticalAlign: EVerticalAlign.TOP },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
     const verticalMiddle = useCallback(() => {
       controller.updateCellStyle(
         { verticalAlign: EVerticalAlign.MIDDLE },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
     const verticalBottom = useCallback(() => {
       controller.updateCellStyle(
         { verticalAlign: EVerticalAlign.BOTTOM },
         controller.getActiveRange().range,
       );
-    }, []);
+    }, [controller]);
     const handleFilter = useCallback(() => {
       const filter = controller.getFilter();
       if (filter) {
@@ -224,9 +309,9 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
       } else {
         controller.addFilter(controller.getActiveRange().range);
       }
-    }, []);
+    }, [controller]);
     return (
-      <div className={styles['toolbar-wrapper']} data-testid="toolbar">
+      <div className={styles['toolbar-wrapper']} data-testid="toolbar" ref={rootRef}>
         <ToggleButton
           isDisabled={!canUndo}
           onClick={undo}
@@ -251,6 +336,14 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
         </ToggleButton>
         <ToggleButton onClick={paste} data-testid="toolbar-paste" aria-label="Paste">
           {i18n.t('paste')}
+        </ToggleButton>
+        <ToggleButton
+          isSelected={Boolean(formatPainterStyle)}
+          onClick={toggleFormatPainter}
+          data-testid="toolbar-format-painter"
+          aria-label={i18n.t('format-painter')}
+        >
+          <Paintbrush />
         </ToggleButton>
 
         <Select
@@ -394,6 +487,65 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
           <TextAlignEnd />
         </ToggleButton>
         <ToggleButton
+          isSelected={cellStyle.horizontalAlign === EHorizontalAlign.JUSTIFY}
+          onClick={() => setHorizontalAlign(EHorizontalAlign.JUSTIFY)}
+          data-testid="toolbar-horizontal-justify"
+          aria-label={i18n.t('align-justify')}
+        >
+          <TextAlignJustify />
+        </ToggleButton>
+        <ToggleButton
+          isSelected={cellStyle.horizontalAlign === EHorizontalAlign.DISTRIBUTED}
+          onClick={() => setHorizontalAlign(EHorizontalAlign.DISTRIBUTED)}
+          data-testid="toolbar-horizontal-distributed"
+          aria-label={i18n.t('align-distributed')}
+        >
+          <AlignHorizontalSpaceAround />
+        </ToggleButton>
+        <ToggleButton
+          isSelected={cellStyle.horizontalAlign === EHorizontalAlign.FILL}
+          onClick={() => setHorizontalAlign(EHorizontalAlign.FILL)}
+          data-testid="toolbar-horizontal-fill"
+          aria-label={i18n.t('align-fill')}
+        >
+          <StretchHorizontal />
+        </ToggleButton>
+        <ToggleButton
+          isSelected={cellStyle.horizontalAlign === EHorizontalAlign.CENTER_CONTINUOUS}
+          onClick={() => setHorizontalAlign(EHorizontalAlign.CENTER_CONTINUOUS)}
+          data-testid="toolbar-horizontal-center-continuous"
+          aria-label={i18n.t('align-center-continuous')}
+        >
+          <AlignHorizontalJustifyCenter />
+        </ToggleButton>
+        <ToggleButton
+          onClick={() => changeIndent(-1)}
+          isDisabled={!cellStyle.indent}
+          data-testid="toolbar-decrease-indent"
+          aria-label={i18n.t('decrease-indent')}
+        >
+          <IndentDecrease />
+        </ToggleButton>
+        <ToggleButton
+          onClick={() => changeIndent(1)}
+          data-testid="toolbar-increase-indent"
+          aria-label={i18n.t('increase-indent')}
+        >
+          <IndentIncrease />
+        </ToggleButton>
+        <Select
+          aria-label={i18n.t('text-rotation')}
+          data-testid="toolbar-text-rotation"
+          value={cellStyle.textRotation}
+          onChange={setTextRotation}
+        >
+          {textRotationOptionList.map((item) => (
+            <SelectItem key={item.value} id={item.value} aria-label={item.label}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </Select>
+        <ToggleButton
           isSelected={cellStyle.isWrapText}
           onClick={toggleWrapText}
           data-testid="toolbar-wrap-text"
@@ -478,6 +630,29 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
         </ToggleButton>
         <InsertFloatingPicture />
         <InsertChart />
+        <ToggleButton
+          isSelected={Boolean(findReplace)}
+          onClick={() => setFindReplace(findReplace ? undefined : 'replace')}
+          data-testid="toolbar-find-replace"
+          aria-label={i18n.t('find-and-replace')}
+        >
+          <Search />
+        </ToggleButton>
+        <Select
+          aria-label={i18n.t('zoom')}
+          data-testid="toolbar-zoom"
+          selectedKey={String(zoom)}
+          onSelectionChange={(key) => controller.setZoom(Number(key))}
+        >
+          {(ZOOM_LEVELS.includes(zoom) ? ZOOM_LEVELS : [...ZOOM_LEVELS, zoom])
+            .slice()
+            .sort((a, b) => a - b)
+            .map((level) => (
+              <SelectItem key={level} id={String(level)} aria-label={`${Math.round(level * 100)}%`}>
+                {Math.round(level * 100)}%
+              </SelectItem>
+            ))}
+        </Select>
         {children}
       </div>
     );

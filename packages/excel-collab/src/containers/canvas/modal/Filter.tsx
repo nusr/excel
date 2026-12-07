@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { FilterX } from 'lucide-react';
+import { FilterX, ArrowDownAZ, ArrowUpZA } from 'lucide-react';
 import type {
   IController,
   ModalProps,
@@ -9,7 +9,7 @@ import type {
   FilterOperator,
 } from '../../../types';
 import { filterCellValue, getFilterCriteria, matchesFilter, intToColumnName } from '../../../util';
-import { numberFormat } from '../../../formula';
+import { numberFormat } from '../../../formula/numberFormat';
 import i18n, { type TranslationKeys } from '../../../i18n';
 import styles from './index.module.css';
 import { Button } from '../../../component/Button';
@@ -196,7 +196,7 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
       });
       setColors(next.colors);
     });
-  }, [controller, col]);
+  }, [controller, col, hide]);
   const visible = dataList.filter((item) =>
     item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
   );
@@ -273,6 +273,28 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
         <strong>
           {i18n.t('filter')} · {intToColumnName(col)}
         </strong>
+        <Button
+          variant="quiet"
+          data-testid="filter-sort-ascending"
+          aria-label={i18n.t('sort-ascending')}
+          onPress={() => {
+            controller.sortColumn(col, 'ascending');
+            hide();
+          }}
+        >
+          <ArrowDownAZ size={16} />
+        </Button>
+        <Button
+          variant="quiet"
+          data-testid="filter-sort-descending"
+          aria-label={i18n.t('sort-descending')}
+          onPress={() => {
+            controller.sortColumn(col, 'descending');
+            hide();
+          }}
+        >
+          <ArrowUpZA size={16} />
+        </Button>
         <Button
           variant="quiet"
           aria-label={i18n.t('filter-clear-column')}

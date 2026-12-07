@@ -80,7 +80,7 @@ Excel-collab is a web-based spreadsheet application that supports real-time coll
 ### Key Features
 
 - **Real-time Collaboration**: Multiple users can edit the same spreadsheet simultaneously with conflict resolution
-- **Formula Calculation**: Excel-style formulas with cross-sheet references and FormulaJS-backed functions
+- **Formula Calculation**: Excel-style formulas with cross-sheet references and FormulaJS-backed functions; colored reference outlines emphasize the argument at the caret while editing
 - **Rich Formatting**: Fonts, colors, borders, alignment, number formats, and more
 - **High Performance**: OffScreenCanvas rendering and Web Worker formula computation
 - **File Compatibility**: Import/export XLSX, XLSM, XLAM, XLTM, XLTX, and CSV
@@ -188,7 +188,14 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Change File Name
 - [x] Undo/Redo
 - [x] Copy/Cut/Paste
-- [x] Find and Replace
+- [x] Paste Special (formulas / values / formats / number formats / all except borders / merging conditional formats / link / comments / validation / column widths, combinable with arithmetic, skip blanks and transpose; comments, validation and conditional formats carry over between editors)
+- [x] Format Painter
+- [x] Fill Down/Right (Ctrl+D / Ctrl+R)
+- [x] Find and Replace (plain / wildcard / regex / find & replace by format)
+- [x] Fill Handle (numbers, dates, weekday & month lists, formulas)
+- [x] Fill Series dialog (linear / growth / date, step & stop value, trend)
+- [x] Drag to Move Range
+- [x] Formula Autocomplete & Signature Hints
 
 ### Formulas
 
@@ -207,29 +214,33 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Fill Color
 - [x] Bold/Italic/Strikethrough/Underline
 - [x] Borders
-- [x] Text Alignment
+- [x] Text Alignment (left/center/right/justify/distributed/fill/center across selection)
+- [x] Indent
+- [x] Text Rotation and Stacked Vertical Text
 - [x] Text Wrapping
 - [x] Number Formats
 - [x] Date/Time Formats
 - [x] Custom Formats
+- [x] Conditional Formatting (cell value / color scale / data bar)
 
 ### Data Operations
 
 - [x] AutoFilter
-- [x] Sort
+- [x] Sort (single & multi-column)
+- [x] Remove Duplicates (with expand-selection prompt)
 - [x] Merge Cells
 - [x] Insert Row/Column
 - [x] Delete Row/Column
 - [x] Hide Row/Column
-- [x] Row Height
-- [x] Column Width
-- [x] Freeze Panes
+- [x] Row Height / Column Width (dialog, header drag, double-click auto-fit)
+- [x] Freeze Panes (draggable dividers)
+- [x] Zoom
 
 ### Visualization
 
 - [x] Charts
 - [x] Floating Pictures
-- [x] Sparklines
+- [ ] Sparklines
 
 ### Sheet Management
 
@@ -238,14 +249,16 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Rename Sheet
 - [x] Hide/Unhide Sheet
 - [x] Sheet Color
+- [x] Duplicate / Move / Drag-reorder Sheet
+- [x] Protect Sheet (optional password, legacy & SHA hashes)
 
 ### Import/Export
 
-- [x] Import XLSX
-- [x] Export XLSX, XLSM, XLAM, XLTM, XLTX
+- [x] Import XLSX (incl. validations, filters, conditional formats, pictures)
+- [x] Export XLSX, XLSM, XLAM, XLTM, XLTX (incl. charts & pictures)
 - [x] Import CSV
 - [x] Export CSV
-- [x] Export PDF
+- [ ] Export PDF
 
 ### Other Features
 
@@ -253,8 +266,9 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Internationalization (i18n)
 - [x] Keyboard Shortcuts
 - [x] Context Menu
-- [x] Data Validation
-- [x] Conditional Formatting
+- [x] Data Validation (list / whole / decimal / date / text length / custom formula)
+- [x] Hyperlinks (external & internal)
+- [x] Comment Threads (reply / edit / delete / resolve / @mentions with live and offline notifications)
 
 ## Performance Optimization
 
@@ -348,6 +362,53 @@ const unsubscribeRange = controller.on('rangeChange', (range) => {
 unsubscribeRender();
 unsubscribeRange();
 ```
+
+`renderChange` fires once after the surrounding transaction has committed, so listeners always
+read the final document state.
+
+### Embedding
+
+- **Several editors on one page**: every `<Excel>` owns its selection, scroll position, toasts
+  and undo history. Outside React, reach an editor's UI state with
+  `getEditorStores(controller)` (for example `getEditorStores(controller).core.getState()`).
+- **Keyboard and clipboard**: shortcuts apply only while the user is working in the editor.
+  Typing in your own inputs, `contenteditable` regions or after clicking elsewhere on the page
+  is left alone.
+- **Layout**: the grid follows the size of its container, not only window resizes.
+- **Languages**: English ships with the bundle; other languages are loaded on demand and
+  switching language no longer reloads the page.
+- **Hosting the worker yourself** (for example under a strict Content Security Policy): build a
+  worker from `excel-collab/worker` and pass it to `initController`.
+
+```ts
+// my-worker.ts
+import { expose } from 'comlink';
+import { workerMethod } from 'excel-collab/worker';
+expose(workerMethod);
+```
+
+```tsx
+import { ExcelEditor, StateContext, initController, Doc } from 'excel-collab';
+
+const controller = initController({
+  worker: new Worker(new URL('./my-worker.ts', import.meta.url), { type: 'module' }),
+  doc: new Doc(),
+});
+controller.addFirstSheet();
+
+<StateContext value={{ controller }}>
+  <ExcelEditor />
+</StateContext>;
+```
+
+### Upgrading from 0.1.x
+
+- `workerMethod`, `getFunction` and `getCustomError` moved to `excel-collab/worker`.
+- `initController` now requires `{ worker, doc }`.
+- `useCoreStore`, `useActiveCell`, `useScrollStore`, `useStyleStore` and `useUserInfo` are
+  per-editor hooks and must be called under `StateContext`; their static `getState` /
+  `setState` are replaced by `getEditorStores(controller)`.
+- `isTestEnv` was removed.
 
 ## Acknowledgments
 

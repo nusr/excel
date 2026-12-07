@@ -23,7 +23,7 @@ export const File: FunctionComponent<Props> = ({ visible, setVisible }) => {
   }, [fileName]);
   const handleClick = useCallback(() => {
     setVisible(true);
-  }, []);
+  }, [setVisible]);
   const handleChange = useCallback((value: unknown) => {
     setValue(String(value).trim());
   }, []);
@@ -34,7 +34,7 @@ export const File: FunctionComponent<Props> = ({ visible, setVisible }) => {
     provider?.updateDocument?.(controller.getHooks().doc.guid, { name: value });
     setFileName(value);
     setVisible(false);
-  }, [value, provider, controller]);
+  }, [value, provider, controller, setVisible, setFileName]);
 
   const realFileName = fileName || i18n.t('default-name');
 

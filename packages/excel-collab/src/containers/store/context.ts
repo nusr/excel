@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { IController, ICollaborationProvider } from '../../types';
+import type { MentionDirectoryEntry } from '../../types';
 
 /**
  * The subset of y-protocols' `Awareness` used by the editor. Declared structurally so the
@@ -18,6 +19,13 @@ export type StateContextValue = {
   awareness?: CollaborationAwareness;
   whenSynced?: Promise<void>;
   collaborative?: boolean;
+  /**
+   * Stable display name used for comment authors and @mentions. When omitted a generated name
+   * is remembered in localStorage, so offline mentions can still be matched next session.
+   */
+  userName?: string;
+  /** Optional host directory, including recipients who are not currently connected. */
+  mentionDirectory?: MentionDirectoryEntry[];
 };
 
 export const StateContext = createContext<StateContextValue | undefined>(undefined);

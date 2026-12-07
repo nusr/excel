@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { webcrypto } from 'node:crypto';
 import { vi } from 'vitest';
 import '@testing-library/jest-dom/vitest';
 
@@ -124,3 +125,8 @@ global.navigator.clipboard = {
 global.URL.createObjectURL = function () {
   return 'blob:';
 };
+
+// jsdom's `crypto` has no `subtle`; protection-hash verification needs WebCrypto digests.
+if (!globalThis.crypto?.subtle) {
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+}

@@ -1,4 +1,4 @@
-import { ModelCellType, Coordinate } from './model';
+import { ModelCellType, Coordinate, CellMeta, ConditionalFormatRule } from './model';
 import type { Doc } from 'yjs';
 import type { Remote } from 'comlink';
 import { IRange } from './range';
@@ -6,6 +6,12 @@ import { WorkerMethod } from './event';
 import { LANGUAGE_LIST } from '../util';
 
 export type LanguageType = (typeof LANGUAGE_LIST)[number];
+
+export type MentionDirectoryEntry = {
+  id: string;
+  name: string;
+  email?: string;
+};
 
 export interface OptionItem {
   value: string | number;
@@ -60,11 +66,29 @@ export interface IHooks {
   doc: Doc;
 }
 
+/**
+ * Cell metadata and conditional formats of a copied range, as offsets from its top-left cell.
+ * The clipboard HTML only carries values and styles; this lets another editor restore the rest.
+ */
+export type ClipboardSnapshot = {
+  rowCount: number;
+  colCount: number;
+  meta: Array<{ row: number; col: number } & CellMeta>;
+  rules: Array<
+    ConditionalFormatRule extends infer R
+      ? R extends ConditionalFormatRule
+        ? Omit<R, 'id' | 'range'> & { range: Omit<IRange, 'sheetId'> }
+        : never
+      : never
+  >;
+};
+
 export type CustomClipboardData = {
   type: 'cut' | 'copy';
   range: IRange;
   floatElementUuid: string;
   clipboardId?: string;
+  snapshot?: ClipboardSnapshot;
 };
 
 export type DocumentItem = {

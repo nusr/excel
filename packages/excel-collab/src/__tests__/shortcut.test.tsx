@@ -221,7 +221,7 @@ describe('shortcut.test.tsx', () => {
       expect(
         window.getComputedStyle(screen.getByTestId('vertical-scroll-bar-content')).transform,
       ).toEqual('translateY(0px)');
-      fireEvent.wheel(document.body, {
+      fireEvent.wheel(screen.getByTestId('canvas-main'), {
         deltaX: 0,
         deltaY: 200,
       });
@@ -234,7 +234,7 @@ describe('shortcut.test.tsx', () => {
       expect(
         window.getComputedStyle(screen.getByTestId('horizontal-scroll-bar-content')).transform,
       ).toEqual('translateX(0px)');
-      fireEvent.wheel(document.body, {
+      fireEvent.wheel(screen.getByTestId('canvas-main'), {
         deltaX: 200,
         deltaY: 0,
       });

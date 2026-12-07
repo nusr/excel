@@ -16,6 +16,11 @@ env:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request supersedes the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   CI:
     runs-on: ubuntu-latest
@@ -35,8 +40,15 @@ jobs:
       - name: Install dependencies
         run: yarn install --frozen-lockfile
 
-      - name: Install Playwright browsers
-        run: yarn playwright install --with-deps
+      # Cheap checks first so style problems fail before the build.
+      - name: Check dependencies
+        run: yarn check:dependencies
+
+      - name: Lint
+        run: yarn lint
+
+      - name: Format
+        run: yarn format --check
 
       # type-check and backend tests consume the built excel-collab package from lib/.
       - name: Build
@@ -45,17 +57,11 @@ jobs:
       - name: Type check
         run: yarn type-check
 
-      - name: Check dependencies
-        run: yarn check:dependencies
-
       - name: Check published type dependencies
         run: yarn check:dts-deps
 
-      - name: Lint
-        run: yarn lint
-
-      - name: Format
-        run: yarn format --check
+      - name: Check published bundles
+        run: yarn check:bundle
 
       - name: Unit test
         run: yarn coverage
@@ -67,21 +73,6 @@ jobs:
           report_type: coverage
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      - name: E2E tests
-        run: yarn e2e
-        env:
-          CI: true
-          TEST_ENV: local
-
-      - name: Upload Playwright test report
-        uses: actions/upload-artifact@v7
-        with:
-          name: playwright-e2e-report
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 5
-
       - name: Upload site
         if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/upload-artifact@v7
@@ -90,8 +81,46 @@ jobs:
           path: packages/demo/frontend/dist
           retention-days: 1
 
+  # Runs against the dev server (source aliases), so it does not wait for the build above.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: yarn
+
+      - name: Install font
+        run: sudo npm run install-font
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: yarn playwright install --with-deps chromium webkit
+
+      - name: E2E tests
+        run: yarn e2e
+        env:
+          CI: true
+          TEST_ENV: local
+
+      - name: Upload Playwright test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-e2e-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 5
+
   deploy:
-    needs: CI
+    needs: [CI, e2e]
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -149,7 +178,7 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Install Playwright browsers
-        run: yarn playwright install --with-deps
+        run: yarn playwright install --with-deps chromium webkit
 
       - name: Production E2E tests
         run: yarn e2e
