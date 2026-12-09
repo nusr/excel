@@ -13,6 +13,7 @@ export const getCustomError = (value: ErrorTypes) => {
     '#VALUE!': errors.value,
     '#N/A': errors.na,
     '#NAME?': errors.name,
+    '#SPILL!': new Error('#SPILL!'),
   };
 
   return res[value];

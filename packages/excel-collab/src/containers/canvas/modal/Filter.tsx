@@ -59,6 +59,7 @@ const needsRange = (operator: FilterOperator) =>
 function getData(
   controller: IController,
   col: number,
+  tableId?: string,
 ):
   | {
       dataList: FilterItem[];
@@ -71,7 +72,7 @@ function getData(
   if (!sheetInfo) {
     return;
   }
-  const filter = controller.getFilter(sheetId);
+  const filter = tableId ? controller.getTableFilter(tableId) : controller.getFilter(sheetId);
   if (!filter) {
     return;
   }
@@ -133,7 +134,7 @@ function getData(
   };
 }
 
-export const FilterModal = ({ col, hide }: ModalProps) => {
+export const FilterModal = ({ col, hide, tableId }: ModalProps) => {
   const { controller } = useExcel();
   const [dataList, setDataList] = useState<FilterItem[]>([]);
   const [search, setSearch] = useState('');
@@ -150,7 +151,7 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
     fontColor: [],
   });
   useEffect(() => {
-    const result = getData(controller, col);
+    const result = getData(controller, col, tableId);
     if (result) {
       setDataList(result.dataList);
       setColors(result.colors);
@@ -179,10 +180,11 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
       if (
         !changeSet.has('worksheets') &&
         !changeSet.has('autoFilter') &&
+        !changeSet.has('tables') &&
         !changeSet.has('workbook')
       )
         return;
-      const next = getData(controller, col);
+      const next = getData(controller, col, tableId);
       if (!next) {
         hide();
         return;
@@ -196,7 +198,7 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
       });
       setColors(next.colors);
     });
-  }, [controller, col, hide]);
+  }, [controller, col, hide, tableId]);
   const visible = dataList.filter((item) =>
     item.label.toLocaleLowerCase().includes(search.toLocaleLowerCase()),
   );
@@ -223,10 +225,17 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
     );
   };
   const clear = (all: boolean) => {
-    controller.updateFilter(
-      '',
-      all ? { col: undefined, value: undefined } : { col, value: undefined },
-    );
+    if (tableId) {
+      controller.updateTableFilter(
+        tableId,
+        all ? { col: undefined, value: undefined } : { col, value: undefined },
+      );
+    } else {
+      controller.updateFilter(
+        '',
+        all ? { col: undefined, value: undefined } : { col, value: undefined },
+      );
+    }
     hide();
   };
   const apply = () => {
@@ -253,7 +262,8 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
         })),
       };
     }
-    controller.updateFilter('', { col, value });
+    if (tableId) controller.updateTableFilter(tableId, { col, value });
+    else controller.updateFilter('', { col, value });
     hide();
   };
   return (
@@ -278,7 +288,7 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
           data-testid="filter-sort-ascending"
           aria-label={i18n.t('sort-ascending')}
           onPress={() => {
-            controller.sortColumn(col, 'ascending');
+            controller.sortColumn(col, 'ascending', tableId);
             hide();
           }}
         >
@@ -289,7 +299,7 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
           data-testid="filter-sort-descending"
           aria-label={i18n.t('sort-descending')}
           onPress={() => {
-            controller.sortColumn(col, 'descending');
+            controller.sortColumn(col, 'descending', tableId);
             hide();
           }}
         >
@@ -299,7 +309,13 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
           variant="quiet"
           aria-label={i18n.t('filter-clear-column')}
           onPress={() => clear(false)}
-          isDisabled={!getFilterCriteria(controller.getFilter())[col]}
+          isDisabled={
+            !getFilterCriteria(
+              tableId
+                ? controller.getTableFilter(tableId)
+                : controller.getFilter(controller.getCurrentSheetId()),
+            )[col]
+          }
         >
           <FilterX size={16} />
         </Button>
@@ -480,7 +496,15 @@ export const FilterModal = ({ col, hide }: ModalProps) => {
         variant="quiet"
         aria-label={i18n.t('filter-clear-all')}
         onPress={() => clear(true)}
-        isDisabled={Object.keys(getFilterCriteria(controller.getFilter())).length === 0}
+        isDisabled={
+          Object.keys(
+            getFilterCriteria(
+              tableId
+                ? controller.getTableFilter(tableId)
+                : controller.getFilter(controller.getCurrentSheetId()),
+            ),
+          ).length === 0
+        }
       >
         <FilterX size={16} />
         {i18n.t('filter-clear-all')}

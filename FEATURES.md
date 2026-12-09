@@ -2,9 +2,9 @@
 
 本文档基于 `packages/excel-collab/src` 源码梳理，列出已实现与未实现的 Excel 功能，并给出剩余功能的难度评估。
 
-> [README.md](./README.md) / [README_zh.md](./README_zh.md) 的功能列表已与本文档同步：尚未实现的条目（迷你图、导出 PDF）以 `[ ]` 标注。
+> [README.md](./README.md) / [README_zh.md](./README_zh.md) 的功能列表已与本文档同步。
 >
-> 最后更新：2026-12-07
+> 最后更新：2026-12-09
 
 ## ✅ 已实现
 
@@ -16,9 +16,9 @@
 - 批注 @提及：在线协作者可实时收到 toast，离线协作者下次打开文档时收到汇总提示；宿主还可通过用户目录提供站外收件人，并监听 `mention` 事件接入邮件 / IM 通知
 - 只读模式（`setReadOnly`）
 - 导入：`.xlsx` / `.xlsm` / `.xlam` / `.xltm` / `.xltx` / `.csv`
-  - 导入内容：单元格值、公式、样式（含缩进、文字旋转、全部对齐方式含跨列居中）、合并单元格、行高/列宽、隐藏行列、工作表标签颜色、定义名称、自动筛选范围与筛选条件、超链接（外部 / 内部）、批注、全部类型的数据验证、冻结窗格、条件格式（单元格值 / 色阶 / 数据条）、工作表保护状态与密码哈希（旧式 16 位及 SHA-1 / 256 / 384 / 512）、浮动图片、从 drawing / chart XML 读取的图表
-- 导出：`xlsx` / `xlsm` / `xlam` / `xltm` / `xltx` / `csv`（CSV 带 BOM）
-  - 导出内容：单元格值、公式、样式（含缩进、文字旋转、全部对齐方式含跨列居中）、合并单元格、行高/列宽、隐藏行列、工作表标签颜色、定义名称、自动筛选范围与筛选条件、超链接（外部 / 内部）、批注、全部类型的数据验证、冻结窗格、条件格式、工作表保护（原样写回旧式或 SHA 密码哈希）、图表（折线 / 柱状 / 饼 / 散点 / 雷达 / 环形 / 气泡）、浮动图片
+  - 导入内容：单元格值、公式、样式（含缩进、文字旋转、全部对齐方式含跨列居中）、合并单元格、行高/列宽、隐藏行列、工作表标签颜色、定义名称、自动筛选范围与筛选条件、超链接（外部 / 内部）、批注、全部类型的数据验证、冻结窗格、条件格式（单元格值 / 色阶 / 数据条 / 前 N 项 / 平均值 / 重复值 / 公式 / 图标集）、工作表保护状态与密码哈希（旧式 16 位及 SHA-1 / 256 / 384 / 512）、浮动图片、图表类型与坐标轴 / 图例 / 数据标签设置
+- 导出：`xlsx` / `xlsm` / `xlam` / `xltm` / `xltx` / `csv`（CSV 带 BOM）/ PDF（可见工作表，栅格分页）
+  - 导出内容：单元格值、公式、样式（含缩进、文字旋转、全部对齐方式含跨列居中）、合并单元格、行高/列宽、隐藏行列、工作表标签颜色、定义名称、自动筛选范围与筛选条件、超链接（外部 / 内部）、批注、全部类型的数据验证、冻结窗格、条件格式（含扩展规则）、工作表保护（原样写回旧式或 SHA 密码哈希）、图表（折线 / 面积 / 堆叠面积 / 柱状 / 堆叠柱状 / 饼 / 散点 / 雷达 / 环形 / 气泡，含坐标轴 / 图例 / 数据标签）、浮动图片
 
 ### 编辑
 
@@ -33,6 +33,7 @@
 - 向下 / 向右填充（Ctrl/Cmd + D / R）、F2 进入编辑
 - 填充柄：拖拽选区右下角小方块自动填充（数字等差、日期按日 / 月 / 年步进、星期 / 月份 / 季度等内置列表（中英文）、`registerFillList` 注册自定义列表、文本尾号递增 / 递减、公式相对引用平移、向上 / 向左反向填充、其余循环复制）
 - 填充「序列…」对话框（右键菜单）：按行 / 按列，等差 / 等比 / 日期（日 / 工作日 / 月 / 年），步长值与终止值；「预测趋势」按开头已有数值做最小二乘拟合（等差为直线、等比为指数），并用拟合值替换原值（`controller.fillSeries`）
+- 快速填充（Ctrl/Cmd + E）：选中单列输出区域，至少提供两组相邻输入列 / 输出列示例；推导词片段重排、前后缀、大小写与固定分隔符，只填补空单元格；模式不明确时不修改数据（`controller.flashFill`）
 - 拖拽移动单元格区域：拖动选区边框把内容（含格式、元数据）搬到新位置
 - 在多单元格选区内右键会保留选区，右键菜单中的排序 / 序列 / 条件格式 / 数据验证等均作用于整个选区
 - 查找与替换（Ctrl/Cmd + F / H、工具栏按钮）：区分大小写、整单元格匹配、搜索公式、搜索整个工作簿、普通 / 通配符（`*` `?`）/ 正则三种模式、按格式查找（取活动单元格格式作为过滤条件，可单独使用或与文本组合）、按格式替换（取活动单元格格式作为替换格式，可与文本替换组合，也可只换格式）、上一个 / 下一个、替换 / 全部替换
@@ -52,7 +53,8 @@
 - 自动换行
 - 边框：上/下/左/右/所有/外框/粗外框/无边框，可选线条颜色与线型（含 12 种常规线型、斜线及对角线）
 - 数字格式：常规、数字、千分位、货币、百分比、科学计数、分数、日期、时间、自定义格式代码
-- 条件格式（右键菜单「条件格式…」）：单元格值规则（比较运算符 + 覆盖样式）、双色 / 三色色阶、数据条；规则存入共享模型并随协作同步
+- 条件格式（右键菜单「条件格式…」）：单元格值规则（比较运算符 + 覆盖样式）、双色 / 三色色阶、数据条、前 N 项 / 百分比、平均值 / 标准差、重复 / 唯一值、相对引用公式规则、图标集；图标阈值按范围内的值分布计算，规则存入共享模型并随协作同步
+- 单元格命名样式与工作簿主题：工具栏可应用内置样式、切换 Office / Ocean / Forest 主题；主题影响引用主题的样式，不改变未设置格式的单元格，直接格式优先；Controller API 支持自定义命名样式与主题颜色 / 字体，样式引用和主题随 Yjs 协作与 JSON 持久化；XLSX 往返保留解析后的单元格外观，但会将命名样式和主题引用扁平化为直接格式
 
 ### 行、列与工作表
 
@@ -60,10 +62,13 @@
 - 隐藏 / 取消隐藏行列
 - 通过对话框设置行高、列宽；拖拽表头边界调整行高 / 列宽，双击边界自动适配
 - 冻结窗格：在活动单元格 / 行表头 / 列表头右键「冻结窗格」，冻结首 N 行 / 首 M 列，取消冻结；冻结分割线可拖拽到其他行 / 列边界重新冻结，拖回表头取消
+- 拆分窗格：在活动单元格右键「拆分窗格」；四个象限分别维护滚动位置，鼠标滚轮只滚动指针所在象限；拆分与冻结互斥。边界可拖动；XLSX 往返保存拆分边界和右下窗格起始单元格，文件格式不支持保存四个象限各自的滚动位置
+- 分组 / 分级显示：行列可创建嵌套分组并折叠 / 展开，标题区显示层级线与 `+ / −` 控件，右键菜单支持分组与取消分组；支持行列插入 / 删除时调整分组范围及 XLSX 大纲层级 / 折叠状态往返（部分重叠分组不受支持）
 - 缩放：工具栏缩放下拉（50%–200%）、Ctrl/Cmd + `=` / `-` / `0`，范围 25%–400%；只影响显示，行高列宽按未缩放值存储
 - 底部栏追加指定数量的行
 - 工作表：新增、删除、重命名、隐藏、取消隐藏、标签颜色、复制、左移 / 右移、拖拽排序
 - 工作表保护：标签右键「保护工作表 / 撤销保护」，可选设置密码（存储 Excel 旧式 16 位哈希）；从 xlsx 导入的 SHA-1 / 256 / 384 / 512 哈希（salt + spinCount）用 WebCrypto 异步校验（`controller.unprotectSheet`），与 Excel / excelize 互通；受保护时锁定单元格不可编辑，明确解锁的单元格仍可编辑
+- 工作簿结构保护：File 菜单「保护工作簿 / 取消工作簿保护」，可选密码；保护时拒绝新增、删除、隐藏、重命名、移动、复制工作表及直接修改结构字段；密码哈希通过 XLSX `workbookProtection` 与协作模型往返
 - 单元格锁定 / 解锁：右键菜单切换 `locked` 样式；在受保护工作表上按操作影响范围检查锁定状态
 - 分列：右键菜单支持分隔符和固定宽度两种方式；支持引号限定符、连续分隔符合并，目标区域有内容或锁定单元格时拒绝覆盖
 
@@ -74,6 +79,7 @@
   - 数字 / 文本条件筛选，支持两个条件的 与 / 或 组合
   - 运算符：等于、不等于、包含、不包含、开头是、结尾是、大于、大于等于、小于、小于等于、介于、不介于、为空、不为空
   - 清除单列筛选、清除全部筛选
+- Excel 表格：创建 / 转换为区域、共享表格元数据、表头规范化、条纹样式、相邻写入扩展、独立筛选、总计行与 SUM / COUNT / AVERAGE / MAX / MIN 汇总函数、XLSX 表格往返；公式支持结构化引用（`Table1[Col]`、`[@Col]`、`[#Headers]` / `[#Data]` / `[#Totals]` / `[#All]` / `[#This Row]`），并在表名 / 列名更改时更新公式
 - 排序：单列升序 / 降序（右键菜单、筛选面板）、「自定义排序…」对话框多列排序（逐列添加排序键，各自升 / 降序）；自动识别筛选区域 / 选区 / 连续数据区域及表头行
 - 删除重复项（右键菜单「删除重复项…」）：作用于选区或活动单元格所在的连续数据区域；选区只有一列且旁边还有数据时，像 Excel 一样可选「扩展选定区域」（默认）或「以当前选定区域删除」；可勾选参与比较的列与「数据包含标题」，按显示文本且不区分大小写比较，保留首行并上移其余行，提示删除的行数；包含合并单元格时拒绝执行
 - 定义名称（名称框，大小写不敏感）
@@ -86,18 +92,21 @@
 - `IF`、`CHOOSE`、`IFERROR`、`IFNA` 短路求值
 - `INDEX`、`OFFSET`、`INDIRECT` 可返回引用
 - 算术、比较、连接（`&`）、百分号、科学计数、转义字符串
+- 算术、比较、连接及一元运算支持数组逐元素计算；标量可广播到数组，非兼容数组形状返回 `#VALUE!`
 - A1 与 R1C1 引用、绝对/相对引用、跨工作表引用（含带引号的表名）
+- 结构化表引用（含当前行、标题、数据、总计和整个表格引用）
 - 矩形数组常量（如 `{1,2;3,4}`）
 - 错误值：`#REF!`、`#NAME?`、`#VALUE!`、`#NUM!`、`#DIV/0!`、`#N/A`、`#NULL!`
 - 循环引用检测（返回 `#REF!`）、跨所有工作表重算
 
 ### 图表与图片
 
-- 插入图表：折线图、柱状图、饼图、散点图、雷达图、极坐标面积图（类型定义中另有 bubble、doughnut）
-- 图表：修改标题、选择数据区域、更改图表类型
+- 插入图表：折线图、面积图、堆叠面积图、柱状图、堆叠柱状图、饼图、散点图、雷达图、极坐标面积图（类型定义中另有 bubble、doughnut）
+- 图表：修改标题、选择数据区域、更改图表类型；设置坐标轴显隐与标题、图例显隐与位置、数据标签
+- 迷你图：折线、柱形、盈亏；支持 XLSX 导入 / 导出
 - 浮动图片：插入、旋转
 - 浮动元素：移动、缩放、重置大小、复制/剪切/粘贴、创建副本、另存为图片、删除
-- XLSX 图表导入：解析工作表 drawing 关系、图表类型、锚点位置与数据范围；当前导入范围为一张表内的连续单元格引用
+- XLSX 图表导入：解析工作表 drawing 关系、图表类型、锚点位置、数据范围及坐标轴 / 图例 / 数据标签设置；当前导入范围为一张表内的连续单元格引用
 
 ### 其他
 
@@ -111,51 +120,57 @@
 
 ### 数据
 
-- 条件格式的更多规则（图标集、前 N 项 / 高于平均值、重复值、公式规则；单元格值 / 色阶 / 数据条已支持）
 - 数据透视表
-- 分组 / 分级显示（大纲）
-- 快速填充
-- 表格（Table / ListObject）
-
-### 视图与格式
-
-- 真正的拆分窗格（两组独立滚动位置；目前以可拖拽的冻结分割线替代）
-- 单元格样式 / 主题样式
 
 ### 公式
 
-- 动态数组溢出（Spill）及逐元素数组运算
+- 高级动态数组函数（如 `FILTER`、`SEQUENCE`）
 - 引用并集（`,`）/ 交集（空格）运算符
 - 外部工作簿引用
-- 结构化表引用（`Table1[Col]`）
 - 迭代计算（允许循环引用）
 - 完整的 Excel 函数与类型转换语义（受 FormulaJS 限制）
 
 ### 可视化
 
-- 迷你图（Sparklines）
 - 形状、文本框、SmartArt
-- 更多图表类型与图表细节设置（坐标轴、图例、数据标签等）
+- 组合图、系列颜色自定义与更高级的坐标轴刻度 / 数值范围配置
 
 ### 导入 / 导出与其他
 
 - XLSX 导出极坐标面积图（excelize 无对应类型，导出时跳过）
-- 导出 PDF、打印 / 打印预览、页面设置
-- 工作簿保护（结构 / 窗口）
+- 工作簿窗口保护（`lockWindows`；结构锁已实现）
 - MD2 / MD4 / MD5 / RIPEMD / WHIRLPOOL 保护哈希的校验（WebCrypto 不支持，导入此类文件时只保留受保护状态；旧式与 SHA 系列已支持）
 - 宏 / VBA 执行（xlsm 仅作为文件格式支持）
+
+## 🚦 建议实现优先级
+
+排序依据：用户可见价值、对已有功能的复用、前置依赖与实现风险。优先完成能复用现有模型、渲染和 XLSX 管线的能力，再投入公式引擎级改造。
+
+| 优先级 | 范围                              | 估计规模 | 依据                                                                                                          |
+| ------ | --------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- |
+| P0     | 完成结构化表引用（`Table1[Col]`） | 大       | 已支持表格 / 列 / 当前行与 section 引用，并在表名或列名更改时更新公式                                         |
+| P1     | 打印预览与页面设置                | 中       | 已完成：工作表设置、XLSX 往返、PDF 分页与打印预览、画布分页虚线                                               |
+| P2     | 工作簿结构保护                    | 中       | 已完成：可选密码、协作同步、XLSX 哈希往返，并阻止工作表结构变更                                               |
+| P3     | 动态数组溢出                      | 中       | 基础闭环已实现：数组常量和逐元素公式溢出、阻塞检测、`#SPILL!`、溢出格只读与依赖重算；高级动态数组函数另行评估 |
+| P4     | 图表增强                          | 中       | 已完成：坐标轴显隐 / 标题、图例显隐 / 位置、数据标签与常用面积 / 堆叠图；组合图与高级格式另行评估             |
+| P5     | 行列分组 / 大纲                   | 中       | 已完成：嵌套分组、折叠 / 展开、标题区控件、右键菜单与 XLSX 大纲往返                                           |
+| P6     | 公式兼容性批次                    | 很大     | 将外部工作簿引用、引用并集 / 交集、迭代计算、Excel 函数语义拆成独立任务，避免一次性改动解释器                 |
+| P7     | 长尾兼容                          | 视需求   | 旧哈希算法与极坐标面积图导出只在有真实文件 / 客户需求时实现；SmartArt 可考虑降级为静态内容                    |
+| 不实施 | 浏览器内 VBA 执行                 | —        | 保留宏文件往返即可；执行 VBA 会引入高风险沙箱与解释器范围，不适合作为本项目功能                               |
+
+P0 的表格筛选、总计行、汇总函数、XLSX 往返与结构化引用已完成。P1 的页面设置、XLSX 往返、PDF 分页、打印预览和画布分页虚线已完成。P2 工作簿结构保护已完成。P3 已支持公式数组逐元素运算与标量广播，并实现基础动态数组溢出闭环；`FILTER`、`SEQUENCE` 等高级动态数组函数尚未支持。P4 已支持图表坐标轴、图例、数据标签以及面积 / 堆叠图。P5 已支持行列嵌套分组、折叠 / 展开、标题区大纲按钮、右键菜单分组操作及 XLSX 大纲层级 / 折叠状态往返；部分重叠分组不受支持。
 
 ## 🧩 维护约定
 
 - `CellMeta`（`hyperlink / comment / validation`）与样式分离：`util/cell.ts#splitCell`；仅格式粘贴与格式刷不会携带元数据。
-- 冻结窗格不变量：`scroll.row >= freezeRow`、`scroll.col >= freezeCol`（`Controller.setScroll` 钳制），布局与命中测试均通过 `controller.getFreeze()` 取偏移。
+- 冻结窗格不变量：`scroll.row >= freezeRow`、`scroll.col >= freezeCol`（`Controller.setScroll` 钳制），布局与命中测试均通过 `controller.getFreeze()` 取偏移；拆分窗格通过 `scroll.panes` 保存象限独立行列位置，布局、命中测试和 worker 均使用同一 pane key；拆分与冻结互斥。
 - 手动输入的数据验证拦截统一走 `commitIfAllowed` / `isAllowedByValidation`（`canvas/shortcut.ts`）：列表规则同步判定，其他类型调用异步的 `controller.validateCellInput`（自定义公式在 worker 求值）；程序化写入不受限制。
 - 新增共享集合（如 `conditionalFormats`）需同时登记：`protocol.ts#SHARED_KEYS`、`types/yjs.ts`、`util/util.ts#KEY_LIST`、`Model.ts` 中的 manager（`fromJSON / deleteAll`），区域用 `root.bindRange('cf:<id>', range)` 绑定。
 - 缩放是控制器级 UI 状态（不持久化、不协作同步）：`Controller.getRowHeight / getColWidth`、geometry、worker `AxisSizes` 与 `renderCell` 都接收 `zoom`；回写行高列宽时必须除以 `zoom`（`MainCanvas`、`resize.ts`）。
 - 工作表保护由 `@transaction` 装饰器统一拦截，豁免列表在 `controller/decorator.ts#PROTECTION_EXEMPT`（工作表管理、行高列宽、`setFreeze`、`protectSheet`、`fromJSON` 等）。
 - 画布事件处理器顺序（`containers/canvas/event/index.ts`）：分割线 → 表头缩放 → 填充柄 → 拖拽移动 → 选区；`MoveRangeHandler` 的命中带主要落在选区内侧（外扩 1px），否则会抢走对相邻单元格的点击。
 - 新增 i18n key 必须同步到 14 个语言文件（`LocaleDictionary` 为必填）。
-- excelize-wasm：`GetDataValidations()` 实际返回 `dataValidations`（与类型声明不同）；内联列表的 `Formula1` 需加引号 `"a,b"`；`data_bar` / 色阶的 `SetConditionalFormat` 必须传 `Criteria: '='`；没有读取条件格式 / 筛选条件 / 图表的 API，导入时用 `containers/Excel/sheetXml.ts` 直接解析 `xl/worksheets/sheetN.xml`，导出时 `injectAutoFilters` 把筛选条件注入 XML；`_xlnm._FilterDatabase` 定义名称在工作表循环之后处理，不能覆盖已解析出的 `filters`。
+- excelize-wasm：`GetDataValidations()` 实际返回 `dataValidations`（与类型声明不同）；内联列表的 `Formula1` 需加引号 `"a,b"`；`data_bar` / 色阶的 `SetConditionalFormat` 必须传 `Criteria: '='`；没有读取条件格式 / 筛选条件 / 图表的 API，导入时用 `containers/Excel/sheetXml.ts` 解析工作表和表格 XML，导出时将 AutoFilter 条件注入相应 XML；`_xlnm._FilterDatabase` 定义名称在工作表循环之后处理，不能覆盖已解析出的 `filters`。
 - 填充序列：日期列按 `numberFormat` 是否为日期格式判定，内置列表在 `util/fill.ts#FILL_LISTS`，宿主可用 `registerFillList` 扩展；显式序列由 `buildSeriesValues` 生成，趋势由 `buildTrendValues` 拟合（至少 2 个开头数值，等比要求同号非零，否则回退到普通序列）；`fillSeries` 只从数值起点填充并沿用起点样式。
 - 选择性粘贴：内部复制走 `model/worksheet.ts#pasteRange`：先把旧的单一模式（`transpose` / `skipBlanks` / `add`…）规范化为「内容模式 + `PasteOptions`」，再由 `buildPastedCell` 生成单元格、`applyPasteOperation` 套用运算（非数字跳过）；只有不带任何开关的 `all` 才会真正剪切移动；外部 HTML / 文本粘贴在 `controller/clipboard.ts` 中同样先 `normalizePasteMode`，转置用 `transposeGrid`（转置时不应用行高列宽），有跳过空单元或运算时由 `writeGrid` 逐格写入，否则整块 `setCell`；并按 `CONTENT_ONLY_MODES`（只写内容、不改行高列宽与样式）与 `EXTERNAL_TEXT_IGNORED`（纯文本无法提供的模式）处理。运算相关工具函数在 `util/paste.ts`，内部与外部粘贴共用。
 - 粘贴与条件格式：`pasteRange` 在改写任何单元格之前先用 `copyConditionalFormats` 读出源规则；`all` / `formats` 先 `clearConditionalFormats(目标区域)`（`subtractRect` 把部分覆盖的规则拆成最多 4 块），剪切时再清除源区域，然后写入副本；`allMergingConditionalFormats` 只追加不清除。凡调用 `pasteRange` 的控制器方法（`paste`、`pasteSpecial`、`moveRange`）都要把 `conditionalFormats` 加入 `changeSet`。
@@ -164,33 +179,23 @@
 - 查找替换：`ReplaceOptions.replacementStyle` 合并到命中单元格；查询为空时只有同时提供 `style` 才会执行纯格式替换，避免误改全表。
 - 右键菜单作用于选区：`MainHandler.pointerDown` 在多单元格选区内的右键不重置选区（并清空双击计时）；新增右键菜单项若依赖选区请读取 `controller.getActiveRange()`。
 - 工作表保护密码：只存 `WorksheetType.protectionHash`——旧式为 4 位十六进制（`legacyPasswordHash`），SHA 系列编码为 `ALG$spinCount$salt$hash`（`encodeModernProtectionHash`）；excelize 只接受明文密码且读取时返回空 `Password`，因此导出用 `injectProtectionPasswords` 写入 XML，导入用 `parseProtectionPassword` 从 XML 读取。同步的 `protectSheet(false)` 无法校验 SHA 哈希（返回 false），UI 统一走异步的 `unprotectSheet`；实际写入由 `setSheetProtection`（在 `PROTECTION_EXEMPT` 中）完成。`updateSheetInfo` 收到 `undefined` 会删除该键。测试环境 jsdom 无 `crypto.subtle`，`scripts/vitest.setup.ts` 用 `node:crypto` 的 `webcrypto` 补齐；100000 次迭代的异步摘要很慢，单元测试用 `createHash` 参考实现校验 excelize 向量，生产代码用小 spinCount 向量测试。
-- 批注线程的 `resolved` 标记放在第一条 `CommentItem` 上（`isCommentResolved`），删除第一条时需要迁移；`@提及` 以显示名存入 `CommentItem.mentions`（显示名来自 `resolveUserName`，并通过 awareness 的 `user.name` 发布），实时通知写入 awareness 的 `mention` 字段（`to` 为 Yjs clientID，只在当前会话有效），接收端在 `containers/index.tsx` 用 `collectMentionNotices` 去重；离线提及在文档加载后用 `collectOfflineMentions` 扫描晚于 `excel-collab-mentions-seen:<doc guid>` 的批注，该时间戳只前进不后退，且取「当前时间」与「最新提及时间」的较大值，以防协作者时钟偏差导致重复提示 react-aria 的 `TextArea` 内部受控，不要直接赋值 `textarea.value`。
+- 批注线程的 `resolved` 标记放在第一条 `CommentItem` 上（`isCommentResolved`），删除第一条时需要迁移；`@提及` 以显示名存入 `CommentItem.mentions`（显示名来自 `resolveUserName`，并通过 awareness 的 `user.name` 发布），实时通知写入 awareness 的 `mention` 字段（`to` 为 Yjs clientID，只在当前会话有效），接收端在 `containers/index.tsx` 用 `collectMentionNotices` 去重；离线提及在文档加载后用 `collectOfflineMentions` 扫描晚于 `excel-collab-mentions-seen:<doc guid>` 的批注，该时间戳只前进不后退，且取「当前时间」与「最新提及时间」的较大值，以防协作者时钟偏差导致重复提示。
+- 批注编辑器使用受控的 react-aria `TextArea`；不要直接赋值 `textarea.value`。
 - 跨列居中（`EHorizontalAlign.CENTER_CONTINUOUS`）由 worker 的 `centerAcrossSpan` 计算跨度：右侧连续、值为空且同为跨列居中的单元格；`renderCell` 内部按居中处理，填充色只画在本单元格。
 
 ## 🛠 剩余未实现功能难度分级
 
 评估依据：现有样式管线（`StyleType` → `canvas/util.ts` 渲染 → `excelizeStyle.ts` 导入导出）、剪贴板（`controller/clipboard.ts`、`model/worksheet.ts#pasteRange`）、声明式快捷键表（`canvas/shortcut.ts#keyboardEventList`）、画布事件处理器（`containers/canvas/event/`）以及 `excelize-wasm` 已提供的 API。
 
-### 🟠 中等（2–4 天）
-
-| 功能                                                               | 说明                                                                                                          |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| 条件格式更多规则（图标集、前 N 项 / 高于平均值、重复值、公式规则） | 当前支持单元格值、双色 / 三色色阶和数据条；新增规则需扩展 `ConditionalFormatRule`、渲染、导入导出和对话框     |
-| 真正的拆分窗格（两组独立滚动）                                     | 在可拖拽冻结分割线之上为每个象限维护独立 `scroll`，影响 geometry、`getHitInfo`、worker `visibleAxis` 与滚动条 |
-
 ### 🔴 较难（1 周以上）
 
-- 动态数组溢出（Spill）与逐元素数组运算
-- 引用并集 / 交集运算符、外部工作簿引用、结构化表引用、迭代计算、完整的 Excel 函数与类型转换语义
+- 高级动态数组函数（如 `FILTER`、`SEQUENCE`）与 `A1#` 溢出范围引用
+- 引用并集 / 交集运算符、外部工作簿引用、迭代计算、完整的 Excel 函数与类型转换语义
 - 数据透视表
-- 表格（Table / ListObject）、快速填充
 - 旧哈希算法（MD4 / MD5 / RIPEMD / WHIRLPOOL）的保护校验：需自带哈希实现
-- 分组 / 分级显示（大纲）
-- 迷你图、形状 / 文本框 / SmartArt、更多图表类型与细节设置（坐标轴、图例、数据标签）
-- 导出 PDF、打印 / 打印预览、页面设置
+- 形状 / 文本框 / SmartArt、组合图与高级图表格式
 - 宏 / VBA 执行
-- 单元格样式 / 主题样式（涉及渲染与导入导出的大范围改动）
-- 工作簿级保护（结构 / 窗口）
+- 工作簿窗口保护（`lockWindows`；结构保护已实现）
 - XLSX 导出极坐标面积图：excelize 无对应图表类型，除非自行写入 chart XML，否则只能跳过
 
 ## 🔧 未实现功能实现方案
@@ -206,15 +211,6 @@
 
 ### 数据
 
-**条件格式更多规则**
-
-- 模型：扩展 `ConditionalFormatRule` 联合类型：`{ type: 'top10'; rank; percent?; bottom?; style }`、`{ type: 'aboveAverage'; below?; equal?; stdDev?; style }`、`{ type: 'duplicateValues'; unique?; style }`、`{ type: 'expression'; formula; style }`、`{ type: 'iconSet'; iconSet; thresholds; reverse?; showValue? }`。
-- 计算：在 `util/conditionalFormat.ts` 把 `RangeStats` 扩展为按规则惰性计算（排序后的数值、均值 / 标准差、值出现次数）；worker 的 `statsCache` 继续按规则缓存，`renderChange` 时失效。公式规则需要逐单元格求值，放在公式 worker 中计算后把命中结果（`Set<cellKey>`）随渲染数据下发，规则内的相对引用用 `formula/bindings.ts#shiftFormulaReferences` 按偏移平移。
-- 渲染：图标集在 `renderCell` 中于文本左侧绘制内置图标（Canvas 路径即可，不依赖图片资源），`showValue: false` 时只画图标。
-- UI：`ConditionalFormatDialog` 的 `KINDS` 增加对应类型和参数表单。
-- 导入导出：`sheetXml.ts` 的 `cfRule` 解析补充 `top10` / `aboveAverage` / `duplicateValues` / `expression` / `iconSet`；导出用 `SetConditionalFormat` 的对应 `Type`（`top`、`bottom`、`average`、`duplicate`、`unique`、`formula`、`icon_set`），并补往返测试。
-- 剪贴板：`util/clipboardSnapshot.ts#parseClipboardSnapshot` 为新类型增加白名单校验。
-
 **数据透视表**
 
 - 模型：新增共享集合 `pivotTables`：`{ id, source: IRange, target: { sheetId, row, col }, rows: number[], cols: number[], values: { col, agg: 'sum'|'count'|'average'|'max'|'min' }[], filters }`。
@@ -224,47 +220,39 @@
 
 **分组 / 分级显示（大纲）**
 
-- 模型：扩展 `CustomItem` 为 `{ len, isHide, outlineLevel?, collapsed? }`，复用 `customHeight` / `customWidth` 集合，无需新增共享键。
-- 控制器：`groupRows / ungroupRows / groupCols / ungroupCols / toggleOutline(level)`，折叠时批量设置 `isHide`，展开时只恢复因折叠而隐藏的行列（需要与手动隐藏区分，可记录 `hiddenByOutline`）。
-- 渲染：在行列表头外侧预留大纲栏，`geometry.ts` 增加偏移；绘制层级线和 `+ / −` 按钮，点击命中在 `containers/canvas/event/` 新增 `OutlineHandler`。
-- 导入导出：excelize 的 `GetRowOutlineLevel / SetRowOutlineLevel`、`GetColOutlineLevel / SetColOutlineLevel`。
+- 已实现：状态复用 `customHeight` / `customWidth` 协作集合；`CustomItem` 存储组范围、嵌套层级、折叠状态，并区分手动隐藏与大纲折叠隐藏。
+- 已实现：控制器支持行列分组、取消分组及按组折叠 / 展开，允许嵌套、拒绝部分重叠，最多 8 层；行列插入 / 删除会同步调整组范围。
+- 已实现：行列标题区绘制层级线和 `+ / −` 控件，并通过 `OutlineHandler` 命中交互；右键菜单提供分组与取消分组。
+- 已实现：XLSX 导入 / 导出保留行列大纲层级和折叠状态；相邻同层级的独立分组导入时可能合并。
 
-**快速填充（Flash Fill）**
+**Excel 表格增强**
 
-- 算法：在 `util/flashFill.ts` 实现基于示例的字符串程序推导：把输出拆成「源列子串（按分隔符 / 位置 / 大小写变换）+ 常量」的组合，枚举候选程序，保留与所有示例一致的程序，取最简单的一个应用到其余行。
-- 控制器：`flashFill(range)` 以当前列已填写的行为示例、相邻列为输入；无唯一解时提示而不写入。
-- 交互：`Ctrl/Cmd + E` 快捷键注册到 `canvas/shortcut.ts#keyboardEventList`，右键菜单增加入口。
-
-**表格（Table / ListObject）**
-
-- 模型：新增共享集合 `tables`：`{ id, name, range, headerRow, totalRow, style, columns: { name, totalFunction? }[] }`，区域用 `bindRange` 绑定。
-- 行为：插入表格时自动开启筛选；在表格正下方 / 右侧输入时自动扩展区域；表名注册到定义名称体系，供结构化引用使用。
-- 渲染：在 worker 里按条纹样式计算底色（作为条件格式之前的基础样式）。
-- 导入导出：excelize 的 `AddTable / GetTables`。
+- 当前已支持共享表格元数据、创建 / 转换为区域、表头规范化、条纹样式、相邻写入扩展、每表独立筛选、总计行、常用汇总函数与 XLSX 往返。
+- 结构化引用由 `formula/scanner.ts` 扫描、`formula/parser.ts` 生成 AST、`formula/interpreter.ts` 根据表格元数据动态解析为区域；支持 `Table1[Col]`、`Table1[@Col]`、`[@Col]` 与 `#All / #Data / #Headers / #Totals / #This Row`。表格范围变化后按新范围求值；`Controller.updateTable` 在表名或列名变化时同步改写公式文本。
 
 ### 视图与格式
 
-**真正的拆分窗格**
+**拆分窗格实现说明**
 
-- 模型：拆分属于视图状态，不进入协作文档；在 editor store 中保存 `split: { row, col }` 和每个象限的 `scroll`。
-- 几何：`controller/geometry.ts`、`getHitInfo`、worker 的 `visibleAxis` 改为按象限计算，绘制时对四个象限分别 `clip` 后渲染。
-- 交互：在现有冻结分割线拖拽逻辑（`event/divider.ts`）基础上区分「冻结」和「拆分」，每个象限显示各自的滚动条。
-- 导入导出：excelize 的 `GetPanes / SetPanes` 同时支持 `frozen` 与 `split`。
+- 模型：拆分边界存于工作表；控制器按工作表维护四象限滚动状态，拆分与冻结互斥。
+- 几何与绘制：`controller/geometry.ts`、`getHitInfo` 和 worker 按象限计算位置并裁剪绘制。
+- 交互：拆分线可拖动到其他行 / 列边界，拖回表头可移除对应拆分轴。
+- XLSX：通过 `GetPanes / SetPanes` 读写拆分边界和右下窗格起始单元格；XLSX 不能保留应用内四个象限分别滚动的位置。
 
 **单元格样式 / 主题样式**
 
-- 模型：新增共享集合 `namedStyles`：`{ name, style: Partial<StyleType> }`，单元格存 `styleName` 引用；工作簿主题（颜色、字体）存放在工作簿级配置。
-- 渲染：解析顺序为「主题 → 命名样式 → 单元格直接样式 → 条件格式」，在 worker 中合并。
-- 导入导出：`cellStyleXfs` 与主题 XML 由 excelize 暴露有限，需要在 `sheetXml.ts` 中补充 `styles.xml` / `theme1.xml` 的解析与注入。
+- 已支持共享命名样式、单元格 `styleName` 引用、工作簿主题颜色 / 字体令牌，以及工具栏内置样式和主题入口。
+- Worker 按「表格基础样式 → 命名样式 → 单元格直接样式 → 条件格式」合并；主题令牌在命名样式和直接格式解析时展开。
+- XLSX 导入 / 导出保留展开后的视觉格式，但不保留命名样式名称或主题身份。
 
 ### 公式
 
 **动态数组溢出（Spill）与逐元素数组运算**
 
-- 解释器：`formula/interpreter.ts` 的二元 / 一元运算支持矩阵广播（标量 × 矩阵、同形矩阵逐元素），函数调用返回矩阵时保留二维结构。
-- 计算：`formula/eval.ts#computeFormulas` 在结果为矩阵时把它写入「溢出区域」（只写计算值，不写公式）；目标区域非空时返回 `#SPILL!`。需要为溢出单元格维护来源映射，使依赖这些单元格的公式在重算时排在源公式之后。
-- 引用：支持 `A1#` 溢出区域引用（scanner 新增 token）。
-- 渲染：溢出区域边框用浅色虚线提示；编辑溢出单元格时显示来源公式（灰色、不可编辑）。
+- 解释器：矩形数组常量、区域引用与逐元素一元 / 二元运算保留二维结果，标量可广播至矩阵。
+- 计算：`formula/eval.ts#computeFormulas` 校验溢出范围边界与占用状态；无法溢出时返回 `#SPILL!`。溢出单元格作为派生值合成，依赖变化时随公式统一重算。
+- 编辑 / 持久化：溢出子格不可直接写入；JSON 导入不把派生格还原为普通数据，XLSX 导出仅写锚点公式，避免静态子格阻塞再次计算。
+- 尚未支持：`A1#` 溢出区域引用、`FILTER` / `SEQUENCE` 等生成型动态数组函数，以及溢出边框和公式栏来源提示。
 
 **引用并集（`,`）/ 交集（空格）运算符**
 
@@ -275,11 +263,6 @@
 
 - 解析：scanner 支持 `[Book.xlsx]Sheet1!A1`；在 `SheetReference` 中增加 `workbook` 字段。
 - 数据：宿主通过新的 `externalWorkbookResolver` 选项提供只读数据快照；导入 xlsx 时读取 `externalLinks/*.xml` 中缓存的值作为初始快照。无快照时返回 `#REF!`。
-
-**结构化表引用（`Table1[Col]`）**
-
-- 依赖「表格」功能。scanner 识别 `Name[...]` 语法，parser 生成 `StructuredReferenceExpression`；求值时根据表定义解析为普通区域（支持 `[#Headers]`、`[#Data]`、`[#Totals]`、`[@Col]`）。
-- 表格扩展或重命名列时通过 `bindings.ts` 重写引用文本。
 
 **迭代计算**
 
@@ -292,21 +275,15 @@
 
 ### 可视化
 
-**迷你图（Sparklines）**
-
-- 模型：新增共享集合 `sparklines`：`{ id, location: IRange, source: IRange, type: 'line'|'column'|'winLoss', color, markers? }`，两个区域都用 `bindRange` 绑定。
-- 渲染：在 worker 中读取源区域数值，在目标单元格内绘制折线 / 柱形 / 盈亏图；`renderChange` 涉及源区域时重绘。
-- UI 与导入导出：右键菜单「插入迷你图…」对话框；excelize 的 `AddSparkline` 负责导出，导入需在 `sheetXml.ts` 中解析 `x14:sparklineGroups` 扩展节点。
-
 **形状、文本框、SmartArt**
 
 - 形状 / 文本框：`DrawingElement` 增加 `type: 'shape'`（矩形、椭圆、箭头、文本框等预设、填充、线条、文本）；在 `containers/FloatElement/` 中用 SVG 渲染，复用现有的移动 / 缩放 / 旋转 / 复制逻辑。导出用 excelize 的 `AddShape`，导入解析 drawing XML 中的 `xdr:sp`。
 - SmartArt：结构复杂且 excelize 不支持，建议导入时降级为静态图片或占位符，不提供编辑。
 
-**更多图表类型与图表细节设置**
+**图表增强**
 
-- 在图表模型中增加坐标轴（标题、最小 / 最大值、刻度、数字格式）、图例位置、数据标签、系列颜色等配置，映射到 Chart.js 选项。
-- 新增面积图、堆叠柱形 / 条形图、组合图；导出时映射到 excelize `Chart` 的 `XAxis` / `YAxis` / `Legend` / `PlotArea` 配置，并扩展 drawing / chart XML 的导入解析。
+- 已实现坐标轴显隐 / 标题、图例显隐 / 位置、数据标签，以及面积 / 堆叠面积 / 堆叠柱状图；选项可协作持久化并随 XLSX 导入 / 导出。
+- 组合图、系列颜色自定义和高级坐标轴格式仍可作为后续独立增强。
 
 ### 导入 / 导出与其他
 
@@ -314,17 +291,19 @@
 
 - excelize 无对应类型：导出时在 `sheetXml.ts` 中生成 `c:radarChart`（`radarStyle="filled"`）作为最接近的 Excel 等价图表，或者直接写入完整的 chart XML 并注入关系文件；同时补导入映射，保证往返一致。
 
-**导出 PDF、打印 / 打印预览、页面设置**
+**打印 / 打印预览与页面设置**
 
-- 页面设置：每个工作表保存 `pageSetup`（纸张、方向、缩放 / 适应页数、页边距、打印区域、标题行、页眉页脚），导入导出用 excelize 的 `GetPageLayout / SetPageLayout`、`SetPageMargins`、`SetHeaderFooter`。
-- 分页：根据行高列宽和页面尺寸计算分页位置，在 `util/pagination.ts` 中实现，并在画布上用虚线显示分页符。
-- 输出：复用 worker 的 `renderCell` 把每页渲染到 OffscreenCanvas，打印预览以图片显示并调用 `window.print()`；PDF 可懒加载 `pdf-lib` 按页嵌入图片（可选依赖，避免增大主包体积，并在 `scripts/check-bundle.mjs` 中验证）。若需要可选中文本，则改为输出 PDF 文本对象。
+- 已实现：每个工作表保存 `pageSetup`；XLSX 导入解析页面布局 / 页边距 / 页眉页脚 XML 与打印区域 / 标题行定义名称，导出使用 Excelize 页面设置 API 和工作簿定义名称。
+- 已实现：PDF 按纸张、方向、缩放 / 适合页数、页边距、打印区域、标题行重复和页眉页脚分页；菜单提供页面设置和打印预览，预览通过 PDF iframe 调用浏览器打印。
+- 已实现：画布根据相同的页面尺寸、方向、缩放、页边距、打印区域与重复标题行显示虚线分页符。
 
-**工作簿保护（结构 / 窗口）**
+**工作簿结构保护**
 
-- 模型：在工作簿级保存 `{ lockStructure, lockWindows, protectionHash }`，哈希格式复用工作表保护的 `legacyPasswordHash` / `encodeModernProtectionHash`。
-- 控制器：工作表新增 / 删除 / 重命名 / 隐藏 / 移动 / 复制等方法在结构受保护时拒绝执行；可在 `controller/decorator.ts` 中增加类似 `PROTECTION_EXEMPT` 的结构级检查。
-- 导入导出：excelize 的 `ProtectWorkbook` 只接受明文密码，因此与工作表保护相同，通过 XML 注入 / 解析 `workbookProtection` 保留哈希。
+- 已实现：共享模型保存 `{ lockStructure, lockWindows, protectionHash }`；File 菜单提供可选密码的结构保护与解除入口。
+- 已实现：结构保护会拒绝工作表新增 / 删除 / 重命名 / 隐藏 / 移动 / 复制，以及直接修改结构字段；单元格编辑、尺寸调整仍允许。
+- 已实现：XLSX 导入 / 导出解析并注入 `workbookProtection`，密码哈希复用工作表保护格式；协作协议升至 v4，并支持 v3 文档迁移。
+- 已实现：编辑器无法校验的密码哈希算法会作为不透明数据保留并原样导出，且不能通过编辑器解除保护。
+- 尚未实现：`lockWindows` 当前只在模型与 XLSX 中保留，不限制窗口视图操作。
 
 **MD2 / MD4 / MD5 / RIPEMD / WHIRLPOOL 保护哈希校验**
 
@@ -334,8 +313,3 @@
 **宏 / VBA 执行**
 
 - 不建议在浏览器中执行 VBA（安全风险高、需要完整解释器）。可行替代：保留 `vbaProject.bin` 往返（当前已支持 xlsm 文件格式）；如需自动化，提供基于控制器 API 的 JavaScript 脚本接口，在沙箱 iframe / worker 中运行，并只暴露白名单方法。
-
-## 📌 建议优先级
-
-1. 补齐 README 中仍标为未实现的功能：**迷你图 → 导出 PDF**
-2. 用户感知强且成本可控：**条件格式更多规则 → 真正的拆分窗格**

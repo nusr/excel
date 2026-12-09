@@ -4,8 +4,11 @@ import type {
   WorksheetType,
   ChangeEventType,
   AutoFilterItem,
+  TableItem,
   ScrollValue,
   ConditionalFormatRule,
+  NamedStyle,
+  WorkbookTheme,
 } from './model';
 import type { ThemeType, CanvasOverlayPosition } from './components';
 import { type IController } from './controller';
@@ -25,10 +28,16 @@ export type RequestFormulas = {
   definedNames: Record<string, IRange>;
   currentSheetId: string;
   workbook: WorksheetType[];
+  tables?: TableItem[];
 };
 
 export type ResponseFormulas = {
-  list: Array<{ key: string; newValue: ResultType; sheetId: string }>;
+  list: Array<{
+    key: string;
+    newValue: ResultType;
+    sheetId: string;
+    spillValues?: ResultType[][];
+  }>;
   result?: ResultType[];
 };
 
@@ -43,9 +52,16 @@ export type RequestRender = {
   copyRange: IRange | undefined;
   currentMergeCells: IRange[];
   autoFilter?: AutoFilterItem;
+  tables?: TableItem[];
   /** View zoom; row/column sizes sent in `customHeight` / `customWidth` are unscaled. */
   zoom?: number;
   conditionalFormats?: ConditionalFormatRule[];
+  namedStyles?: Record<string, NamedStyle>;
+  workbookTheme?: WorkbookTheme;
+  /** Workbook names and sheet metadata used to evaluate formula-based conditional rules. */
+  conditionalFormulaContext?: Omit<RequestFormulas, 'worksheets'>;
+  /** Numeric source values for the visible sheet's sparklines, keyed by cell key. */
+  sparklineValues?: Record<string, number[]>;
   formulaReferences?: Array<{ range: IRange; color: string; active: boolean }>;
   /**
    * Sheet data and custom sizes of the current sheet. Omitted when unchanged since the
@@ -139,6 +155,7 @@ export interface ModalValue {
   col: number;
   x: number;
   y: number;
+  tableId?: string;
 }
 
 export type ModalProps = ModalValue & { hide(): void };

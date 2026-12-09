@@ -133,8 +133,15 @@ export class FilterManger implements IFilter {
     return result;
   }
   isRowFiltered(row: number, sheetId: string): boolean {
-    const filter = this.getFilter(sheetId);
-    if (!filter) return false;
+    const sheetFilter = this.getFilter(sheetId);
+    if (sheetFilter && this.matchesRowFilter(sheetFilter, row, sheetId)) return true;
+    return this.model.getTables(sheetId).some((table) => {
+      const filter = this.model.getTableFilter(table.id);
+      return filter ? this.matchesRowFilter(filter, row, sheetId) : false;
+    });
+  }
+
+  private matchesRowFilter(filter: AutoFilterItem, row: number, sheetId: string): boolean {
     const { range } = filter;
     if (row <= range.row || (range.rowCount > 0 && row >= range.row + range.rowCount)) return false;
     return Object.entries(getFilterCriteria(filter)).some(([column, value]) => {

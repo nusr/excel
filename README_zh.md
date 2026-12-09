@@ -52,7 +52,7 @@ createRoot(document.getElementById('root')!).render(
 4. 启动应用
 
 ```bash
-npm run start
+npm run dev
 ```
 
 ## 示例
@@ -82,6 +82,7 @@ Excel-collab 是一个基于 Web 的电子表格应用程序，支持实时协�
 - **实时协作**：多个用户可以同时编辑同一个电子表格，并具有冲突解决机制
 - **公式计算**：支持 Excel 风格公式、跨工作表引用及 FormulaJS 提供的函数；编辑时以彩色框标记引用，并突出光标所在参数
 - **丰富格式设置**：字体、颜色、边框、对齐、数字格式等
+- **命名样式与工作簿主题**：内置单元格样式、Office / Ocean / Forest 主题，以及可通过 Controller API 自定义的共享样式
 - **高性能**：使用 OffScreenCanvas 渲染和 Web Worker 公式计算
 - **文件兼容性**：支持导入/导出 XLSX、XLSM、XLAM、XLTM、XLTX 和 CSV
 
@@ -97,12 +98,12 @@ excel/
 │   │   │   ├── MainCanvas.ts      # 主画布控制器
 │   │   │   ├── offScreenWorker.ts # 离屏画布工作线程
 │   │   │   └── worker.ts          # Web Worker 处理复杂计算
-│   │   ├── components/      # 可复用 UI 组件
-│   │   ├── containers/      # 应用程序容器和业务逻辑
-│   │   │   ├── Excel/             # 主编辑器容器
+│   │   ├── component/       # 可复用 UI 组件
+│   │   ├── containers/      # 编辑器 UI 与应用组合
+│   │   │   ├── Excel/             # 导入/导出与编辑器集成
 │   │   │   ├── FormulaBar/        # 公式输入和编辑
-│   │   │   ├── CanvasContainer/   # 画布包装器
-│   │   │   └── store/             # 状态管理
+│   │   │   ├── canvas/            # 画布 UI、对话框和事件
+│   │   │   └── store/             # 编辑器状态管理
 │   │   ├── controller/      # 业务逻辑控制器
 │   │   │   ├── Controller.ts      # 主控制器
 │   │   │   └── decorator.ts       # 事务装饰器
@@ -114,6 +115,7 @@ excel/
 │   │   ├── model/           # 数据模型
 │   │   ├── types/           # TypeScript 类型定义
 │   │   ├── util/            # 工具函数
+│   │   ├── theme/           # 主题和颜色模式
 │   │   └── i18n/            # 国际化
 ```
 
@@ -159,7 +161,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - 调用 Excel 函数并正确处理参数
 - 管理循环依赖检测
 
-公式功能包括定义名称、跨工作表引用、矩形数组常量以及错误传播。目前
+公式功能包括定义名称、跨工作表引用、结构化表引用、矩形数组常量以及错误传播。目前
 不支持动态数组溢出和部分高级 Excel 引用类型。完整语法与限制请参阅
 [公式兼容性说明](./packages/excel-collab/README.md#formula-compatibility)。
 
@@ -193,6 +195,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 查找和替换（普通 / 通配符 / 正则 / 按格式查找与替换）
 - [x] 填充柄（数字、日期、星期 / 月份列表、公式）
 - [x] 序列对话框（等差 / 等比 / 日期，步长与终止值，预测趋势）
+- [x] 快速填充（Ctrl/Cmd+E；根据相邻列示例推导文本转换，只填充空单元格）
 - [x] 拖拽移动单元格区域
 - [x] 公式函数自动补全与参数提示
 
@@ -202,6 +205,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 矩形数组常量
 - [x] 跨工作表引用
 - [x] 定义名称
+- [x] 结构化表引用（支持表格列、当前行、标题、数据、总计和整个表格引用）
 - [x] 循环引用检测
 - [x] Web Worker 公式解析
 
@@ -220,11 +224,13 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 数字格式
 - [x] 日期/时间格式
 - [x] 自定义格式
-- [x] 条件格式（单元格值 / 色阶 / 数据条）
+- [x] 条件格式（单元格值 / 色阶 / 数据条 / 前 N 项 / 平均值 / 重复值 / 公式 / 图标集）
+- [x] 命名单元格样式与工作簿主题（Office / Ocean / Forest 主题影响引用主题的样式，直接格式优先；XLSX 保留解析后的外观）
 
 ### 数据操作
 
 - [x] 自动筛选
+- [x] 表格（创建 / 转换、共享元数据、条纹样式、每表独立筛选、总计行与常用汇总函数、结构化引用及重命名更新、相邻写入扩展、XLSX 往返）
 - [x] 排序（单列 / 多列）
 - [x] 删除重复项（含扩展选定区域提示）
 - [x] 合并单元格
@@ -233,13 +239,15 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 隐藏行/列
 - [x] 行高 / 列宽（对话框、拖拽表头、双击自动适配）
 - [x] 冻结窗格（分割线可拖拽）
+- [x] 拆分窗格（四象限独立滚动、边界可拖动、支持 XLSX 拆分边界和右下窗格起始单元格往返；XLSX 不保存四象限各自的滚动位置）
+- [x] 行列分组（嵌套分组、折叠 / 展开控件、右键菜单分组操作及 XLSX 大纲往返）
 - [x] 缩放
 
 ### 可视化
 
 - [x] 图表
 - [x] 浮动图片
-- [ ] 迷你图
+- [x] 迷你图（折线、柱形、盈亏；支持 XLSX 导入/导出）
 
 ### 工作表管理
 
@@ -250,6 +258,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 工作表颜色
 - [x] 复制 / 移动 / 拖拽排序工作表
 - [x] 保护工作表（可选密码，支持旧式与 SHA 哈希）
+- [x] 保护工作簿结构（可选密码；阻止新增、删除、隐藏、重命名、移动和复制工作表；无法校验的哈希算法会原样保留且不能在编辑器中解除）
 
 ### 导入/导出
 
@@ -257,7 +266,9 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 导出 XLSX、XLSM、XLAM、XLTM、XLTX（含图表与图片）
 - [x] 导入 CSV
 - [x] 导出 CSV
-- [ ] 导出 PDF
+- [x] 导出 PDF（导出可见工作表，页面为栅格图像）
+
+PDF 导出和打印预览会应用每个工作表的页面设置、打印区域、重复行、页边距及页眉/页脚，并支持横向和纵向分页；画布也会按这些设置显示虚线分页符。单元格内容以栅格图像输出，因此文本不可选择；暂不包含图表和浮动图片。
 
 ### 其他功能
 
@@ -396,15 +407,6 @@ controller.addFirstSheet();
   <ExcelEditor />
 </StateContext>;
 ```
-
-### 从 0.1.x 升级
-
-- `workerMethod`、`getFunction`、`getCustomError` 移到了 `excel-collab/worker`。
-- `initController` 现在必须传入 `{ worker, doc }`。
-- `useCoreStore`、`useActiveCell`、`useScrollStore`、`useStyleStore`、`useUserInfo`
-  改为每个编辑器独立的 hook，必须在 `StateContext` 内调用；原来的静态 `getState` /
-  `setState` 请改用 `getEditorStores(controller)`。
-- 移除了 `isTestEnv`。
 
 ## 致谢
 

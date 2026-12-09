@@ -9,39 +9,24 @@ import type {
   Coordinate,
   WorksheetType,
   ModelCellType,
+  TableItem,
   RequestFormulas,
   ResponseFormulas,
 } from '../types';
-import { isFormula, getWorksheetKey, convertWorksheetKey, SheetRange, anyError } from '../util';
+import {
+  isFormula,
+  getWorksheetKey,
+  convertWorksheetKey,
+  SheetRange,
+  anyError,
+  deepEqual,
+} from '../util';
 import { getFunction, getCustomError } from './functions';
+export { renameFormulaSheetReferences } from './renameFormulaSheetReferences';
 
 const dataSources = new WeakMap<CellDataMap, number>();
 let nextDataSource = 0;
 const MAX_FORMULA_DEPENDENCY_DEPTH = 1024;
-
-export function renameFormulaSheetReferences(
-  formula: string,
-  oldName: string,
-  newName: string,
-): string {
-  const scanner = new Scanner(formula);
-  try {
-    scanner.scan();
-  } catch (error) {
-    if (anyError(error)) return formula;
-    throw error;
-  }
-  const replacement = /^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)
-    ? newName
-    : `'${newName.replace(/'/g, "''")}'`;
-  let result = formula;
-  for (const reference of [...scanner.sheetReferences].reverse()) {
-    if (reference.name.toLowerCase() === oldName.toLowerCase()) {
-      result = result.slice(0, reference.start) + replacement + result.slice(reference.end);
-    }
-  }
-  return result;
-}
 
 export function parseFormula(
   formula: string,
@@ -71,7 +56,7 @@ export function parseFormula(
     try {
       const expressions = new Parser(new Scanner(source).scan()).parse();
       const result: InterpreterResult = {
-        result: new Interpreter(expressions, { ...coord, sheetId }, cellData).interpret(),
+        ...new Interpreter(expressions, { ...coord, sheetId }, cellData).interpretResult(),
         expressionStr: expressions.map((item) => item.toString()).join(''),
       };
       cache.set(key, result);
@@ -87,6 +72,15 @@ export function parseFormula(
   const handleCell = cellData.handleCell;
   cellData.handleCell = (value, coord): ResultType[] => {
     if (!value) return [];
+    if (value.spillAnchor) {
+      const anchor = convertWorksheetKey(value.spillAnchor);
+      const formula = anchor && cellData.getCell({ ...anchor, rowCount: 1, colCount: 1 });
+      if (anchor && formula?.formula) {
+        const array = evaluate(formula.formula, anchor).array;
+        const result = array?.[coord.row - anchor.row]?.[coord.col - anchor.col];
+        return [result ?? ''];
+      }
+    }
     return value.formula ? evaluate(value.formula, coord).result : [value.value];
   };
   try {
@@ -104,6 +98,7 @@ const defaultSheetId = '_test_';
 export class CellDataMapImpl implements CellDataMap {
   private readonly map = new Map<string, ModelCellType>();
   private readonly definedNameMap = new Map<string, SheetRange>();
+  private tables: TableItem[] = [];
   private currentSheetId = defaultSheetId;
   private sheetList: WorksheetType[] = [
     {
@@ -120,6 +115,10 @@ export class CellDataMapImpl implements CellDataMap {
     return key;
   }
   getFunction = getFunction;
+  getTables = () => this.tables;
+  setTables(tables: TableItem[]) {
+    this.tables = tables;
+  }
   setSheetList(list: WorksheetType[]) {
     this.sheetList = list;
     if (!list.some((sheet) => sheet.sheetId === this.currentSheetId)) {
@@ -170,7 +169,7 @@ export class CellDataMapImpl implements CellDataMap {
 }
 
 function createCellDataMap(eventData: RequestFormulas): CellDataMap {
-  const { currentSheetId, worksheets, workbook, definedNames } = eventData;
+  const { currentSheetId, worksheets, workbook, definedNames, tables = [] } = eventData;
   const names = new Map(
     Object.entries(definedNames).map(([name, range]) => [name.toLowerCase(), range]),
   );
@@ -179,6 +178,7 @@ function createCellDataMap(eventData: RequestFormulas): CellDataMap {
       return [];
     },
     getFunction,
+    getTables: () => tables,
     getCell: (range: IRange) => {
       const { row, col, sheetId } = range;
       const key = getWorksheetKey(sheetId || currentSheetId, row, col);
@@ -245,14 +245,50 @@ export function computeFormulas(
     if (!temp) {
       continue;
     }
-    const r = temp.result[0];
-    if (r !== data.value) {
+    let newValue = temp.result[0] ?? '';
+    let spillValues =
+      temp.array && (temp.array.length > 1 || (temp.array[0]?.length ?? 0) > 1)
+        ? temp.array
+        : undefined;
+    if (spillValues && !canSpill(spillValues, k, range, eventData)) {
+      newValue = '#SPILL!';
+      spillValues = undefined;
+    }
+    if (newValue !== data.value || !deepEqual(spillValues, data.spillValues)) {
       result.list.push({
         key: k,
-        newValue: r,
+        newValue,
         sheetId: range.sheetId,
+        ...(spillValues ? { spillValues } : {}),
       });
     }
   }
   return cb(result);
+}
+
+function canSpill(
+  values: ResultType[][],
+  anchorKey: string,
+  anchor: Pick<IRange, 'sheetId' | 'row' | 'col'>,
+  eventData: RequestFormulas,
+): boolean {
+  const sheet = eventData.workbook.find((item) => item.sheetId === anchor.sheetId);
+  if (
+    !sheet ||
+    anchor.row + values.length > sheet.rowCount ||
+    anchor.col + (values[0]?.length ?? 0) > sheet.colCount
+  ) {
+    return false;
+  }
+  for (let row = 0; row < values.length; row++) {
+    for (let col = 0; col < values[row].length; col++) {
+      if (row === 0 && col === 0) continue;
+      const target =
+        eventData.worksheets[getWorksheetKey(anchor.sheetId, anchor.row + row, anchor.col + col)];
+      if (!target || target.spillAnchor === anchorKey) continue;
+      if (target.spillAnchor) return false;
+      if (target.formula || target.value !== '') return false;
+    }
+  }
+  return true;
 }

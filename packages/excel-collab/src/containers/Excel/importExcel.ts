@@ -1,5 +1,13 @@
 import type { NewFile, DataValidation } from 'excelize-wasm';
-import type { ModelJSON, ModelCellType, DataValidationItem, ValidationOperator } from '../../types';
+import type {
+  ModelJSON,
+  ModelCellType,
+  DataValidationItem,
+  OutlineGroup,
+  PageSetup,
+  TableItem,
+  ValidationOperator,
+} from '../../types';
 import {
   getWorksheetKey,
   getCustomWidthOrHeightKey,
@@ -40,6 +48,7 @@ function emptyModel(): ModelJSON {
     rangeMap: {},
     worksheets: {},
     autoFilter: {},
+    tables: {},
     conditionalFormats: {},
     scroll: {},
   };
@@ -68,6 +77,27 @@ function coordinates(reference: string): { row: number; col: number } {
   const range = parseReference(reference);
   if (!range) throw new Error(`Invalid cell reference: ${reference}`);
   return { row: range.row, col: range.col };
+}
+
+function findSplitBoundary(
+  position: number,
+  count: number,
+  sizeAt: (index: number) => number,
+): number {
+  if (position <= 0) return 0;
+  // Snap the OOXML position, measured in twentieths of a point, to the nearest grid boundary.
+  let extent = 0;
+  let boundary = 0;
+  let distance = position;
+  for (let index = 0; index < count; index++) {
+    extent += sizeAt(index) * 20;
+    if (Math.abs(extent - position) < distance) {
+      boundary = index + 1;
+      distance = Math.abs(extent - position);
+    }
+    if (extent >= position) break;
+  }
+  return boundary;
 }
 
 function readCell(
@@ -151,6 +181,56 @@ function toValidationItem(validation: DataValidation): DataValidationItem | unde
   return undefined;
 }
 
+function restoreOutlineGroups(
+  axis: 'row' | 'col',
+  sheetId: string,
+  levels: number[],
+  visibility: boolean[],
+  sizes: ModelJSON['customHeight'] | ModelJSON['customWidth'],
+) {
+  const groups: OutlineGroup[] = [];
+  const maxLevel = Math.min(8, Math.max(0, ...levels));
+  for (let level = 1; level <= maxLevel; level++) {
+    let start = -1;
+    const append = (end: number) => {
+      if (start < 0) return;
+      const collapsed = visibility.slice(start + 1, end + 1).some((visible) => !visible);
+      groups.push({
+        id: `xlsx-${axis}-${level}-${start}-${end}`,
+        start,
+        end,
+        level,
+        collapsed,
+      });
+      start = -1;
+    };
+    for (let index = 0; index <= levels.length; index++) {
+      if (index < levels.length && levels[index] >= level) {
+        if (start < 0) start = index;
+      } else {
+        append(index - 1);
+      }
+    }
+  }
+  for (const group of groups) {
+    for (let index = group.start; index <= group.end; index++) {
+      const key = getCustomWidthOrHeightKey(sheetId, index);
+      const item = sizes[key];
+      if (!item) continue;
+      item.outlineGroups = [...(item.outlineGroups ?? []), group];
+      item.outlineLevel = levels[index];
+    }
+  }
+  for (let index = 0; index < levels.length; index++) {
+    const item = sizes[getCustomWidthOrHeightKey(sheetId, index)];
+    if (!item?.outlineGroups?.length) continue;
+    item.hiddenByOutline = item.outlineGroups.some(
+      (group) => group.collapsed && index > group.start && index <= group.end,
+    );
+    item.manuallyHidden = !visibility[index] && !item.hiddenByOutline;
+  }
+}
+
 export function convertWorkbookToModel(
   file: NewFile,
   api: Excelize,
@@ -158,6 +238,8 @@ export function convertWorkbookToModel(
 ): ModelJSON {
   checkExcelize(file);
   const result = emptyModel();
+  const workbookProtection = extras?.workbookProtection();
+  if (workbookProtection) result.workbookProtection = workbookProtection;
   const names = file.GetSheetList().list;
   const nameToId = Object.fromEntries(names.map((name, index) => [name, String(index + 1)]));
   names.forEach((name, index) => {
@@ -166,6 +248,48 @@ export function convertWorkbookToModel(
     const dimension = checkExcelize(file.GetSheetDimension(name)).dimension;
     const end = coordinates(dimension.split(':').at(-1) || 'A1');
     const props = checkExcelize(file.GetSheetProps(name)).props;
+    const layout = extras?.pageLayout(name);
+    const headerFooter = extras?.headerFooter(name);
+    const pageSetup: PageSetup = {
+      ...(layout?.paperSize === undefined ? {} : { paperSize: layout.paperSize }),
+      ...(layout?.orientation === 'portrait' || layout?.orientation === 'landscape'
+        ? { orientation: layout.orientation }
+        : {}),
+      ...(layout?.scale === undefined ? {} : { scale: layout.scale }),
+      ...(layout?.fitToWidth === undefined ? {} : { fitToWidth: layout.fitToWidth }),
+      ...(layout?.fitToHeight === undefined ? {} : { fitToHeight: layout.fitToHeight }),
+      ...(extras?.pageMargins(name) ? { margins: extras.pageMargins(name) } : {}),
+      ...(headerFooter && Object.keys(headerFooter).length
+        ? {
+            headerFooter: {
+              ...(headerFooter.oddHeader === undefined
+                ? {}
+                : { oddHeader: headerFooter.oddHeader }),
+              ...(headerFooter.oddFooter === undefined
+                ? {}
+                : { oddFooter: headerFooter.oddFooter }),
+              ...(headerFooter.evenHeader === undefined
+                ? {}
+                : { evenHeader: headerFooter.evenHeader }),
+              ...(headerFooter.evenFooter === undefined
+                ? {}
+                : { evenFooter: headerFooter.evenFooter }),
+              ...(headerFooter.firstHeader === undefined
+                ? {}
+                : { firstHeader: headerFooter.firstHeader }),
+              ...(headerFooter.firstFooter === undefined
+                ? {}
+                : { firstFooter: headerFooter.firstFooter }),
+              ...(headerFooter.differentFirst === undefined
+                ? {}
+                : { differentFirst: headerFooter.differentFirst }),
+              ...(headerFooter.differentOddEven === undefined
+                ? {}
+                : { differentOddEven: headerFooter.differentOddEven }),
+            },
+          }
+        : {}),
+    };
     let rowCount = Math.max(DEFAULT_ROW_COUNT, rows.length, end.row + 1);
     let colCount = rows.reduce(
       (count, row) => Math.max(count, row.length),
@@ -202,14 +326,24 @@ export function convertWorkbookToModel(
       colCount,
       isHide: !checkExcelize(file.GetSheetVisible(name)).visible,
       tabColor: props.TabColorRGB ? `#${props.TabColorRGB.slice(-6)}` : undefined,
+      ...(Object.keys(pageSetup).length ? { pageSetup } : {}),
     };
+    const rowOutlineLevels = Array.from({ length: rowCount }, () => 0);
+    const rowVisibility = Array.from({ length: rowCount }, () => true);
     for (let row = 0; row < rowCount; row++) {
       const height = checkExcelize(file.GetRowHeight(name, row + 1)).height;
       const visible = checkExcelize(file.GetRowVisible(name, row + 1)).visible;
-      if (height !== (props.DefaultRowHeight || 15) || !visible) {
+      const outlineLevel = Math.max(
+        0,
+        Math.min(8, checkExcelize(file.GetRowOutlineLevel(name, row + 1)).level),
+      );
+      rowOutlineLevels[row] = outlineLevel;
+      rowVisibility[row] = visible;
+      if (height !== (props.DefaultRowHeight || 15) || !visible || outlineLevel > 0) {
         result.customHeight[getCustomWidthOrHeightKey(sheetId, row)] = {
           len: Math.round((height * 96) / 72),
           isHide: !visible,
+          ...(outlineLevel > 0 ? { outlineLevel, manuallyHidden: !visible } : {}),
         };
       }
       const usedCols = Math.max(rows[row]?.length ?? 0, row <= end.row ? end.col + 1 : 0);
@@ -267,6 +401,48 @@ export function convertWorkbookToModel(
       const sheet = result.workbook[sheetId];
       if (panes.YSplit) sheet.freezeRow = Math.min(panes.YSplit, rowCount - 1);
       if (panes.XSplit) sheet.freezeCol = Math.min(panes.XSplit, colCount - 1);
+    } else if (panes?.Split) {
+      const sheet = result.workbook[sheetId];
+      const sheetXml = extras?.sheet(name);
+      const hiddenRows = new Set(
+        Array.from(sheetXml?.getElementsByTagNameNS('*', 'row') ?? [])
+          .filter(
+            (row) => row.getAttribute('hidden') === '1' || row.getAttribute('hidden') === 'true',
+          )
+          .map((row) => Number(row.getAttribute('r')) - 1),
+      );
+      const hiddenColumns = Array.from(sheetXml?.getElementsByTagNameNS('*', 'col') ?? [])
+        .filter(
+          (col) => col.getAttribute('hidden') === '1' || col.getAttribute('hidden') === 'true',
+        )
+        .map((col) => ({
+          min: Number(col.getAttribute('min')) - 1,
+          max: Number(col.getAttribute('max')) - 1,
+        }));
+      const splitRow = Math.min(
+        findSplitBoundary(panes.YSplit ?? 0, rowCount, (row) => {
+          if (hiddenRows.has(row)) return 0;
+          return checkExcelize(file.GetRowHeight(name, row + 1)).height;
+        }),
+        rowCount - 1,
+      );
+      const splitCol = Math.min(
+        findSplitBoundary(panes.XSplit ?? 0, colCount, (col) => {
+          if (hiddenColumns.some(({ min, max }) => col >= min && col <= max)) return 0;
+          const column = intToColumnName(col);
+          return checkExcelize(file.GetColWidth(name, column)).width * 5.25;
+        }),
+        colCount - 1,
+      );
+      if (splitRow) sheet.splitRow = splitRow;
+      if (splitCol) sheet.splitCol = splitCol;
+      const topLeft = panes.TopLeftCell ? coordinates(panes.TopLeftCell) : undefined;
+      if (splitRow || splitCol) {
+        result.scroll[sheetId] = {
+          row: Math.max(splitRow, topLeft?.row ?? splitRow),
+          col: Math.max(splitCol, topLeft?.col ?? splitCol),
+        };
+      }
     }
     const protection = file.GetSheetProtection(name);
     if (!protection.error && protection.opts && Object.keys(protection.opts).length > 0) {
@@ -306,6 +482,50 @@ export function convertWorkbookToModel(
       const uuid = v4();
       result.drawings[uuid] = { ...drawing, uuid };
     }
+    result.tables ??= {};
+    for (const table of checkExcelize(file.GetTables(name)).tables) {
+      const reference = table.Range.includes('!') ? table.Range : `${name}!${table.Range}`;
+      const range = parseReference(reference, (sheetName) => nameToId[sheetName] || '')?.toIRange();
+      if (!range || range.sheetId !== sheetId || range.rowCount < 1 || range.colCount < 1) continue;
+      const tableName = table.Name || `Table${Object.keys(result.tables).length + 1}`;
+      const tableMetadata = extras?.tables[tableName];
+      const columns = Array.from({ length: range.colCount }, (_, index) => {
+        const key = getWorksheetKey(sheetId, range.row, range.col + index);
+        const value = result.worksheets[key]?.value;
+        const name = tableMetadata?.columns[index]?.name;
+        const totalFunction = tableMetadata?.columns[index]?.totalFunction;
+        return {
+          name:
+            name || (value === undefined || value === '' ? `Column${index + 1}` : String(value)),
+          ...(totalFunction ? { totalFunction } : {}),
+        };
+      });
+      const id = v4();
+      const item: TableItem = {
+        id,
+        name: tableName,
+        range,
+        style: table.StyleName || 'TableStyleMedium2',
+        headerRow: true,
+        totalRow: tableMetadata?.totalRow ?? false,
+        columns,
+        filters: tableMetadata?.filters ?? {},
+        showFirstColumn: table.ShowFirstColumn ?? false,
+        showLastColumn: table.ShowLastColumn ?? false,
+        showRowStripes: table.ShowRowStripes ?? true,
+        showColumnStripes: table.ShowColumnStripes ?? false,
+      };
+      result.tables[id] = item;
+    }
+    for (const { row, col, sparkline } of extras?.sparklines(name, sheetId, nameToId) ?? []) {
+      if (row < 0 || col < 0 || row >= XLSX_MAX_ROW_COUNT || col >= XLSX_MAX_COL_COUNT) continue;
+      result.worksheets[getWorksheetKey(sheetId, row, col)] = {
+        ...(result.worksheets[getWorksheetKey(sheetId, row, col)] ?? { value: '' }),
+        sparkline,
+      };
+      result.workbook[sheetId].rowCount = Math.max(result.workbook[sheetId].rowCount, row + 1);
+      result.workbook[sheetId].colCount = Math.max(result.workbook[sheetId].colCount, col + 1);
+    }
     const sheetXml = extras?.sheet(name);
     if (extras && sheetXml) {
       const filter = parseAutoFilter(sheetXml);
@@ -332,17 +552,28 @@ export function convertWorkbookToModel(
         result.workbook[sheetId].protectionHash = hash;
       }
     }
+    const colOutlineLevels = Array.from({ length: colCount }, () => 0);
+    const colVisibility = Array.from({ length: colCount }, () => true);
     for (let col = 0; col < colCount; col++) {
       const column = intToColumnName(col);
       const width = checkExcelize(file.GetColWidth(name, column)).width;
       const visible = checkExcelize(file.GetColVisible(name, column)).visible;
-      if (width !== (props.DefaultColWidth || 9.140625) || !visible) {
+      const outlineLevel = Math.max(
+        0,
+        Math.min(8, checkExcelize(file.GetColOutlineLevel(name, column)).level),
+      );
+      colOutlineLevels[col] = outlineLevel;
+      colVisibility[col] = visible;
+      if (width !== (props.DefaultColWidth || 9.140625) || !visible || outlineLevel > 0) {
         result.customWidth[getCustomWidthOrHeightKey(sheetId, col)] = {
           len: Math.round(width * 7),
           isHide: !visible,
+          ...(outlineLevel > 0 ? { outlineLevel, manuallyHidden: !visible } : {}),
         };
       }
     }
+    restoreOutlineGroups('row', sheetId, rowOutlineLevels, rowVisibility, result.customHeight);
+    restoreOutlineGroups('col', sheetId, colOutlineLevels, colVisibility, result.customWidth);
   });
   const active = checkExcelize(file.GetActiveSheetIndex()).index;
   result.currentSheetId = nameToId[names[active]] ?? nameToId[names[0]] ?? '';
@@ -351,7 +582,24 @@ export function convertWorkbookToModel(
     const range = parseReference(item.RefersTo.replace(/^=/, ''), (name) => nameToId[name] || '');
     if (!range) continue;
     // Excel stores each sheet's AutoFilter range as the built-in _FilterDatabase name.
-    if (item.Name.toLowerCase() === FILTER_DATABASE_NAME) {
+    const builtInName = item.Name.toLowerCase();
+    if (builtInName === '_xlnm.print_area' || builtInName === '_xlnm.print_titles') {
+      const sheetId = nameToId[item.Scope ?? ''] || range.sheetId;
+      const sheet = result.workbook[sheetId];
+      if (!sheet) continue;
+      const target = range.toIRange();
+      const pageSetup = (sheet.pageSetup ??= {});
+      if (builtInName === '_xlnm.print_area' && target.rowCount > 0 && target.colCount > 0) {
+        pageSetup.printArea = { ...target, sheetId };
+      } else if (builtInName === '_xlnm.print_titles' && target.rowCount > 0) {
+        pageSetup.repeatRows = {
+          start: target.row,
+          end: target.row + target.rowCount - 1,
+        };
+      }
+      continue;
+    }
+    if (builtInName === FILTER_DATABASE_NAME) {
       const filterRange = range.toIRange();
       if (
         filterRange.sheetId &&
@@ -362,7 +610,7 @@ export function convertWorkbookToModel(
       }
       continue;
     }
-    if (item.Name.toLowerCase().startsWith('_xlnm.')) continue;
+    if (builtInName.startsWith('_xlnm.')) continue;
     result.definedNames[item.Name.toLowerCase()] = range.toIRange();
   }
   return result;

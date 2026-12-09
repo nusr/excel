@@ -499,6 +499,14 @@ export const keyboardEventList: KeyboardEventItem[] = [
     },
   },
   {
+    key: 'e',
+    modifierKey,
+    handler: (controller) => {
+      if (checkFocus(controller)) return;
+      controller.flashFill(controller.getActiveRange().range);
+    },
+  },
+  {
     key: 'f',
     modifierKey,
     handler: (controller) => {

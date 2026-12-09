@@ -7,6 +7,7 @@ export const CELL_HEIGHT = 22;
 export const CELL_WIDTH = 76;
 export const ROW_TITLE_HEIGHT = CELL_HEIGHT;
 export const COL_TITLE_WIDTH = CELL_WIDTH / 2;
+export const OUTLINE_GUTTER_SIZE = 24;
 export const HIDE_CELL = 0;
 export const TEXTAREA_MAX_ROWS = 10;
 export const MERGE_CELL_LINE_BREAK = '&#10;';
@@ -24,7 +25,7 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 4;
 export const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 export const COMMENT_MARK_SIZE = 6;
-export const CELL_META_KEYS = ['hyperlink', 'comment', 'validation'] as const;
+export const CELL_META_KEYS = ['hyperlink', 'comment', 'validation', 'sparkline'] as const;
 
 export const SHEET_ITEM_TEST_ID_PREFIX = '__sheet_item_';
 export const FORMULA_PREFIX = '=';
@@ -65,6 +66,7 @@ export const ERROR_SET = new Set([
   '#VALUE!',
   '#N/A',
   '#NAME?',
+  '#SPILL!',
   TEXT_FLAG,
 ] as const);
 
@@ -592,6 +594,18 @@ export const CHART_TYPE_LIST: Array<{
   {
     value: 'bar',
     label: 'bar-chart',
+  },
+  {
+    value: 'stackedBar',
+    label: 'stacked-bar-chart',
+  },
+  {
+    value: 'area',
+    label: 'area-chart',
+  },
+  {
+    value: 'stackedArea',
+    label: 'stacked-area-chart',
   },
   {
     value: 'pie',

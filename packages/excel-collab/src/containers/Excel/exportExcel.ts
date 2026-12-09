@@ -19,9 +19,24 @@ import {
   getFilterCriteria,
   extractImageType,
   parseReference,
+  resolveWorkbookCellStyle,
+  DEFAULT_WORKBOOK_THEME,
 } from '../../util';
-import { injectAutoFilters, injectProtectionPasswords } from './sheetXml';
-import type { ChartType as ModelChartType, ConditionalFormatRule } from '../../types';
+import {
+  injectAutoFilters,
+  injectConditionalFormatAttributes,
+  injectChartOptions,
+  injectOutlineState,
+  injectProtectionPasswords,
+  injectWorkbookProtection,
+  injectTableTotals,
+} from './sheetXml';
+import type {
+  ChartType as ModelChartType,
+  ConditionalFormatRule,
+  Sparkline,
+  SparklineType,
+} from '../../types';
 
 export const EXPORT_FORMATS = {
   xlsx: {
@@ -61,6 +76,9 @@ const CHART_TYPES: Record<ModelChartType, ExcelizeChartType | undefined> = {
   doughnut: 'Doughnut',
   bubble: 'Bubble',
   polarArea: undefined,
+  area: 'Area',
+  stackedArea: 'AreaStacked',
+  stackedBar: 'ColStacked',
 };
 
 const CF_CRITERIA: Record<string, string> = {
@@ -75,17 +93,68 @@ const CF_CRITERIA: Record<string, string> = {
 };
 
 function conditionalFormatOption(file: NewFile, rule: ConditionalFormatRule) {
-  if (rule.type === 'cellValue') {
-    const style = toExcelizeStyle(rule.style);
-    const format = Object.keys(style).length
-      ? checkExcelize(file.NewConditionalStyle(style)).style
+  const styleFormat = (style: Partial<import('../../types').StyleType>) => {
+    const mapped = toExcelizeStyle(style);
+    return Object.keys(mapped).length
+      ? checkExcelize(file.NewConditionalStyle(mapped)).style
       : undefined;
+  };
+  if ('style' in rule) {
+    const format = styleFormat(rule.style);
+    if (rule.type === 'cellValue') {
+      return {
+        Type: 'cell',
+        Criteria: CF_CRITERIA[rule.operator],
+        Value: rule.value1,
+        ...(rule.value2 !== undefined ? { MinValue: rule.value1, MaxValue: rule.value2 } : {}),
+        ...(format === undefined ? {} : { Format: format }),
+        ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
+      };
+    }
+    if (rule.type === 'top10') {
+      return {
+        Type: rule.bottom ? 'bottom' : 'top',
+        Criteria: '=',
+        Percent: rule.percent ?? false,
+        Value: String(rule.rank),
+        ...(format === undefined ? {} : { Format: format }),
+        ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
+      };
+    }
+    if (rule.type === 'aboveAverage') {
+      return {
+        Type: 'average',
+        Criteria: '=',
+        AboveAverage: !rule.below,
+        ...(format === undefined ? {} : { Format: format }),
+        ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
+      };
+    }
+    if (rule.type === 'duplicateValues') {
+      return {
+        Type: rule.unique ? 'unique' : 'duplicate',
+        Criteria: '=',
+        ...(format === undefined ? {} : { Format: format }),
+        ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
+      };
+    }
+    if (rule.type === 'expression') {
+      return {
+        Type: 'formula',
+        Criteria: rule.formula.replace(/^=/, ''),
+        ...(format === undefined ? {} : { Format: format }),
+        ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
+      };
+    }
+    return undefined;
+  }
+  if (rule.type === 'iconSet') {
     return {
-      Type: 'cell',
-      Criteria: CF_CRITERIA[rule.operator],
-      Value: rule.value1,
-      ...(rule.value2 !== undefined ? { MinValue: rule.value1, MaxValue: rule.value2 } : {}),
-      ...(format === undefined ? {} : { Format: format }),
+      Type: 'icon_set',
+      Criteria: '=',
+      IconStyle: rule.iconSet,
+      ReverseIcons: rule.reverse ?? false,
+      IconsOnly: rule.showValue === false,
       ...(rule.stopIfTrue ? { StopIfTrue: true } : {}),
     };
   }
@@ -161,13 +230,20 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     }
   };
   for (const [key, cell] of Object.entries(model.worksheets)) {
+    if (cell.spillAnchor) continue;
     const location = convertWorksheetKey(key);
     if (!location || !names[location.sheetId]) continue;
     const { row, col, sheetId } = location;
     const sheet = names[sheetId];
     const axis = `${intToColumnName(col)}${row + 1}`;
-    const style = toExcelizeStyle(cell);
-    const hasMeta = Boolean(cell.hyperlink || cell.comment || cell.validation);
+    const style = toExcelizeStyle(
+      resolveWorkbookCellStyle(
+        cell,
+        model.namedStyles ?? {},
+        model.workbookTheme ?? DEFAULT_WORKBOOK_THEME,
+      ),
+    );
+    const hasMeta = Boolean(cell.hyperlink || cell.comment || cell.validation || cell.sparkline);
     if (cell.value === '' && !cell.formula && !Object.keys(style).length && !hasMeta) continue;
     if (cell.value !== '' || cell.formula || !hasMeta) {
       checkExcelize(file.SetCellValue(sheet, axis, cell.value ?? ''));
@@ -265,6 +341,11 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     if (!names[sheetId] || rowOrCol < 0) continue;
     const column = intToColumnName(rowOrCol);
     checkExcelize(file.SetColWidth(names[sheetId], column, column, size.len / 7));
+    if (size.outlineLevel !== undefined) {
+      checkExcelize(
+        file.SetColOutlineLevel(names[sheetId], column, Math.min(8, size.outlineLevel)),
+      );
+    }
     checkExcelize(file.SetColVisible(names[sheetId], column, !size.isHide));
     grow(sheetId, 0, rowOrCol);
   }
@@ -272,14 +353,87 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     const { sheetId, rowOrCol } = widthOrHeightKeyToData(key);
     if (!names[sheetId] || rowOrCol < 0) continue;
     checkExcelize(file.SetRowHeight(names[sheetId], rowOrCol + 1, (size.len * 72) / 96));
+    if (size.outlineLevel !== undefined) {
+      checkExcelize(
+        file.SetRowOutlineLevel(names[sheetId], rowOrCol + 1, Math.min(8, size.outlineLevel)),
+      );
+    }
     checkExcelize(file.SetRowVisible(names[sheetId], rowOrCol + 1, !size.isHide));
     grow(sheetId, rowOrCol, 0);
+  }
+  const sparklineGroups = new Map<
+    string,
+    {
+      sheetId: string;
+      type: SparklineType;
+      color: string;
+      markers: boolean;
+      locations: string[];
+      ranges: string[];
+    }
+  >();
+  for (const [key, cell] of Object.entries(model.worksheets)) {
+    const location = convertWorksheetKey(key);
+    const sparkline: Sparkline | undefined = cell.sparkline;
+    if (!location || !sparkline || !names[location.sheetId]) continue;
+    const sourceSheet = names[sparkline.source.sheetId];
+    if (!sourceSheet) continue;
+    const color = (sparkline.color || '#4472C4').replace(/^#/, '');
+    const groupKey = JSON.stringify([
+      location.sheetId,
+      sparkline.type,
+      color,
+      Boolean(sparkline.markers),
+    ]);
+    let group = sparklineGroups.get(groupKey);
+    if (!group) {
+      group = {
+        sheetId: location.sheetId,
+        type: sparkline.type,
+        color,
+        markers: Boolean(sparkline.markers),
+        locations: [],
+        ranges: [],
+      };
+      sparklineGroups.set(groupKey, group);
+    }
+    group.locations.push(
+      convertToReference({ ...location, rowCount: 1, colCount: 1 }, 'absolute', () => ''),
+    );
+    group.ranges.push(convertToReference(sparkline.source, 'absolute', (id) => names[id] ?? ''));
+    grow(location.sheetId, location.row, location.col);
+    grow(
+      sparkline.source.sheetId,
+      sparkline.source.row + sparkline.source.rowCount - 1,
+      sparkline.source.col + sparkline.source.colCount - 1,
+    );
+  }
+  for (const group of sparklineGroups.values()) {
+    const type = group.type === 'winLoss' ? 'win_loss' : group.type;
+    checkExcelize(
+      file.AddSparkline(names[group.sheetId], {
+        Location: group.locations,
+        Range: group.ranges,
+        Type: type,
+        SeriesColor: group.color,
+        Markers: group.markers,
+      }),
+    );
   }
   for (const [sheetId, filter] of Object.entries(model.autoFilter)) {
     const name = names[sheetId];
     const sheet = model.workbook[sheetId];
     if (!name || !sheet || !filter?.range) continue;
     const { row, col, rowCount, colCount } = filter.range;
+    const tableOwnsFilter = Object.values(model.tables ?? {}).some(
+      (table) =>
+        table.range.sheetId === sheetId &&
+        table.range.row === row &&
+        table.range.col === col &&
+        table.range.rowCount === rowCount &&
+        table.range.colCount === colCount,
+    );
+    if (tableOwnsFilter) continue;
     const size = bounds.get(sheetId)!;
     // Whole-row/column filters extend to the used area of the sheet.
     const endRow = rowCount ? row + rowCount - 1 : Math.max(row, size.row);
@@ -292,6 +446,25 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
       ),
     );
     grow(sheetId, endRow, endCol);
+  }
+  for (const table of Object.values(model.tables ?? {})) {
+    const name = names[table.range.sheetId];
+    if (!name) continue;
+    const { row, col, rowCount, colCount } = table.range;
+    const endRow = row + rowCount - 1;
+    const endCol = col + colCount - 1;
+    checkExcelize(
+      file.AddTable(name, {
+        Range: `${intToColumnName(col)}${row + 1}:${intToColumnName(endCol)}${endRow + 1}`,
+        Name: table.name,
+        StyleName: table.style,
+        ShowFirstColumn: table.showFirstColumn,
+        ShowLastColumn: table.showLastColumn,
+        ShowRowStripes: table.showRowStripes,
+        ShowColumnStripes: table.showColumnStripes,
+      }),
+    );
+    grow(table.range.sheetId, endRow, endCol);
   }
   for (const sheet of sheets) {
     const size = bounds.get(sheet.sheetId)!;
@@ -319,6 +492,88 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
                 : 'topRight',
         }),
       );
+    } else {
+      const splitRow = sheet.splitRow ?? 0;
+      const splitCol = sheet.splitCol ?? 0;
+      if (splitRow > 0 || splitCol > 0) {
+        const scroll = controller.getScroll(sheet.sheetId);
+        const bottomRight = scroll.panes?.bottomRight ?? {
+          row: splitRow,
+          col: splitCol,
+        };
+        const rowPosition = Array.from({ length: splitRow }, (_, row) =>
+          controller.getRowHeight(row, sheet.sheetId),
+        ).reduce((total, height) => total + height, 0);
+        const colPosition = Array.from({ length: splitCol }, (_, col) =>
+          controller.getColWidth(col, sheet.sheetId),
+        ).reduce((total, width) => total + width, 0);
+        // OOXML split positions use twentieths of a point; canvas dimensions are 96-DPI pixels.
+        checkExcelize(
+          file.SetPanes(sheet.name, {
+            Split: true,
+            XSplit: colPosition * 15,
+            YSplit: rowPosition * 15,
+            TopLeftCell: `${intToColumnName(Math.max(splitCol, bottomRight.col))}${Math.max(splitRow, bottomRight.row) + 1}`,
+            ActivePane:
+              splitRow > 0 && splitCol > 0
+                ? 'bottomRight'
+                : splitRow > 0
+                  ? 'bottomLeft'
+                  : 'topRight',
+          }),
+        );
+      }
+    }
+    if (sheet.pageSetup) {
+      const { pageSetup } = sheet;
+      const layout = {
+        ...(pageSetup.paperSize === undefined ? {} : { Size: pageSetup.paperSize }),
+        ...(pageSetup.orientation === undefined ? {} : { Orientation: pageSetup.orientation }),
+        ...(pageSetup.scale === undefined ? {} : { AdjustTo: pageSetup.scale }),
+        ...(pageSetup.fitToWidth === undefined ? {} : { FitToWidth: pageSetup.fitToWidth }),
+        ...(pageSetup.fitToHeight === undefined ? {} : { FitToHeight: pageSetup.fitToHeight }),
+      };
+      if (Object.keys(layout).length) checkExcelize(file.SetPageLayout(sheet.name, layout));
+      if (pageSetup.margins)
+        checkExcelize(
+          file.SetPageMargins(sheet.name, {
+            Top: pageSetup.margins.top,
+            Bottom: pageSetup.margins.bottom,
+            Left: pageSetup.margins.left,
+            Right: pageSetup.margins.right,
+            Header: pageSetup.margins.header,
+            Footer: pageSetup.margins.footer,
+          }),
+        );
+      if (pageSetup.headerFooter)
+        checkExcelize(
+          file.SetHeaderFooter(sheet.name, {
+            ...(pageSetup.headerFooter.oddHeader === undefined
+              ? {}
+              : { OddHeader: pageSetup.headerFooter.oddHeader }),
+            ...(pageSetup.headerFooter.oddFooter === undefined
+              ? {}
+              : { OddFooter: pageSetup.headerFooter.oddFooter }),
+            ...(pageSetup.headerFooter.evenHeader === undefined
+              ? {}
+              : { EvenHeader: pageSetup.headerFooter.evenHeader }),
+            ...(pageSetup.headerFooter.evenFooter === undefined
+              ? {}
+              : { EvenFooter: pageSetup.headerFooter.evenFooter }),
+            ...(pageSetup.headerFooter.firstHeader === undefined
+              ? {}
+              : { FirstHeader: pageSetup.headerFooter.firstHeader }),
+            ...(pageSetup.headerFooter.firstFooter === undefined
+              ? {}
+              : { FirstFooter: pageSetup.headerFooter.firstFooter }),
+            ...(pageSetup.headerFooter.differentFirst === undefined
+              ? {}
+              : { DifferentFirst: pageSetup.headerFooter.differentFirst }),
+            ...(pageSetup.headerFooter.differentOddEven === undefined
+              ? {}
+              : { DifferentOddEven: pageSetup.headerFooter.differentOddEven }),
+          }),
+        );
     }
     if (sheet.isProtected) {
       checkExcelize(
@@ -334,7 +589,10 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     const endCol = rule.range.col + (rule.range.colCount || info.colCount) - 1;
     const ref = `${intToColumnName(rule.range.col)}${rule.range.row + 1}:${intToColumnName(endCol)}${endRow + 1}`;
     const option = conditionalFormatOption(file, rule);
-    if (option) checkExcelize(file.SetConditionalFormat(name, ref, [option]));
+    if (option) {
+      const { error } = file.SetConditionalFormat(name, ref, [option]);
+      if (error) throw new Error(`Failed to export ${rule.type} conditional format: ${error}`);
+    }
     grow(rule.range.sheetId, endRow, endCol);
   }
   for (const drawing of Object.values(model.drawings ?? {})) {
@@ -374,11 +632,26 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
           Values: `${quoted}!$${first}$${row}:$${last}$${row}`,
         };
       });
+      const chartOptions = drawing.chartOptions ?? {};
+      const axisTitle = (text?: string) => (text ? { Paragraph: [{ Text: text }] } : undefined);
       checkExcelize(
         file.AddChart(name, cell, {
           Type: api[type],
           Series: series,
           Title: { Paragraph: [{ Text: drawing.title }] },
+          Legend:
+            chartOptions.showLegend === false
+              ? undefined
+              : { Position: chartOptions.legendPosition ?? 'bottom' },
+          XAxis: {
+            None: chartOptions.showXAxis === false,
+            Title: axisTitle(chartOptions.xAxisTitle),
+          },
+          YAxis: {
+            None: chartOptions.showYAxis === false,
+            Title: axisTitle(chartOptions.yAxisTitle),
+          },
+          PlotArea: { ShowVal: chartOptions.showDataLabels ?? false },
           Dimension: { Width: Math.round(drawing.width), Height: Math.round(drawing.height) },
           Format: { OffsetX: format.OffsetX, OffsetY: format.OffsetY },
         }),
@@ -407,6 +680,31 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
       }),
     );
   }
+  for (const sheet of sheets) {
+    const pageSetup = sheet.pageSetup;
+    if (pageSetup?.printArea) {
+      checkExcelize(
+        file.SetDefinedName({
+          Name: '_xlnm.Print_Area',
+          Scope: sheet.name,
+          RefersTo: convertToReference(pageSetup.printArea, 'absolute', (id) => names[id] ?? ''),
+        }),
+      );
+    }
+    if (pageSetup?.repeatRows) {
+      const { start, end } = pageSetup.repeatRows;
+      const quoted = /^[A-Za-z_][A-Za-z0-9_]*$/.test(sheet.name)
+        ? sheet.name
+        : `'${sheet.name.replace(/'/g, "''")}'`;
+      checkExcelize(
+        file.SetDefinedName({
+          Name: '_xlnm.Print_Titles',
+          Scope: sheet.name,
+          RefersTo: `${quoted}!$${start + 1}:$${end + 1}`,
+        }),
+      );
+    }
+  }
   return file;
 }
 
@@ -423,17 +721,89 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
     data,
     Object.entries(model.autoFilter ?? {}).flatMap(([sheetId, item]) => {
       const sheetName = model.workbook[sheetId]?.name;
-      return sheetName && item ? [{ sheetName, item, criteria: getFilterCriteria(item) }] : [];
+      const tableOwnsFilter = Object.values(model.tables ?? {}).some(
+        (table) =>
+          table.range.sheetId === sheetId &&
+          table.range.row === item?.range.row &&
+          table.range.col === item?.range.col &&
+          table.range.rowCount - Number(table.totalRow) === item?.range.rowCount &&
+          table.range.colCount === item?.range.colCount,
+      );
+      return sheetName && item && !tableOwnsFilter
+        ? [{ sheetName, item, criteria: getFilterCriteria(item) }]
+        : [];
     }),
   );
-  return injectProtectionPasswords(
+  const withTableTotals = injectTableTotals(
     withFilters,
+    Object.values(model.tables ?? {}).map(({ name, totalRow, columns, filters }) => ({
+      name,
+      totalRow,
+      columns,
+      filters,
+    })),
+  );
+  const withConditionalFormatAttributes = injectConditionalFormatAttributes(
+    withTableTotals,
+    Object.values(model.conditionalFormats ?? {}).flatMap((rule) => {
+      if (rule.type !== 'aboveAverage') return [];
+      const sheetName = model.workbook[rule.range.sheetId]?.name;
+      if (!sheetName) return [];
+      const endRow =
+        rule.range.row + (rule.range.rowCount || model.workbook[rule.range.sheetId].rowCount) - 1;
+      const endCol =
+        rule.range.col + (rule.range.colCount || model.workbook[rule.range.sheetId].colCount) - 1;
+      return [
+        {
+          sheetName,
+          reference: `${intToColumnName(rule.range.col)}${rule.range.row + 1}:${intToColumnName(endCol)}${endRow + 1}`,
+          ...(rule.equal ? { equal: true } : {}),
+          ...(rule.stdDev ? { stdDev: rule.stdDev } : {}),
+        },
+      ];
+    }),
+  );
+  const withSheetProtection = injectProtectionPasswords(
+    withConditionalFormatAttributes,
     Object.values(model.workbook).flatMap((sheet) =>
       sheet.isProtected && sheet.protectionHash
         ? [{ sheetName: sheet.name, hash: sheet.protectionHash }]
         : [],
     ),
   );
+  const withOutlineState = injectOutlineState(
+    withSheetProtection,
+    Object.values(model.workbook).map((sheet) => ({
+      sheetName: sheet.name,
+      collapsedRows: Object.entries(model.customHeight).flatMap(([key, size]) => {
+        const { sheetId, rowOrCol } = widthOrHeightKeyToData(key);
+        return sheetId === sheet.sheetId
+          ? (size.outlineGroups ?? [])
+              .filter((group) => group.start === rowOrCol && group.collapsed)
+              .map(() => rowOrCol + 1)
+          : [];
+      }),
+      collapsedCols: Object.entries(model.customWidth).flatMap(([key, size]) => {
+        const { sheetId, rowOrCol } = widthOrHeightKeyToData(key);
+        return sheetId === sheet.sheetId
+          ? (size.outlineGroups ?? [])
+              .filter((group) => group.start === rowOrCol && group.collapsed)
+              .map(() => rowOrCol + 1)
+          : [];
+      }),
+    })),
+  );
+  const exportedCharts = Object.values(model.drawings ?? {}).filter(
+    (drawing) =>
+      drawing.type === 'chart' &&
+      drawing.chartRange &&
+      CHART_TYPES[drawing.chartType ?? 'line'] !== undefined,
+  );
+  const withChartOptions = injectChartOptions(
+    withOutlineState,
+    exportedCharts.map((drawing) => drawing.chartOptions),
+  );
+  return injectWorkbookProtection(withChartOptions, model.workbookProtection);
 }
 
 function convertWorkbookContentType(data: Uint8Array, contentType: string): Uint8Array {

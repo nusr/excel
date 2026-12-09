@@ -27,6 +27,56 @@ export type ModernProtectionHash = {
 };
 
 const MODERN_SEPARATOR = '$';
+const UNSUPPORTED_PROTECTION_PREFIX = '!unsupported!';
+const PROTECTION_HASH_ATTRIBUTES = [
+  'algorithmName',
+  'hashValue',
+  'saltValue',
+  'spinCount',
+] as const;
+
+export type UnsupportedProtectionHash = Partial<
+  Record<(typeof PROTECTION_HASH_ATTRIBUTES)[number], string>
+> & {
+  algorithmName: string;
+  hashValue: string;
+};
+
+/** Keeps hashes that this runtime cannot verify opaque, but intact across XLSX round trips. */
+export function encodeUnsupportedProtectionHash(hash: UnsupportedProtectionHash): string {
+  return UNSUPPORTED_PROTECTION_PREFIX + encodeURIComponent(JSON.stringify(hash));
+}
+
+export function isUnsupportedProtectionHash(value: string): boolean {
+  return value.startsWith(UNSUPPORTED_PROTECTION_PREFIX);
+}
+
+export function decodeUnsupportedProtectionHash(
+  value: string,
+): UnsupportedProtectionHash | undefined {
+  if (!isUnsupportedProtectionHash(value)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(
+      decodeURIComponent(value.slice(UNSUPPORTED_PROTECTION_PREFIX.length)),
+    );
+    if (!parsed || typeof parsed !== 'object') return undefined;
+    const attributes = parsed as Record<string, unknown>;
+    if (typeof attributes.algorithmName !== 'string' || typeof attributes.hashValue !== 'string') {
+      return undefined;
+    }
+    const result: UnsupportedProtectionHash = {
+      algorithmName: attributes.algorithmName,
+      hashValue: attributes.hashValue,
+    };
+    for (const name of PROTECTION_HASH_ATTRIBUTES) {
+      if (name in result || typeof attributes[name] !== 'string') continue;
+      result[name] = attributes[name];
+    }
+    return result;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * A modern hash is kept in `WorksheetType.protectionHash` as `ALG$spin$salt$hash` (base64
@@ -99,6 +149,7 @@ export async function modernPasswordHash(
 
 /** Checks a password against a stored legacy or modern protection hash. */
 export async function verifyProtectionPassword(stored: string, password: string): Promise<boolean> {
+  if (isUnsupportedProtectionHash(stored)) return false;
   const modern = decodeModernProtectionHash(stored);
   if (!modern) return legacyPasswordHash(password) === stored;
   const actual = await modernPasswordHash(

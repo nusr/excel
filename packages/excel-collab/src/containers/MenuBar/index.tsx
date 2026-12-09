@@ -5,7 +5,11 @@ import {
   EXPORT_EXTENSIONS,
   IMPORT_ACCEPT,
   type ExportExtension,
+  exportPDF,
 } from '../Excel';
+import { PageSetupDialog } from '../Excel/PageSetupDialog';
+import { PrintPreviewDialog } from '../Excel/PrintPreviewDialog';
+import { WorkbookProtectionDialog } from '../Excel/WorkbookProtectionDialog';
 import styles from './index.module.css';
 import { Theme } from './Theme';
 import i18n from '../../i18n';
@@ -31,12 +35,25 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
     const { toast: queue } = useEditorStores();
     const rootRef = useEditorRoot<HTMLDivElement>();
     const [visible, setVisible] = useState(false);
+    const [pageSetupOpen, setPageSetupOpen] = useState(false);
+    const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+    const [workbookProtectionOpen, setWorkbookProtectionOpen] = useState(false);
+    const [workbookProtected, setWorkbookProtected] = useState(
+      controller.isWorkbookStructureProtected(),
+    );
     const importVersion = useRef(0);
     const importInput = useRef<HTMLInputElement>(null);
     useEffect(
       () => () => {
         importVersion.current++;
       },
+      [controller],
+    );
+    useEffect(
+      () =>
+        controller.on('renderChange', () =>
+          setWorkbookProtected(controller.isWorkbookStructureProtected()),
+        ),
       [controller],
     );
     const handleExportExcel = useCallback(
@@ -53,6 +70,17 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
       },
       [controller, queue],
     );
+    const handleExportPDF = useCallback(async () => {
+      try {
+        await exportPDF(`excel_${Date.now()}`, controller);
+      } catch (error) {
+        queue.add({
+          title: i18n.t('export-failed', {
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        });
+      }
+    }, [controller, queue]);
     const handleImportExcel = useCallback(
       async (files: FileList | null) => {
         const file = files?.[0];
@@ -120,6 +148,27 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
               >
                 {i18n.t('import', { format: 'File' })}
               </MenuItem>
+              <MenuItem
+                data-testid="menubar-page-setup"
+                onPress={() => setPageSetupOpen(true)}
+                textValue={i18n.t('page-setup')}
+              >
+                {i18n.t('page-setup')}
+              </MenuItem>
+              <MenuItem
+                data-testid="menubar-print-preview"
+                onPress={() => setPrintPreviewOpen(true)}
+                textValue={i18n.t('page-print-preview')}
+              >
+                {i18n.t('page-print-preview')}
+              </MenuItem>
+              <MenuItem
+                data-testid="menubar-workbook-protection"
+                onPress={() => setWorkbookProtectionOpen(true)}
+                textValue={i18n.t(workbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
+              >
+                {i18n.t(workbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
+              </MenuItem>
               <SubmenuTrigger data-testid="menubar-export-more">
                 <MenuItem textValue={i18n.t('export', { format: '...' })}>
                   {' '}
@@ -136,6 +185,13 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
                       {ext.toUpperCase()}
                     </MenuItem>
                   ))}
+                  <MenuItem
+                    data-testid="menubar-export-more-pdf"
+                    onPress={handleExportPDF}
+                    textValue={i18n.t('export', { format: 'PDF' })}
+                  >
+                    {i18n.t('export', { format: 'PDF' })}
+                  </MenuItem>
 
                   <MenuItem
                     data-testid="menubar-export-json"
@@ -163,6 +219,21 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
         <User />
         <I18N />
         <Theme />
+        <PageSetupDialog
+          controller={controller}
+          isOpen={pageSetupOpen}
+          onOpenChange={setPageSetupOpen}
+        />
+        <PrintPreviewDialog
+          controller={controller}
+          isOpen={printPreviewOpen}
+          onOpenChange={setPrintPreviewOpen}
+        />
+        <WorkbookProtectionDialog
+          controller={controller}
+          isOpen={workbookProtectionOpen}
+          onOpenChange={setWorkbookProtectionOpen}
+        />
       </div>
     );
   },

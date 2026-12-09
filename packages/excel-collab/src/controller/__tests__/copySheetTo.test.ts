@@ -1,5 +1,6 @@
 import { initHeadlessController } from '../headless';
 import type { IController, IRange } from '../../types';
+import { WORKBOOK_THEMES } from '../../util';
 
 function cell(controller: IController, row: number, col: number, sheetId?: string): IRange {
   return {
@@ -17,6 +18,13 @@ describe('copySheetTo', () => {
     const sourceSheet = source.addSheet();
     if (!sourceSheet) throw new Error('Expected the source sheet to be created');
     source.setCell([[5]], [[{ isBold: true }]], cell(source, 0, 0, sourceSheet.sheetId));
+    source.setWorkbookTheme(WORKBOOK_THEMES[1]);
+    source.setNamedStyle({
+      name: 'Source Accent',
+      style: { fillColor: 'theme:accent1', fontColor: '#FFFFFF' },
+    });
+    source.setCellValue('themed', cell(source, 1, 0, sourceSheet.sheetId));
+    source.applyNamedStyle('Source Accent', cell(source, 1, 0, sourceSheet.sheetId));
     source.setCellValue('=Sheet1!A1+1', cell(source, 0, 1, sourceSheet.sheetId));
     source.addMergeCell({
       ...cell(source, 2, 0, sourceSheet.sheetId),
@@ -32,6 +40,7 @@ describe('copySheetTo', () => {
     const target = initHeadlessController();
     const existing = target.addSheet();
     if (!existing) throw new Error('Expected the target sheet to be created');
+    target.setWorkbookTheme(WORKBOOK_THEMES[2]);
     target.setCellValue('keep', cell(target, 4, 4, existing.sheetId));
 
     const copied = source.copySheetTo(target, sourceSheet.sheetId);
@@ -41,6 +50,12 @@ describe('copySheetTo', () => {
       isBold: true,
     });
     expect(target.getCell(cell(target, 0, 1, copied!.sheetId))?.formula).toBe("='Sheet1 (2)'!A1+1");
+    const copiedStyledCell = target.getCell(cell(target, 1, 0, copied!.sheetId));
+    expect(copiedStyledCell?.styleName).toBe('Source Accent (Sheet1)');
+    expect(
+      target.getNamedStyles().find((style) => style.name === copiedStyledCell?.styleName)?.style
+        .fillColor,
+    ).toBe(WORKBOOK_THEMES[1].colors.accent1);
     expect(target.getCell(cell(target, 4, 4, existing.sheetId))?.value).toBe('keep');
     expect(
       target

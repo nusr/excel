@@ -153,6 +153,28 @@ const radarOptions = {
   },
 };
 const radarPlugins = [Filler];
+const dataLabelPlugin: Plugin<ChartType> = {
+  id: 'excel-data-labels',
+  afterDatasetsDraw(chart) {
+    const context = chart.ctx;
+    context.save();
+    context.fillStyle = '#333333';
+    context.font = '12px sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'bottom';
+    chart.data.datasets.forEach((dataset, datasetIndex) => {
+      chart.getDatasetMeta(datasetIndex).data.forEach((element, index) => {
+        const raw = dataset.data[index];
+        const value = raw && typeof raw === 'object' && 'y' in raw ? raw.y : raw;
+        if (value === null || value === undefined) return;
+        const position = element.tooltipPosition(true);
+        if (typeof position.x !== 'number' || typeof position.y !== 'number') return;
+        context.fillText(String(value), position.x, position.y - 6);
+      });
+    });
+    context.restore();
+  },
+};
 
 const CHART_COLORS = [
   '#4E79A7',
@@ -173,20 +195,36 @@ function getColor(index: number): string {
 }
 
 const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
-  const { chartType, width, height, labels, datasets, uuid, title } = props;
+  const { chartType, width, height, labels, datasets, uuid, title, chartOptions = {} } = props;
+  const isArea = chartType === 'area' || chartType === 'stackedArea';
+  const isStacked = chartType === 'stackedBar' || chartType === 'stackedArea';
   const commonData = {
     labels,
     datasets: datasets.map((v, i) => ({
       ...v,
       backgroundColor: getColor(i),
       borderColor: getColor(i),
+      ...(isArea ? { fill: true } : {}),
+      ...(isStacked ? { stack: 'stacked' } : {}),
     })),
   };
+  const plugins = [
+    ...(chartType === 'radar' ? radarPlugins : []),
+    ...(chartOptions.showDataLabels ? [dataLabelPlugin] : []),
+  ];
+  const isCartesian =
+    chartType === 'line' ||
+    chartType === 'bar' ||
+    chartType === 'scatter' ||
+    chartType === 'area' ||
+    chartType === 'stackedBar' ||
+    chartType === 'stackedArea';
   const extra = {
     width,
     height,
     redraw: false,
     uuid,
+    plugins,
     options: {
       plugins: {
         title: {
@@ -202,16 +240,38 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
           },
         },
         legend: {
-          display: true,
-          position: 'bottom' as const,
+          display: chartOptions.showLegend !== false,
+          position: chartOptions.legendPosition ?? ('bottom' as const),
         },
       },
+      ...(isCartesian
+        ? {
+            scales: {
+              x: {
+                display: chartOptions.showXAxis !== false,
+                stacked: isStacked,
+                title: {
+                  display: Boolean(chartOptions.xAxisTitle),
+                  text: chartOptions.xAxisTitle,
+                },
+              },
+              y: {
+                display: chartOptions.showYAxis !== false,
+                stacked: isStacked,
+                title: {
+                  display: Boolean(chartOptions.yAxisTitle),
+                  text: chartOptions.yAxisTitle,
+                },
+              },
+            },
+          }
+        : {}),
     },
   };
   let node: React.ReactNode = undefined;
-  if (chartType === 'line') {
+  if (chartType === 'line' || chartType === 'area' || chartType === 'stackedArea') {
     node = <Line {...extra} data={commonData} />;
-  } else if (chartType === 'bar') {
+  } else if (chartType === 'bar' || chartType === 'stackedBar') {
     node = <Bar {...extra} data={commonData} />;
   } else if (chartType === 'pie') {
     const data = {
@@ -239,7 +299,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
         };
       }),
     };
-    node = <Radar {...extra} options={radarOptions} plugins={radarPlugins} data={data} />;
+    node = <Radar {...extra} options={{ ...extra.options, ...radarOptions }} data={data} />;
   } else if (chartType === 'scatter') {
     const data = {
       datasets: datasets.map((v, i) => {

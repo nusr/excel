@@ -42,6 +42,8 @@ import {
   buildFillSeries,
   buildSeriesValues,
   buildTrendValues,
+  applyFlashFillPattern,
+  inferFlashFillPattern,
   containRange,
   splitCell,
   buildFindPattern,
@@ -173,6 +175,7 @@ export class Worksheet implements IWorksheet {
       root.get('workbook'),
       root.get('worksheets'),
       root.get('definedNames'),
+      root.get('tables'),
       root.anchors,
       root.formulas,
     ]);
@@ -358,8 +361,17 @@ export class Worksheet implements IWorksheet {
     }
   }
   getCell(range: IRange): ModelCellType | undefined {
-    if (!this.getCellModel(range)) return undefined;
-    return this.model.getRoot().cellJSON(this.cellKey(range));
+    const cell = this.getCellModel(range);
+    const cellJSON = cell?.toJSON();
+    if (cellJSON?.formula || (cellJSON?.value !== '' && cellJSON?.value !== undefined)) {
+      return cellJSON;
+    }
+    const sheetId = range.sheetId || this.model.getCurrentSheetId();
+    const spill = this.model.getRoot().snapshot().worksheets[
+      `${sheetId}_${range.row}_${range.col}`
+    ];
+    if (spill?.spillAnchor) return spill;
+    return cellJSON;
   }
   deleteCell(range: IRange) {
     const id = range.sheetId || this.model.getCurrentSheetId();
@@ -774,6 +786,90 @@ export class Worksheet implements IWorksheet {
       }
     }
   }
+  flashFill(range: IRange): number {
+    const sheetId = range.sheetId || this.model.getCurrentSheetId();
+    const info = this.model.getSheetInfo(sheetId);
+    if (
+      !info ||
+      range.row < 0 ||
+      range.col < 0 ||
+      range.colCount !== 1 ||
+      range.rowCount < 3 ||
+      range.col >= info.colCount
+    ) {
+      return 0;
+    }
+
+    const endRow = Math.min(range.row + range.rowCount, info.rowCount);
+    if (endRow - range.row < 3) return 0;
+    const cellAt = (row: number, col: number) =>
+      this.getCell({ sheetId, row, col, rowCount: 1, colCount: 1 });
+    const textOf = (value: ModelCellType['value'] | undefined): string | undefined => {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        return value === '' ? undefined : String(value);
+      }
+      return undefined;
+    };
+    const blankRows: number[] = [];
+    for (let row = range.row; row < endRow; row++) {
+      const target = cellAt(row, range.col);
+      if (!target?.formula && (target?.value === undefined || target.value === ''))
+        blankRows.push(row);
+    }
+    if (blankRows.length === 0) return 0;
+
+    const candidates: Array<Array<{ row: number; value: string }>> = [];
+    for (const sourceCol of [range.col - 1, range.col + 1]) {
+      if (sourceCol < 0 || sourceCol >= info.colCount) continue;
+      const inputs: string[] = [];
+      const outputs: string[] = [];
+      const destinationRows: number[] = [];
+      const destinationInputs: string[] = [];
+
+      for (let row = range.row; row < endRow; row++) {
+        const source = textOf(cellAt(row, sourceCol)?.value);
+        if (source === undefined) continue;
+        const target = cellAt(row, range.col);
+        if (target?.formula) continue;
+        const output = textOf(target?.value);
+        if (output === undefined) {
+          destinationRows.push(row);
+          destinationInputs.push(source);
+        } else {
+          inputs.push(source);
+          outputs.push(output);
+        }
+      }
+
+      const pattern = inferFlashFillPattern(inputs, outputs);
+      if (!pattern || destinationRows.length === 0) continue;
+      const predictions: Array<{ row: number; value: string }> = [];
+      let valid = true;
+      for (let index = 0; index < destinationInputs.length; index++) {
+        const value = applyFlashFillPattern(destinationInputs[index], pattern);
+        if (value === undefined) {
+          valid = false;
+          break;
+        }
+        predictions.push({ row: destinationRows[index], value });
+      }
+      if (valid) candidates.push(predictions);
+    }
+
+    if (candidates.length === 0) return 0;
+    const uniqueCandidates = new Map(
+      candidates.map((candidate) => [JSON.stringify(candidate), candidate]),
+    );
+    if (uniqueCandidates.size !== 1) return 0;
+
+    const writes = [...uniqueCandidates.values()][0];
+    for (const { row, value } of writes) {
+      const target = { sheetId, row, col: range.col, rowCount: 1, colCount: 1 };
+      const { formula: _formula, ...cell } = cellAt(row, range.col) ?? { value: '' };
+      this.setCellModel(target, { ...cell, value });
+    }
+    return writes.length;
+  }
   fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void {
     const sheetId = range.sheetId || this.model.getCurrentSheetId();
     const info = this.model.getSheetInfo(sheetId);
@@ -961,6 +1057,7 @@ export class Worksheet implements IWorksheet {
     const result: WorksheetData = [];
     const currentSheetId = this.model.getCurrentSheetId();
     for (const cell of sheetData) {
+      if (cell.spillAnchor) continue;
       const sheet = this.model.getSheetInfo(cell.sheetId || currentSheetId);
       if (
         isEmpty(cell) ||
@@ -974,8 +1071,11 @@ export class Worksheet implements IWorksheet {
       ) {
         continue;
       }
+      const persistentCell = { ...cell };
+      delete persistentCell.spillValues;
+      delete persistentCell.spillAnchor;
       const temp: ModelCellValue = {
-        ...cell,
+        ...persistentCell,
         sheetId: cell.sheetId || currentSheetId,
         value: convertStringToResultType(cell.value ?? ''),
       };
@@ -1053,15 +1153,18 @@ export class Worksheet implements IWorksheet {
       }
       const oldValue = old.get('value');
       const oldFormula = old.get('formula');
+      const oldSpillValues = old.get('spillValues');
       if (oldFormula && item.newValue === TEXT_FLAG && oldFormula !== oldValue) {
         check = true;
         old.set('value', oldFormula);
         old.set('formula', '');
         input.value = oldFormula;
         input.formula = '';
-      } else if (oldValue !== item.newValue) {
+      } else if (oldValue !== item.newValue || !deepEqual(oldSpillValues, item.spillValues)) {
         check = true;
-        this.model.getRoot().setComputedValue(this.cellKey(range!), item.newValue);
+        this.model
+          .getRoot()
+          .setComputedValue(this.cellKey(range!), item.newValue, item.spillValues);
         input.value = item.newValue;
       }
     }
@@ -1109,6 +1212,7 @@ export class Worksheet implements IWorksheet {
       definedNames,
       currentSheetId,
       workbook: this.model.getSheetList(),
+      tables: this.model.getTables(),
     };
     const expected: RequestFormulas = { ...data, worksheets: formulaCells };
     let answered = false;

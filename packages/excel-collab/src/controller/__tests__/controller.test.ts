@@ -496,6 +496,7 @@ describe('controller.test.ts', () => {
           },
         },
         autoFilter: {},
+        tables: {},
         conditionalFormats: {},
       };
       expect(controller.toJSON()).toEqual(result);

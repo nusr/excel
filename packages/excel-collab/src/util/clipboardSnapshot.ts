@@ -150,6 +150,14 @@ function parseRule(value: unknown, rows: number, cols: number) {
     colCount: Math.min(range.colCount as number, cols - (range.col as number)),
   };
   const stopIfTrue = rule.stopIfTrue === true ? { stopIfTrue: true } : {};
+  const cleanStyle = (value: unknown) => {
+    if (!value || typeof value !== 'object') return undefined;
+    const style: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof item === 'boolean' || typeof item === 'number' || isText(item)) style[key] = item;
+    }
+    return style;
+  };
   if (rule.type === 'dataBar' && isColor(rule.color)) {
     return { type: 'dataBar' as const, color: rule.color, range: box, ...stopIfTrue };
   }
@@ -173,20 +181,84 @@ function parseRule(value: unknown, rows: number, cols: number) {
     VALIDATION_OPERATORS.has(rule.operator as string) &&
     isText(rule.value1) &&
     (rule.value2 === undefined || isText(rule.value2)) &&
-    rule.style &&
-    typeof rule.style === 'object'
+    cleanStyle(rule.style)
   ) {
-    // Only plain style fields; anything else in an untrusted rule is dropped.
-    const style: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(rule.style as Record<string, unknown>)) {
-      if (typeof item === 'boolean' || typeof item === 'number' || isText(item)) style[key] = item;
-    }
     return {
       type: 'cellValue' as const,
       operator: rule.operator as Extract<ConditionalFormatRule, { operator: unknown }>['operator'],
       value1: rule.value1,
       ...(rule.value2 === undefined ? {} : { value2: rule.value2 as string }),
-      style,
+      style: cleanStyle(rule.style)!,
+      range: box,
+      ...stopIfTrue,
+    };
+  }
+  if (
+    (rule.type === 'top10' || rule.type === 'aboveAverage' || rule.type === 'duplicateValues') &&
+    cleanStyle(rule.style)
+  ) {
+    if (
+      rule.type === 'top10' &&
+      typeof rule.rank === 'number' &&
+      Number.isInteger(rule.rank) &&
+      rule.rank >= 1 &&
+      rule.rank <= 1000 &&
+      (rule.percent === undefined || typeof rule.percent === 'boolean') &&
+      (rule.bottom === undefined || typeof rule.bottom === 'boolean')
+    ) {
+      return {
+        type: 'top10',
+        rank: rule.rank,
+        ...(rule.percent ? { percent: true } : {}),
+        ...(rule.bottom ? { bottom: true } : {}),
+        style: cleanStyle(rule.style)!,
+        range: box,
+        ...stopIfTrue,
+      };
+    }
+    if (
+      rule.type === 'aboveAverage' &&
+      (rule.stdDev === undefined ||
+        (typeof rule.stdDev === 'number' &&
+          Number.isInteger(rule.stdDev) &&
+          rule.stdDev >= 1 &&
+          rule.stdDev <= 3))
+    ) {
+      return {
+        type: 'aboveAverage',
+        ...(rule.below ? { below: true } : {}),
+        ...(rule.equal ? { equal: true } : {}),
+        ...(rule.stdDev ? { stdDev: rule.stdDev } : {}),
+        style: cleanStyle(rule.style)!,
+        range: box,
+        ...stopIfTrue,
+      };
+    }
+    if (rule.type === 'duplicateValues') {
+      return {
+        type: 'duplicateValues',
+        ...(rule.unique ? { unique: true } : {}),
+        style: cleanStyle(rule.style)!,
+        range: box,
+        ...stopIfTrue,
+      };
+    }
+  }
+  if (rule.type === 'expression' && isText(rule.formula) && rule.formula.length <= MAX_TEXT) {
+    const style = cleanStyle(rule.style);
+    if (!style || !rule.formula.trim()) return undefined;
+    return { type: 'expression', formula: rule.formula, style, range: box, ...stopIfTrue };
+  }
+  if (
+    rule.type === 'iconSet' &&
+    typeof rule.iconSet === 'string' &&
+    ['3Arrows', '3TrafficLights1', '3Symbols', '4Arrows', '5Arrows'].includes(rule.iconSet)
+  ) {
+    return {
+      type: 'iconSet',
+      iconSet: rule.iconSet,
+      ...(rule.reverse ? { reverse: true } : {}),
+      ...(rule.showValue === false ? { showValue: false } : {}),
       range: box,
       ...stopIfTrue,
     };

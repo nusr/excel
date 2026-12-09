@@ -13,7 +13,7 @@ import {
   ERROR_SET,
 } from '../util';
 import { TokenType } from '../types';
-import { getCustomError } from './functions';
+import { getScannerError } from './errors';
 
 const emptyData = '';
 
@@ -24,10 +24,17 @@ export interface SheetReference {
   end: number;
 }
 
+export interface StructuredReferenceSpan {
+  value: string;
+  start: number;
+  end: number;
+}
+
 export class Scanner {
   private readonly list: string[];
   private readonly offsets: number[];
   readonly sheetReferences: SheetReference[] = [];
+  readonly structuredReferences: StructuredReferenceSpan[] = [];
   private current = 0;
   private start = 0;
   private readonly tokens: Token[] = [];
@@ -100,7 +107,7 @@ export class Scanner {
         break;
       }
     }
-    if (!closed) throw getCustomError('#VALUE!');
+    if (!closed) throw getScannerError('#VALUE!');
     if (end === "'" && this.match('!')) {
       this.addSheetName(text);
       return;
@@ -123,10 +130,10 @@ export class Scanner {
       if (isDigit(this.peek())) {
         this.getDigits();
       } else {
-        throw getCustomError('#VALUE!');
+        throw getScannerError('#VALUE!');
       }
       if (this.peek() !== ']') {
-        throw getCustomError('#VALUE!');
+        throw getScannerError('#VALUE!');
       } else {
         this.next();
       }
@@ -141,7 +148,7 @@ export class Scanner {
     }
     if (this.match('E') || this.match('e')) {
       if (!this.match('+')) this.match('-');
-      if (!isDigit(this.peek())) throw getCustomError('#VALUE!');
+      if (!isDigit(this.peek())) throw getScannerError('#VALUE!');
       this.getDigits();
     }
     this.addToken(TokenType.NUMBER);
@@ -182,7 +189,7 @@ export class Scanner {
     } else if (DEFINED_NAME_REG_EXP.test(t)) {
       type = TokenType.DEFINED_NAME;
     } else {
-      throw getCustomError('#NAME?');
+      throw getScannerError('#NAME?');
     }
 
     this.tokens.push(new Token(type, text));
@@ -238,7 +245,7 @@ export class Scanner {
       case '#': {
         const remaining = this.list.slice(this.start).join('').toUpperCase();
         const error = [...ERROR_SET].find((value) => remaining.startsWith(value));
-        if (!error) throw getCustomError('#NAME?');
+        if (!error) throw getScannerError('#NAME?');
         this.current = this.start + error.length;
         this.tokens.push(
           new Token(error === '#REF!' ? TokenType.ERROR_REF : TokenType.ERROR, error),
@@ -315,6 +322,9 @@ export class Scanner {
       case '}':
         this.addToken(TokenType.RIGHT_BRACE);
         break;
+      case '[':
+        if (!this.structuredReference()) throw getScannerError('#VALUE!');
+        break;
       case ' ':
         // while (!this.isAtEnd() && this.peek() === ' ') {
         // this.next();
@@ -326,13 +336,55 @@ export class Scanner {
       case '\n':
         break;
       default:
-        if (isDigit(c) || (c === '.' && isDigit(this.peek()))) {
+        if ((c === '@' || isAlpha(c) || c === '_' || c === '\\') && this.structuredReference()) {
+          break;
+        } else if (isDigit(c) || (c === '.' && isDigit(this.peek()))) {
           this.number();
         } else {
           this.addIdentifier();
         }
         break;
     }
+  }
+  private structuredReference(): boolean {
+    let cursor = this.list[this.start] === '[' ? this.start : this.current;
+    if (this.list[this.start] !== '@' && this.list[this.start] !== '[') {
+      while (cursor < this.list.length && /[A-Za-z0-9_.\\]/.test(this.list[cursor])) {
+        cursor++;
+      }
+    }
+    if (this.list[cursor] !== '[') return false;
+
+    let depth = 0;
+    for (; cursor < this.list.length; cursor++) {
+      if (this.list[cursor] === '[') {
+        depth++;
+      } else if (this.list[cursor] === ']') {
+        let runEnd = cursor;
+        while (this.list[runEnd] === ']') runEnd++;
+        const runLength = runEnd - cursor;
+        const next = this.list[runEnd];
+        if (runLength % 2 === 0 && next && !/[,):+\-*/^&%=<>!;{}\s]/.test(next)) {
+          cursor = runEnd - 1;
+          continue;
+        }
+        let closeCount = Math.min(depth, runLength);
+        while ((runLength - closeCount) % 2 !== 0) closeCount--;
+        depth -= closeCount;
+        cursor = runEnd - 1;
+        if (depth === 0) {
+          this.current = runEnd;
+          this.addToken(TokenType.STRUCTURED_REFERENCE);
+          this.structuredReferences.push({
+            value: this.list.slice(this.start, this.current).join(''),
+            start: this.offsets[this.start],
+            end: this.offsets[this.current],
+          });
+          return true;
+        }
+      }
+    }
+    throw getScannerError('#VALUE!');
   }
   private anyChar(c: string) {
     const text = '(),;:=<>+-*/^&%"{}!\'';

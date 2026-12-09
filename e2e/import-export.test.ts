@@ -45,6 +45,27 @@ test('CSV and JSON operations do not load Excelize', async ({ page }) => {
   expect(await excelizeRequests(page)).toEqual([]);
 });
 
+test('PDF export downloads a generated PDF without loading Excelize', async ({ page }) => {
+  await page.getByTestId('menubar-excel-trigger').click();
+  await page.getByTestId('menubar-import-input').setInputFiles({
+    name: 'pdf-export.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Label,Value\nRevenue,42'),
+  });
+  await expect(page.getByTestId('formula-editor-trigger')).toHaveText('Label');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('menubar-excel-trigger').click();
+  await page.getByRole('menuitem', { name: /export/i }).hover();
+  const pending = page.waitForEvent('download');
+  await page.getByTestId('menubar-export-more-pdf').click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+  const file = await download.path();
+  if (!file) throw new Error('PDF download did not produce a file');
+  expect((await readFile(file)).subarray(0, 4).toString()).toBe('%PDF');
+  expect(await excelizeRequests(page)).toEqual([]);
+});
+
 for (const transport of ['http-gzip', 'raw-gzip']) {
   test(`Excel import/export loads the runtime and WASM once (${transport})`, async ({ page }) => {
     if (transport === 'raw-gzip') {

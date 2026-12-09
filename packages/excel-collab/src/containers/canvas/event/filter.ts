@@ -9,7 +9,15 @@ export class FilterHandler implements EventHandler {
     }
     const { controller, position } = data;
     const { row, col, marginX, marginY } = position;
-    const filter = controller.getFilter();
+    const table = controller
+      .getTables(controller.getCurrentSheetId())
+      .find(
+        (item) =>
+          row === item.range.row &&
+          col >= item.range.col &&
+          col < item.range.col + item.range.colCount,
+      );
+    const filter = table ? controller.getTableFilter(table.id) : controller.getFilter();
     if (!filter || row !== filter.range.row) {
       return false;
     }
@@ -28,6 +36,7 @@ export class FilterHandler implements EventHandler {
           col,
           x: event.clientX,
           y: event.clientY,
+          ...(table ? { tableId: table.id } : {}),
         };
         return result;
       }

@@ -1,0 +1,16 @@
+.react-aria-Modal:has(.excel-print-preview) {
+  width: min(90vw, 960px);
+  max-width: min(90vw, 960px);
+}
+
+.excel-print-preview {
+  width: min(85vw, 920px);
+  height: min(70vh, 720px);
+}
+
+.excel-print-preview iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}

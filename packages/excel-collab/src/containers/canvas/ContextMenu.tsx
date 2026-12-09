@@ -17,6 +17,7 @@ import { RemoveDuplicatesDialog } from './dialogs/RemoveDuplicatesDialog';
 import { ConditionalFormatDialog } from './dialogs/ConditionalFormatDialog';
 import { CommentDialog } from './dialogs/CommentDialog';
 import { TextToColumnsDialog } from './dialogs/TextToColumnsDialog';
+import { SparklineDialog } from './dialogs/SparklineDialog';
 
 interface Props {
   top: number;
@@ -37,7 +38,7 @@ function computeMenuStyle(top: number, left: number, controller: IController) {
   const rect = controller.getCanvasSize();
   const headerSize = controller.getHeaderSize();
   let clickPosition = ClickPosition.CONTENT;
-  let menuHeight = ITEM_HEIGHT * 18;
+  let menuHeight = ITEM_HEIGHT * 20;
   const y = top - rect.top;
   const x = left - rect.left;
   if (y < headerSize.height && x < headerSize.width) {
@@ -90,7 +91,8 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
     | 'series'
     | 'removeDuplicates'
     | 'conditionalFormat'
-    | 'textToColumns';
+    | 'textToColumns'
+    | 'sparkline';
   const [metaDialog, setMetaDialog] = useState<MetaDialog | null>(null);
   const [metaValue, setMetaValue] = useState('');
   const ref = useClickOutside(!isOpen && !metaDialog, hideContextMenu);
@@ -102,8 +104,28 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
     sheetId: controller.getCurrentSheetId(),
   };
   const activeRange = controller.getActiveRange().range;
+  const selectedRowCount = Math.max(1, activeRange.rowCount);
+  const selectedColCount = Math.max(1, activeRange.colCount);
+  const hasRowOutline = Array.from(
+    { length: selectedRowCount },
+    (_, offset) => controller.getRow(row + offset).outlineGroups?.length,
+  ).some((length) => Number(length) > 0);
+  const hasColOutline = Array.from(
+    { length: selectedColCount },
+    (_, offset) => controller.getCol(col + offset).outlineGroups?.length,
+  ).some((length) => Number(length) > 0);
   const cell = controller.getCell(activeCell);
+  const activeTable = controller
+    .getTables(activeCell.sheetId)
+    .find(
+      (table) =>
+        activeCell.row >= table.range.row &&
+        activeCell.row < table.range.row + table.range.rowCount &&
+        activeCell.col >= table.range.col &&
+        activeCell.col < table.range.col + table.range.colCount,
+    );
   const freeze = controller.getFreeze();
+  const split = controller.getSplit();
   const openMetaDialog = (type: MetaDialog) => {
     if (type === 'hyperlink') setMetaValue(cell?.hyperlink ?? '');
     setMetaDialog(type);
@@ -143,6 +165,16 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
     setIsRow(isRow);
     setValue(isRow ? controller.getRow(row).len : controller.getCol(col).len);
     onOpenChange(true);
+  };
+  const groupOutline = (axis: 'row' | 'col') => {
+    try {
+      if (axis === 'row') controller.groupRows(row, selectedRowCount);
+      else controller.groupCols(col, selectedColCount);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      queue.add({ title: i18n.t('outline-invalid-range') });
+    }
+    hideContextMenu();
   };
   return (
     <Fragment>
@@ -207,13 +239,103 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
           >
             {i18n.t('paste-special')}…
           </MenuItem>
-          {position === ClickPosition.CONTENT && (
+          {position === ClickPosition.CONTENT && activeTable && (
+            <MenuItem
+              data-testid="context-menu-table-total-row"
+              textValue={i18n.t('table-total-row')}
+              onPress={() => {
+                hideContextMenu();
+                if (!controller.setTableTotalRow(activeTable.id, !activeTable.totalRow)) {
+                  queue.add({ title: i18n.t('table-total-row-error') });
+                }
+              }}
+            >
+              {activeTable.totalRow ? '✓ ' : ''}
+              {i18n.t('table-total-row')}
+            </MenuItem>
+          )}
+          {position === ClickPosition.CONTENT &&
+            activeTable?.totalRow &&
+            row === activeTable.range.row + activeTable.range.rowCount - 1 && (
+              <Fragment>
+                {(['sum', 'count', 'average', 'max', 'min'] as const).map((totalFunction) => (
+                  <MenuItem
+                    key={totalFunction}
+                    data-testid={`context-menu-table-total-${totalFunction}`}
+                    textValue={totalFunction.toUpperCase()}
+                    onPress={() => {
+                      hideContextMenu();
+                      controller.setTableTotalFunction(
+                        activeTable.id,
+                        col - activeTable.range.col,
+                        totalFunction,
+                      );
+                    }}
+                  >
+                    {totalFunction.toUpperCase()}
+                  </MenuItem>
+                ))}
+                <MenuItem
+                  data-testid="context-menu-table-total-clear"
+                  textValue={i18n.t('table-total-function-clear')}
+                  onPress={() => {
+                    hideContextMenu();
+                    controller.setTableTotalFunction(
+                      activeTable.id,
+                      col - activeTable.range.col,
+                      undefined,
+                    );
+                  }}
+                >
+                  {i18n.t('table-total-function-clear')}
+                </MenuItem>
+              </Fragment>
+            )}
+          {position === ClickPosition.CONTENT && activeTable && (
+            <MenuItem
+              data-testid="context-menu-convert-to-range"
+              textValue={i18n.t('convert-to-range')}
+              onPress={() => {
+                hideContextMenu();
+                controller.deleteTable(activeTable.id);
+              }}
+            >
+              {i18n.t('convert-to-range')}
+            </MenuItem>
+          )}
+          {position === ClickPosition.CONTENT && !activeTable && (
             <MenuItem
               data-testid="context-menu-series"
               textValue={i18n.t('series')}
               onAction={() => openMetaDialog('series')}
             >
               {i18n.t('series')}…
+            </MenuItem>
+          )}
+          {position === ClickPosition.CONTENT && (
+            <MenuItem
+              data-testid="context-menu-format-as-table"
+              textValue={i18n.t('format-as-table')}
+              onPress={() => {
+                hideContextMenu();
+                if (!controller.createTable(activeRange)) {
+                  queue.add({ title: i18n.t('format-as-table-error') });
+                }
+              }}
+            >
+              {i18n.t('format-as-table')}
+            </MenuItem>
+          )}
+          {position === ClickPosition.CONTENT && (
+            <MenuItem
+              data-testid="context-menu-flash-fill"
+              textValue={i18n.t('flash-fill')}
+              onPress={() => {
+                hideContextMenu();
+                controller.flashFill(activeRange);
+              }}
+            >
+              {i18n.t('flash-fill')}
             </MenuItem>
           )}
           {(position === ClickPosition.COLUMN_HEADER || position === ClickPosition.CONTENT) && (
@@ -316,6 +438,27 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
           )}
           {position === ClickPosition.COLUMN_HEADER && (
             <Fragment>
+              {selectedColCount > 1 && (
+                <MenuItem
+                  data-testid="context-menu-group-columns"
+                  onPress={() => groupOutline('col')}
+                  textValue={i18n.t('group-columns')}
+                >
+                  {i18n.t('group-columns')}
+                </MenuItem>
+              )}
+              {hasColOutline && (
+                <MenuItem
+                  data-testid="context-menu-ungroup-columns"
+                  onPress={() => {
+                    controller.ungroupCols(col, selectedColCount);
+                    hideContextMenu();
+                  }}
+                  textValue={i18n.t('ungroup-columns')}
+                >
+                  {i18n.t('ungroup-columns')}
+                </MenuItem>
+              )}
               <MenuItem
                 data-testid="context-menu-delete-column"
                 onPress={() => {
@@ -359,6 +502,27 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
           )}
           {position === ClickPosition.ROW_HEADER && (
             <Fragment>
+              {selectedRowCount > 1 && (
+                <MenuItem
+                  data-testid="context-menu-group-rows"
+                  onPress={() => groupOutline('row')}
+                  textValue={i18n.t('group-rows')}
+                >
+                  {i18n.t('group-rows')}
+                </MenuItem>
+              )}
+              {hasRowOutline && (
+                <MenuItem
+                  data-testid="context-menu-ungroup-rows"
+                  onPress={() => {
+                    controller.ungroupRows(row, selectedRowCount);
+                    hideContextMenu();
+                  }}
+                  textValue={i18n.t('ungroup-rows')}
+                >
+                  {i18n.t('ungroup-rows')}
+                </MenuItem>
+              )}
               <MenuItem
                 data-testid="context-menu-delete-row"
                 onPress={() => {
@@ -424,6 +588,32 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
               }}
             >
               {i18n.t('freeze-panes')}
+            </MenuItem>
+          )}
+          {split.row || split.col ? (
+            <MenuItem
+              data-testid="context-menu-unsplit"
+              textValue={i18n.t('unsplit-panes')}
+              onPress={() => {
+                hideContextMenu();
+                controller.setSplit(0, 0);
+              }}
+            >
+              {i18n.t('unsplit-panes')}
+            </MenuItem>
+          ) : (
+            <MenuItem
+              data-testid="context-menu-split"
+              textValue={i18n.t('split-panes')}
+              onPress={() => {
+                hideContextMenu();
+                controller.setSplit(
+                  position === ClickPosition.COLUMN_HEADER ? 0 : row,
+                  position === ClickPosition.ROW_HEADER ? 0 : col,
+                );
+              }}
+            >
+              {i18n.t('split-panes')}
             </MenuItem>
           )}
           {position === ClickPosition.CONTENT && (
@@ -497,6 +687,25 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
               >
                 {i18n.t('conditional-formatting')}…
               </MenuItem>
+              <MenuItem
+                data-testid="context-menu-sparkline"
+                textValue={i18n.t(cell?.sparkline ? 'sparkline-edit' : 'sparkline-insert')}
+                onAction={() => openMetaDialog('sparkline')}
+              >
+                {i18n.t(cell?.sparkline ? 'sparkline-edit' : 'sparkline-insert')}…
+              </MenuItem>
+              {cell?.sparkline && (
+                <MenuItem
+                  data-testid="context-menu-remove-sparkline"
+                  textValue={i18n.t('sparkline-remove')}
+                  onPress={() => {
+                    hideContextMenu();
+                    controller.updateCellMeta({ sparkline: undefined }, activeCell);
+                  }}
+                >
+                  {i18n.t('sparkline-remove')}
+                </MenuItem>
+              )}
             </Fragment>
           )}
         </Menu>
@@ -572,6 +781,9 @@ export const ContextMenu: React.FunctionComponent<Props> = memo((props) => {
       )}
       {metaDialog === 'textToColumns' && (
         <TextToColumnsDialog range={activeRange} onClose={closeDialog} />
+      )}
+      {metaDialog === 'sparkline' && (
+        <SparklineDialog target={activeCell} initial={cell?.sparkline} onClose={closeDialog} />
       )}
     </Fragment>
   );

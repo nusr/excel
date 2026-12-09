@@ -3,7 +3,14 @@ import { containRange } from './range';
 import { getWorksheetKey } from './util';
 import { compareWithOperator } from './validation';
 
-export type RangeStats = { min: number; max: number };
+export type RangeStats = {
+  min: number;
+  max: number;
+  values?: number[];
+  average?: number;
+  standardDeviation?: number;
+  counts?: Map<string, number>;
+};
 
 function numeric(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -25,15 +32,38 @@ export function computeRangeStats(
   const endCol = Math.min(range.col + (range.colCount || bounds.colCount), bounds.colCount);
   let min = Infinity;
   let max = -Infinity;
+  let sum = 0;
+  let count = 0;
+  let squareSum = 0;
+  const values: number[] = [];
+  const counts = new Map<string, number>();
   for (let row = range.row; row < endRow; row++) {
     for (let col = range.col; col < endCol; col++) {
-      const n = numeric(getCell(row, col)?.value);
+      const value = getCell(row, col)?.value;
+      if (value !== undefined && value !== null && value !== '') {
+        const key = String(value).toLocaleLowerCase();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const n = numeric(value);
       if (n === undefined) continue;
       if (n < min) min = n;
       if (n > max) max = n;
+      values.push(n);
+      sum += n;
+      squareSum += n * n;
+      count++;
     }
   }
-  return min <= max ? { min, max } : undefined;
+  if (min > max) return undefined;
+  const average = sum / count;
+  return {
+    min,
+    max,
+    values,
+    average,
+    standardDeviation: Math.sqrt(Math.max(0, squareSum / count - average * average)),
+    counts,
+  };
 }
 
 export function statsFromSheetData(
@@ -94,6 +124,11 @@ export type ConditionalDecoration = {
   style: Partial<StyleType>;
   /** 0..1 width ratio of a data bar, with its color. */
   bar?: { ratio: number; color: string };
+  icon?: {
+    iconSet: Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet'];
+    index: number;
+    showValue: boolean;
+  };
 };
 
 /**
@@ -105,6 +140,9 @@ export function resolveConditionalFormat(
   cell: { row: number; col: number; value: unknown },
   statsFor: (rule: ConditionalFormatRule) => RangeStats | undefined,
   resolve: (text: string) => string | number | undefined = (text) => text,
+  expressionMatches: (
+    rule: Extract<ConditionalFormatRule, { type: 'expression' }>,
+  ) => boolean = () => false,
 ): ConditionalDecoration | undefined {
   let result: ConditionalDecoration | undefined;
   for (const rule of rules) {
@@ -119,7 +157,7 @@ export function resolveConditionalFormat(
         result = { ...result, style: { ...result?.style, ...rule.style } };
         matched = true;
       }
-    } else {
+    } else if (rule.type === 'colorScale' || rule.type === 'dataBar' || rule.type === 'iconSet') {
       const n = numeric(cell.value);
       const stats = n === undefined ? undefined : statsFor(rule);
       if (n !== undefined && stats) {
@@ -131,10 +169,66 @@ export function resolveConditionalFormat(
               : mixColors(rule.midColor, rule.maxColor, (ratio - 0.5) * 2)
             : mixColors(rule.minColor, rule.maxColor, ratio);
           result = { ...result, style: { ...result?.style, fillColor } };
-        } else {
+        } else if (rule.type === 'dataBar') {
           result = { style: { ...result?.style }, bar: { ratio, color: rule.color } };
+        } else {
+          const ranks = [...(stats.values ?? [])].sort((a, b) => a - b);
+          const boundaries = rule.iconSet.startsWith('3')
+            ? [1 / 3, 2 / 3]
+            : rule.iconSet.startsWith('4')
+              ? [1 / 4, 2 / 4, 3 / 4]
+              : [1 / 5, 2 / 5, 3 / 5, 4 / 5];
+          let index = boundaries.findIndex(
+            (boundary) => n <= ranks[Math.max(0, Math.ceil(boundary * ranks.length) - 1)],
+          );
+          if (index < 0) index = boundaries.length;
+          if (rule.reverse) index = boundaries.length - index;
+          result = {
+            ...result,
+            style: { ...result?.style },
+            icon: { iconSet: rule.iconSet, index, showValue: rule.showValue !== false },
+          };
         }
         matched = true;
+      }
+    } else {
+      const stats = statsFor(rule);
+      const value = numeric(cell.value);
+      if (rule.type === 'top10' && value !== undefined && stats) {
+        const values = stats.values ?? [];
+        const sorted = [...values].sort((a, b) => (rule.bottom ? a - b : b - a));
+        const rank = Math.max(
+          1,
+          Math.min(
+            sorted.length,
+            Math.floor(rule.percent ? (values.length * rule.rank) / 100 : rule.rank),
+          ),
+        );
+        matched =
+          sorted.length > 0 &&
+          (rule.bottom ? value <= sorted[rank - 1] : value >= sorted[rank - 1]);
+      } else if (rule.type === 'aboveAverage' && value !== undefined && stats) {
+        const boundary =
+          (stats.average ?? 0) +
+          (rule.below ? -1 : 1) * (rule.stdDev ?? 0) * (stats.standardDeviation ?? 0);
+        matched = rule.below
+          ? rule.equal
+            ? value <= boundary
+            : value < boundary
+          : rule.equal
+            ? value >= boundary
+            : value > boundary;
+      } else if (rule.type === 'duplicateValues') {
+        const key = String(cell.value ?? '').toLocaleLowerCase();
+        if (key !== '') {
+          const count = statsFor(rule)?.counts?.get(key) ?? 0;
+          matched = rule.unique ? count === 1 : count > 1;
+        }
+      } else if (rule.type === 'expression') {
+        matched = expressionMatches(rule);
+      }
+      if (matched) {
+        result = { ...result, style: { ...result?.style, ...rule.style } };
       }
     }
     if (matched && rule.stopIfTrue) break;

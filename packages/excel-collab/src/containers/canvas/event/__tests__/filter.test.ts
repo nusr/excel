@@ -95,4 +95,52 @@ describe('filter.test.ts', () => {
     data.position!.row = 0;
     expect(filterHandler.pointerDown(data, event)).toBe(false);
   });
+
+  test('opens a table-specific filter from its header', () => {
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell(
+      [
+        ['Name', 'Role'],
+        ['Ada', 'Engineer'],
+      ],
+      [],
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId },
+    );
+    controller.createTable({ row: 0, col: 0, rowCount: 2, colCount: 2, sheetId });
+    controller.addSheet();
+    const currentSheetId = controller.getCurrentSheetId();
+    controller.setCell(
+      [
+        ['Name', 'Role'],
+        ['Grace', 'Scientist'],
+      ],
+      [],
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId: currentSheetId },
+    );
+    const table = controller.createTable({
+      row: 0,
+      col: 0,
+      rowCount: 2,
+      colCount: 2,
+      sheetId: currentSheetId,
+    })!;
+    const event: any = {
+      stopPropagation: vi.fn(),
+      clientX: 100,
+      clientY: 100,
+    };
+    const data: EventData = {
+      controller,
+      position: { row: 0, col: 1, marginX: 95, marginY: 95 },
+      x: 0,
+      y: 0,
+    };
+
+    expect(filterHandler.pointerDown(data, event)).toMatchObject({
+      type: 'filter',
+      row: 0,
+      col: 1,
+      tableId: table.id,
+    });
+  });
 });

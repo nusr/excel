@@ -57,6 +57,14 @@ export class Workbook implements IWorkbook {
       const item = createSharedSheet(sheet);
       workbook.set(sheet.sheetId, item);
     }
+    const protection = this.model.getRoot().get('workbookProtection');
+    protection.clear();
+    if (json.workbookProtection?.lockStructure !== undefined)
+      protection.set('lockStructure', json.workbookProtection.lockStructure);
+    if (json.workbookProtection?.lockWindows !== undefined)
+      protection.set('lockWindows', json.workbookProtection.lockWindows);
+    if (json.workbookProtection?.protectionHash !== undefined)
+      protection.set('protectionHash', json.workbookProtection.protectionHash);
 
     let newSheetId = this.getSheetId() || '';
     const sheetInfo = workbook.get(currentSheetId);

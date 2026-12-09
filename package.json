@@ -13,7 +13,7 @@
     "packages/demo/*"
   ],
   "scripts": {
-    "start": "lerna run start",
+    "start": "yarn build && lerna run start",
     "type-check": "tsc --noEmit -p tsconfig.node.json && lerna run type-check",
     "build": "lerna run build",
     "test": "vitest run",
@@ -69,6 +69,9 @@
   "lint-staged": {
     "*.{ts,tsx,mts,mjs}": [
       "oxlint --fix",
+      "oxfmt"
+    ],
+    "*.{md,yml,json,yaml}": [
       "oxfmt"
     ]
   },

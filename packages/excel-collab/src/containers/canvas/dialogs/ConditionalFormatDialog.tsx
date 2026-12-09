@@ -14,7 +14,23 @@ import { VALIDATION_OPERATORS, operatorKey } from './ValidationDialog';
 import styles from './index.module.css';
 
 type Kind = ConditionalFormatRule['type'];
-const KINDS: Kind[] = ['cellValue', 'colorScale', 'dataBar'];
+const KINDS: Kind[] = [
+  'cellValue',
+  'colorScale',
+  'dataBar',
+  'top10',
+  'aboveAverage',
+  'duplicateValues',
+  'expression',
+  'iconSet',
+];
+const ICON_SETS: Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet'][] = [
+  '3Arrows',
+  '3TrafficLights1',
+  '3Symbols',
+  '4Arrows',
+  '5Arrows',
+];
 
 interface Props {
   range: IRange;
@@ -44,6 +60,18 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
   const [minColor, setMinColor] = useState('#F8696B');
   const [maxColor, setMaxColor] = useState('#63BE7B');
   const [barColor, setBarColor] = useState('#638EC6');
+  const [rank, setRank] = useState('10');
+  const [percent, setPercent] = useState(false);
+  const [bottom, setBottom] = useState(false);
+  const [below, setBelow] = useState(false);
+  const [equal, setEqual] = useState(false);
+  const [stdDev, setStdDev] = useState('0');
+  const [unique, setUnique] = useState(false);
+  const [formula, setFormula] = useState('');
+  const [iconSet, setIconSet] =
+    useState<Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet']>('3Arrows');
+  const [reverseIcons, setReverseIcons] = useState(false);
+  const [showValue, setShowValue] = useState(true);
   const sheetName = (id: string) => controller.getSheetInfo(id)?.name ?? '';
   const twoValues = operator === 'between' || operator === 'notBetween';
   return (
@@ -68,8 +96,53 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
           };
         } else if (kind === 'colorScale') {
           rule = { ...base, type: 'colorScale', minColor, maxColor };
-        } else {
+        } else if (kind === 'dataBar') {
           rule = { ...base, type: 'dataBar', color: barColor };
+        } else if (kind === 'top10') {
+          const parsed = Number(rank);
+          if (!Number.isInteger(parsed) || parsed < 1) return false;
+          rule = {
+            ...base,
+            type: 'top10',
+            rank: parsed,
+            ...(percent ? { percent: true } : {}),
+            ...(bottom ? { bottom: true } : {}),
+            style: { fillColor, fontColor, ...(bold ? { isBold: true } : {}) },
+          };
+        } else if (kind === 'aboveAverage') {
+          const parsed = Number(stdDev);
+          if (!Number.isInteger(parsed) || parsed < 0 || parsed > 3) return false;
+          rule = {
+            ...base,
+            type: 'aboveAverage',
+            ...(below ? { below: true } : {}),
+            ...(equal ? { equal: true } : {}),
+            ...(parsed ? { stdDev: parsed } : {}),
+            style: { fillColor, fontColor, ...(bold ? { isBold: true } : {}) },
+          };
+        } else if (kind === 'duplicateValues') {
+          rule = {
+            ...base,
+            type: 'duplicateValues',
+            ...(unique ? { unique: true } : {}),
+            style: { fillColor, fontColor, ...(bold ? { isBold: true } : {}) },
+          };
+        } else if (kind === 'expression') {
+          if (!formula.trim()) return false;
+          rule = {
+            ...base,
+            type: 'expression',
+            formula: formula.trim(),
+            style: { fillColor, fontColor, ...(bold ? { isBold: true } : {}) },
+          };
+        } else {
+          rule = {
+            ...base,
+            type: 'iconSet',
+            iconSet,
+            ...(reverseIcons ? { reverse: true } : {}),
+            ...(showValue ? {} : { showValue: false }),
+          };
         }
         controller.setConditionalFormat(rule);
         return true;
@@ -160,6 +233,101 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
               />
               <Checkbox isSelected={bold} onChange={setBold}>
                 B
+              </Checkbox>
+            </div>
+          </>
+        )}
+        {kind === 'top10' && (
+          <div className={styles.row}>
+            <TextField
+              label={i18n.t('conditional-rank')}
+              value={rank}
+              onChange={setRank}
+              inputProps={{ 'data-testid': 'conditional-format-rank', inputMode: 'numeric' }}
+            />
+            <Checkbox isSelected={percent} onChange={setPercent}>
+              {i18n.t('conditional-percent')}
+            </Checkbox>
+            <Checkbox isSelected={bottom} onChange={setBottom}>
+              {i18n.t('conditional-bottom')}
+            </Checkbox>
+          </div>
+        )}
+        {kind === 'aboveAverage' && (
+          <div className={styles.row}>
+            <Checkbox isSelected={below} onChange={setBelow}>
+              {i18n.t('conditional-below-average')}
+            </Checkbox>
+            <Checkbox isSelected={equal} onChange={setEqual}>
+              {i18n.t('conditional-include-average')}
+            </Checkbox>
+            <TextField
+              label={i18n.t('conditional-standard-deviations')}
+              value={stdDev}
+              onChange={setStdDev}
+              inputProps={{ 'data-testid': 'conditional-format-stddev', inputMode: 'numeric' }}
+            />
+          </div>
+        )}
+        {kind === 'duplicateValues' && (
+          <Checkbox
+            isSelected={unique}
+            onChange={setUnique}
+            data-testid="conditional-format-unique"
+          >
+            {i18n.t('conditional-unique')}
+          </Checkbox>
+        )}
+        {kind === 'expression' && (
+          <TextField
+            label={i18n.t('conditional-formula')}
+            value={formula}
+            onChange={setFormula}
+            placeholder="=A1>10"
+            inputProps={{ 'data-testid': 'conditional-format-formula' }}
+          />
+        )}
+        {['top10', 'aboveAverage', 'duplicateValues', 'expression'].includes(kind) && (
+          <div className={styles.row}>
+            <ColorPicker
+              label={i18n.t('filter-fill-color')}
+              value={fillColor}
+              onChange={(color) => setFillColor(color.toString('hex'))}
+              addTriggerColor
+            />
+            <ColorPicker
+              label={i18n.t('filter-font-color')}
+              value={fontColor}
+              onChange={(color) => setFontColor(color.toString('hex'))}
+              addTriggerColor
+            />
+            <Checkbox isSelected={bold} onChange={setBold}>
+              B
+            </Checkbox>
+          </div>
+        )}
+        {kind === 'iconSet' && (
+          <>
+            <Select
+              label={i18n.t('conditional-icon-set')}
+              data-testid="conditional-format-icon-set"
+              selectedKey={iconSet}
+              onSelectionChange={(key) =>
+                setIconSet(key as Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet'])
+              }
+            >
+              {ICON_SETS.map((item) => (
+                <SelectItem key={item} id={item}>
+                  {item}
+                </SelectItem>
+              ))}
+            </Select>
+            <div className={styles.row}>
+              <Checkbox isSelected={reverseIcons} onChange={setReverseIcons}>
+                {i18n.t('conditional-reverse-icons')}
+              </Checkbox>
+              <Checkbox isSelected={showValue} onChange={setShowValue}>
+                {i18n.t('conditional-show-value')}
               </Checkbox>
             </div>
           </>

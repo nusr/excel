@@ -1,7 +1,7 @@
 import { convertToWorkbook, convertToXLSXData, exportToCsv } from '../exportExcel';
 import { importExcel } from '../importExcel';
 import { initHeadlessController } from '../../../controller/headless';
-import { getCustomWidthOrHeightKey, getWorksheetKey } from '../../../util';
+import { getCustomWidthOrHeightKey, getWorksheetKey, legacyPasswordHash } from '../../../util';
 import { EHorizontalAlign } from '../../../types';
 import { unzipSync } from 'fflate';
 
@@ -27,6 +27,22 @@ describe('exportWorkbook.test.ts', () => {
     expect(workbook.GetCellValue('Sheet1', 'B1').value).toBe('keep');
   });
 
+  test('XLSX export omits derived spill cells so they do not block recalculation on import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    const range = { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId };
+    controller.setCell([['={1,2}']], [], range);
+    await vi.waitFor(() =>
+      expect(controller.getCell({ ...range, col: 1 })?.spillAnchor).toBeDefined(),
+    );
+
+    const imported = await importExcel(await convertToXLSXData(controller));
+    const importedSheetId = Object.keys(imported.workbook)[0];
+
+    expect(imported.worksheets[getWorksheetKey(importedSheetId, 0, 1)]).toBeUndefined();
+  });
+
   test('round trips custom row heights', async () => {
     const controller = initHeadlessController();
     controller.addSheet();
@@ -42,6 +58,38 @@ describe('exportWorkbook.test.ts', () => {
     const model = await importExcel(await convertToXLSXData(controller));
     const id = Object.keys(model.workbook)[0];
     expect(model.customHeight[getCustomWidthOrHeightKey(id, 2)]).toBeDefined();
+  });
+
+  test('round trips row and column outlines, including collapsed groups', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.groupRows(1, 3, sheetId);
+    controller.toggleOutline('row', 1, controller.getRow(1, sheetId).outlineGroups![0].id, sheetId);
+    controller.groupCols(1, 3, sheetId);
+    controller.toggleOutline('col', 1, controller.getCol(1, sheetId).outlineGroups![0].id, sheetId);
+
+    const data = await convertToXLSXData(controller);
+    const files = unzipSync(data);
+    const sheetXml = new TextDecoder().decode(files['xl/worksheets/sheet2.xml']);
+    const summaryRow = /<row\b[^>]*r="2"[^>]*>/.exec(sheetXml)?.[0] ?? '';
+    expect(summaryRow).toContain('outlineLevel="1"');
+    expect(summaryRow).toContain('collapsed="1"');
+
+    const model = await importExcel(data);
+    const importedSheetId = Object.keys(model.workbook)[0];
+    expect(model.customHeight[getCustomWidthOrHeightKey(importedSheetId, 1)]).toMatchObject({
+      outlineLevel: 1,
+      isHide: false,
+      outlineGroups: [expect.objectContaining({ start: 1, end: 3, collapsed: true })],
+    });
+    expect(model.customHeight[getCustomWidthOrHeightKey(importedSheetId, 2)]?.isHide).toBe(true);
+    expect(model.customWidth[getCustomWidthOrHeightKey(importedSheetId, 1)]).toMatchObject({
+      outlineLevel: 1,
+      isHide: false,
+      outlineGroups: [expect.objectContaining({ start: 1, end: 3, collapsed: true })],
+    });
+    expect(model.customWidth[getCustomWidthOrHeightKey(importedSheetId, 2)]?.isHide).toBe(true);
   });
 
   test('exports a deleted defined-name target as #REF! rather than an invalid cell address', async () => {
@@ -75,6 +123,76 @@ describe('exportWorkbook.test.ts', () => {
 });
 
 describe('round trips added in the feature pass', () => {
+  test('tables and their styles survive XLSX export and import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell(
+      [
+        ['Name', 'Role'],
+        ['Ada', 'Engineer'],
+      ],
+      [],
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId },
+    );
+    const table = controller.createTable(
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId },
+      { name: 'People', style: 'TableStyleMedium4' },
+    )!;
+    controller.updateTableFilter(table.id, {
+      col: 1,
+      value: { type: 'normal', value: ['Engineer'] },
+    });
+
+    const data = await convertToXLSXData(controller);
+    const tableXml = new TextDecoder().decode(unzipSync(data)['xl/tables/table1.xml']);
+    expect(tableXml).toContain('colId="1"');
+    expect(tableXml).toContain('val="Engineer"');
+    const model = await importExcel(data);
+    const importedTable = Object.values(model.tables ?? {})[0];
+    expect(importedTable).toMatchObject({
+      name: 'People',
+      style: 'TableStyleMedium4',
+      range: { row: 0, col: 0, rowCount: 2, colCount: 2 },
+      columns: [{ name: 'Name' }, { name: 'Role' }],
+      filters: { '1': { type: 'normal', value: ['Engineer'] } },
+    });
+  });
+
+  test('table total rows and summary functions survive XLSX export and import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell(
+      [
+        ['Name', 'Value'],
+        ['Ada', 42],
+      ],
+      [],
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId },
+    );
+    const table = controller.createTable(
+      { row: 0, col: 0, rowCount: 2, colCount: 2, sheetId },
+      { name: 'People' },
+    )!;
+    controller.setTableTotalRow(table.id, true);
+    controller.setTableTotalFunction(table.id, 1, 'sum');
+
+    const data = await convertToXLSXData(controller);
+    const files = unzipSync(data);
+    const tableXml = new TextDecoder().decode(files['xl/tables/table1.xml']);
+    expect(tableXml).toContain('totalsRowCount="1"');
+    expect(tableXml).toContain('totalsRowFunction="sum"');
+
+    const model = await importExcel(data);
+    expect(Object.values(model.tables ?? {})[0]).toMatchObject({
+      name: 'People',
+      totalRow: true,
+      range: { rowCount: 3 },
+      columns: [{ name: 'Name' }, { name: 'Value', totalFunction: 'sum' }],
+    });
+  });
+
   test('auto filter range survives export and import', async () => {
     const controller = initHeadlessController();
     controller.addSheet();
@@ -146,6 +264,107 @@ describe('round trips added in the feature pass', () => {
     const id = Object.keys(model.workbook)[0];
     expect(model.worksheets[getWorksheetKey(id, 0, 0)]?.textRotation).toBe(255);
   });
+
+  test('sparklines survive XLSX export and import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell([[1], [3], [2]], [], {
+      row: 0,
+      col: 0,
+      rowCount: 3,
+      colCount: 1,
+      sheetId,
+    });
+    const location = { row: 0, col: 1, rowCount: 1, colCount: 1, sheetId };
+    controller.updateCellMeta(
+      {
+        sparkline: {
+          source: { row: 0, col: 0, rowCount: 3, colCount: 1, sheetId },
+          type: 'line',
+          color: '#FF0000',
+          markers: true,
+        },
+      },
+      location,
+    );
+
+    const model = await importExcel(await convertToXLSXData(controller));
+    const id = Object.keys(model.workbook)[0];
+    expect(model.worksheets[getWorksheetKey(id, 0, 1)]?.sparkline).toMatchObject({
+      source: { row: 0, col: 0, rowCount: 3, colCount: 1, sheetId: id },
+      type: 'line',
+      color: '#FF0000',
+      markers: true,
+    });
+  });
+
+  test('advanced conditional formats survive XLSX export and import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    const range = { row: 0, col: 0, rowCount: 4, colCount: 1, sheetId };
+    controller.setCell([[1], [2], [2], [9]], [], range);
+    controller.setConditionalFormat({
+      id: 'top',
+      range,
+      type: 'top10',
+      rank: 2,
+      percent: true,
+      style: { fillColor: '#FF0000' },
+    });
+    controller.setConditionalFormat({
+      id: 'average',
+      range,
+      type: 'aboveAverage',
+      below: true,
+      equal: true,
+      stdDev: 1,
+      style: { isBold: true },
+    });
+    controller.setConditionalFormat({
+      id: 'duplicate',
+      range,
+      type: 'duplicateValues',
+      unique: true,
+      style: { isItalic: true },
+    });
+    controller.setConditionalFormat({
+      id: 'expression',
+      range,
+      type: 'expression',
+      formula: '=A1>2',
+      style: { fontColor: '#00FF00' },
+    });
+    controller.setConditionalFormat({
+      id: 'icons',
+      range,
+      type: 'iconSet',
+      iconSet: '3Arrows',
+      reverse: true,
+      showValue: false,
+    });
+
+    const model = await importExcel(await convertToXLSXData(controller));
+    const rules = Object.values(model.conditionalFormats);
+    expect(rules.find((rule) => rule.type === 'top10')).toMatchObject({
+      rank: 2,
+      percent: true,
+      style: { fillColor: '#FF0000' },
+    });
+    expect(rules.find((rule) => rule.type === 'aboveAverage')).toMatchObject({
+      below: true,
+      equal: true,
+      stdDev: 1,
+    });
+    expect(rules.find((rule) => rule.type === 'duplicateValues')).toMatchObject({ unique: true });
+    expect(rules.find((rule) => rule.type === 'expression')).toMatchObject({ formula: 'A1>2' });
+    expect(rules.find((rule) => rule.type === 'iconSet')).toMatchObject({
+      iconSet: '3Arrows',
+      reverse: true,
+      showValue: false,
+    });
+  });
 });
 
 describe('round trips of links, comments, validation and freeze panes', () => {
@@ -172,6 +391,29 @@ describe('round trips of links, comments, validation and freeze panes', () => {
       source: 'Yes,No',
     });
     expect(model.workbook[id]).toMatchObject({ freezeRow: 1, freezeCol: 2 });
+  });
+});
+
+describe('round trips of split panes', () => {
+  test('split boundaries and the bottom-right starting cell survive XLSX export and import', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    controller.setSplit(2, 1);
+    controller.scrollPane('bottomRight', controller.getColWidth(1), controller.getRowHeight(2));
+    const expectedXSplit = controller.getColWidth(0) * 15;
+    const expectedYSplit = (controller.getRowHeight(0) + controller.getRowHeight(1)) * 15;
+
+    const data = await convertToXLSXData(controller);
+    const xml = new TextDecoder().decode(unzipSync(data)['xl/worksheets/sheet2.xml']);
+    const pane = /<pane\b([^>]*)>/.exec(xml)?.[1];
+    expect(pane).toContain('topLeftCell="C4"');
+    expect(Number(/\bxSplit="([^"]+)"/.exec(pane ?? '')?.[1])).toBeCloseTo(expectedXSplit);
+    expect(Number(/\bySplit="([^"]+)"/.exec(pane ?? '')?.[1])).toBeCloseTo(expectedYSplit);
+
+    const model = await importExcel(data);
+    const id = Object.keys(model.workbook)[0];
+    expect(model.workbook[id]).toMatchObject({ splitRow: 2, splitCol: 1 });
+    expect(model.scroll[id]).toEqual({ row: 3, col: 2 });
   });
 });
 
@@ -302,7 +544,15 @@ describe('round trips of batch-3 features', () => {
         uuid: 'chart',
         title: 'Totals',
         type: 'chart',
-        chartType: 'bar',
+        chartType: 'stackedArea',
+        chartOptions: {
+          showLegend: false,
+          showXAxis: false,
+          showYAxis: true,
+          xAxisTitle: 'Quarter',
+          yAxisTitle: 'Revenue',
+          showDataLabels: true,
+        },
         chartRange: { row: 0, col: 0, rowCount: 1, colCount: 3, sheetId },
         sheetId,
         fromRow: 5,
@@ -314,14 +564,34 @@ describe('round trips of batch-3 features', () => {
         originWidth: 400,
         originHeight: 300,
       },
+      {
+        uuid: 'stacked-bar-chart',
+        title: 'Stacked Totals',
+        type: 'chart',
+        chartType: 'stackedBar',
+        chartRange: { row: 0, col: 0, rowCount: 1, colCount: 3, sheetId },
+        sheetId,
+        fromRow: 5,
+        fromCol: 8,
+        marginX: 0,
+        marginY: 0,
+        width: 400,
+        height: 300,
+        originWidth: 400,
+        originHeight: 300,
+      },
     );
     const data = await convertToXLSXData(controller);
-    const names = Object.keys(unzipSync(data));
+    const files = unzipSync(data);
+    const chartXml = new TextDecoder().decode(files['xl/charts/chart1.xml']);
+    expect(chartXml).toContain('<grouping val="stacked"');
+    expect(chartXml).not.toContain('<legend');
+    const names = Object.keys(files);
     expect(names.some((name) => name.startsWith('xl/charts/chart'))).toBe(true);
     expect(names.some((name) => name.startsWith('xl/media/image'))).toBe(true);
     const model = await importExcel(data);
     const drawings = Object.values(model.drawings);
-    expect(drawings).toHaveLength(2);
+    expect(drawings).toHaveLength(3);
     expect(drawings.find((drawing) => drawing.type === 'floating-picture')).toMatchObject({
       fromRow: 2,
       fromCol: 1,
@@ -329,11 +599,20 @@ describe('round trips of batch-3 features', () => {
     });
     expect(drawings.find((drawing) => drawing.type === 'chart')).toMatchObject({
       title: 'Totals',
-      chartType: 'bar',
+      chartType: 'stackedArea',
+      chartOptions: {
+        showLegend: false,
+        showXAxis: false,
+        showYAxis: true,
+        xAxisTitle: 'Quarter',
+        yAxisTitle: 'Revenue',
+        showDataLabels: true,
+      },
       chartRange: { row: 0, col: 0, rowCount: 1, colCount: 3, sheetId: '1' },
       fromRow: 5,
       fromCol: 0,
     });
+    expect(drawings.map((drawing) => drawing.chartType)).toContain('stackedBar');
   });
 });
 
@@ -349,6 +628,7 @@ describe('round trips of protection passwords and center across selection', () =
       colCount: 1,
       sheetId,
     });
+
     controller.protectSheet(true, 'abc');
     const data = await convertToXLSXData(controller);
     const xml = new TextDecoder().decode(unzipSync(data)['xl/worksheets/sheet2.xml']);
@@ -362,5 +642,90 @@ describe('round trips of protection passwords and center across selection', () =
     expect(model.worksheets[getWorksheetKey(id, 0, 0)]?.horizontalAlign).toBe(
       EHorizontalAlign.CENTER_CONTINUOUS,
     );
+  });
+});
+
+describe('round trips of page setup', () => {
+  test('preserves layout, margins, print area, repeated rows and headers', async () => {
+    const controller = initHeadlessController();
+    try {
+      controller.addSheet();
+      const sheetId = controller.getCurrentSheetId();
+      controller.updateSheetInfo({
+        pageSetup: {
+          paperSize: 1,
+          orientation: 'landscape',
+          scale: 85,
+          fitToWidth: 1,
+          fitToHeight: 0,
+          margins: {
+            top: 0.6,
+            bottom: 0.7,
+            left: 0.4,
+            right: 0.5,
+            header: 0.2,
+            footer: 0.3,
+          },
+          printArea: { row: 1, col: 2, rowCount: 4, colCount: 3, sheetId },
+          repeatRows: { start: 0, end: 1 },
+          headerFooter: {
+            oddHeader: '&CPage &P',
+            oddFooter: '&R&A',
+            differentFirst: true,
+          },
+        },
+      });
+
+      const model = await importExcel(await convertToXLSXData(controller));
+      const imported = Object.values(model.workbook)[0].pageSetup;
+      expect(imported).toMatchObject({
+        paperSize: 1,
+        orientation: 'landscape',
+        scale: 85,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        margins: {
+          top: 0.6,
+          bottom: 0.7,
+          left: 0.4,
+          right: 0.5,
+          header: 0.2,
+          footer: 0.3,
+        },
+        printArea: { row: 1, col: 2, rowCount: 4, colCount: 3, sheetId: '1' },
+        repeatRows: { start: 0, end: 1 },
+        headerFooter: { oddHeader: '&CPage &P', oddFooter: '&R&A', differentFirst: true },
+      });
+    } finally {
+      controller.destroy();
+      controller.getHooks().doc.destroy();
+    }
+  });
+});
+
+describe('round trips of workbook structure protection', () => {
+  test('preserves the structure lock and password hash in workbook XML', async () => {
+    const controller = initHeadlessController();
+    try {
+      controller.addSheet();
+      expect(controller.protectWorkbook(true, 'secret')).toBe(true);
+
+      const data = await convertToXLSXData(controller);
+      const workbookXml = new TextDecoder().decode(unzipSync(data)['xl/workbook.xml']);
+      expect(workbookXml).toContain(
+        `<workbookProtection lockStructure="1" workbookPassword="${legacyPasswordHash('secret')}"/>`,
+      );
+
+      const model = await importExcel(data);
+      expect(model.workbookProtection).toEqual({
+        lockStructure: true,
+        protectionHash: legacyPasswordHash('secret'),
+      });
+      controller.fromJSON(model);
+      expect(controller.isWorkbookStructureProtected()).toBe(true);
+    } finally {
+      controller.destroy();
+      controller.getHooks().doc.destroy();
+    }
   });
 });

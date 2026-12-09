@@ -21,7 +21,7 @@ describe('Canvas.test.ts', () => {
         clientY: 200,
         clientX: 200,
       });
-      expect(screen.getAllByRole('menuitem')).toHaveLength(23);
+      expect(screen.getAllByRole('menuitem')).toHaveLength(27);
     });
   });
   describe('BottomBar', () => {
@@ -102,7 +102,7 @@ describe('Canvas.test.ts', () => {
     test('select col', () => {
       fireEvent.pointerDown(screen.getByTestId('canvas-main'), {
         timeStamp: 100,
-        clientX: 350,
+        clientX: 374,
         clientY: 145,
         buttons: 1,
       });
@@ -111,7 +111,7 @@ describe('Canvas.test.ts', () => {
     test('select col move', () => {
       fireEvent.pointerDown(screen.getByTestId('canvas-main'), {
         timeStamp: 100,
-        clientX: 350,
+        clientX: 374,
         clientY: 145,
         buttons: 1,
       });
@@ -128,7 +128,7 @@ describe('Canvas.test.ts', () => {
       fireEvent.pointerDown(screen.getByTestId('canvas-main'), {
         timeStamp: 100,
         clientX: 17,
-        clientY: 290,
+        clientY: 314,
         buttons: 1,
       });
       expect(screen.getByTestId('formula-bar-name-input')).toHaveValue('A6');
@@ -137,7 +137,7 @@ describe('Canvas.test.ts', () => {
       fireEvent.pointerDown(screen.getByTestId('canvas-main'), {
         timeStamp: 100,
         clientX: 17,
-        clientY: 290,
+        clientY: 314,
         buttons: 1,
       });
       expect(screen.getByTestId('formula-bar-name-input')).toHaveValue('A6');

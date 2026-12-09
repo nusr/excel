@@ -9,6 +9,7 @@ function controller(widths = [10, 10], heights = [10, 10]) {
     getScroll: () => ({ row: 0, col: 0 }),
     getHeaderSize: () => ({ width: 5, height: 5 }),
     getFreeze: () => ({ row: 0, col: 0, width: 0, height: 0 }),
+    getSplit: () => ({ row: 0, col: 0, width: 0, height: 0 }),
     getColWidth: vi.fn((col: number) => {
       if (col >= widths.length) throw new Error('column outside sheet');
       return widths[col];

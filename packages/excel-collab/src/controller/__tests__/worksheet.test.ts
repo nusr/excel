@@ -56,6 +56,79 @@ describe('worksheet.test.ts', () => {
         }),
       ).toEqual({ formula: '=SUM(1,2)', value: 3 });
     });
+    test('spills array formula results and recalculates dependent values', async () => {
+      const range = {
+        row: 0,
+        col: 0,
+        colCount: 1,
+        rowCount: 1,
+        sheetId: controller.getCurrentSheetId(),
+      };
+      controller.setCell([[1]], [], range);
+      controller.updateCellStyle({ isBold: true }, { ...range, row: 1, col: 2 });
+      controller.setCell([['=IF(A1=1,{2;3},5)']], [], { ...range, col: 2 });
+      controller.setCell([['=C2*2']], [], { ...range, row: 1, col: 3 });
+      await vi.waitFor(() =>
+        expect(controller.getCell({ ...range, row: 1, col: 2 })?.value).toBe(3),
+      );
+      expect(controller.getCell({ ...range, row: 1, col: 3 })?.value).toBe(6);
+      expect(controller.getCell({ ...range, col: 2 })).toMatchObject({
+        formula: '=IF(A1=1,{2;3},5)',
+        value: 2,
+        spillValues: [[2], [3]],
+      });
+      expect(controller.getCell({ ...range, row: 1, col: 2 })).toMatchObject({
+        value: 3,
+        spillAnchor: `${range.sheetId}_0_2`,
+        isBold: true,
+      });
+
+      controller.setCellValue(0, range);
+      await vi.waitFor(() => expect(controller.getCell({ ...range, col: 2 })?.value).toBe(5));
+      expect(controller.getCell({ ...range, row: 1, col: 3 })?.value).toBe(0);
+      expect(controller.getCell({ ...range, row: 1, col: 2 })).toMatchObject({
+        value: '',
+        isBold: true,
+      });
+      expect(controller.getCell({ ...range, row: 1, col: 2 })?.spillAnchor).toBeUndefined();
+    });
+    test('blocked spills show #SPILL! and recover when the blocking cell is cleared', async () => {
+      const range = {
+        row: 0,
+        col: 0,
+        colCount: 1,
+        rowCount: 1,
+        sheetId: controller.getCurrentSheetId(),
+      };
+      controller.setCellValue('blocked', { ...range, col: 1 });
+      controller.setCell([['={1,2}']], [], range);
+      await vi.waitFor(() => expect(controller.getCell(range)?.value).toBe('#SPILL!'));
+
+      controller.deleteCell({ ...range, col: 1 });
+      await vi.waitFor(() => expect(controller.getCell({ ...range, col: 1 })?.value).toBe(2));
+      expect(controller.getCell(range)?.value).toBe(1);
+
+      controller.fromJSON(controller.toJSON());
+      await vi.waitFor(() => expect(controller.getCell({ ...range, col: 1 })?.value).toBe(2));
+    });
+    test('spilled cells cannot be edited directly', async () => {
+      const range = {
+        row: 0,
+        col: 0,
+        colCount: 1,
+        rowCount: 1,
+        sheetId: controller.getCurrentSheetId(),
+      };
+      controller.setCell([['={1,2}']], [], range);
+      await vi.waitFor(() => expect(controller.getCell({ ...range, col: 1 })?.value).toBe(2));
+      const toast = vi.fn();
+      controller.on('toastMessage', toast);
+
+      controller.setCellValue(5, { ...range, col: 1 });
+
+      expect(controller.getCell({ ...range, col: 1 })?.value).toBe(2);
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+    });
     test('delete formula', () => {
       const range = {
         row: 0,

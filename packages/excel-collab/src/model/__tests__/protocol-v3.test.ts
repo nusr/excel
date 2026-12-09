@@ -37,7 +37,18 @@ function exchange(a: Doc, b: Doc, reverse = false) {
   }
 }
 
-describe('collaboration protocol v3', () => {
+describe('collaboration protocol v4', () => {
+  test('workbook protection metadata is shared and included in JSON snapshots', () => {
+    const left = setup();
+    const right = peer(left.doc);
+    left.doc.transact(() => {
+      left.model.getRoot().get('workbookProtection').set('lockStructure', true);
+    });
+    exchange(left.doc, right.doc);
+
+    expect(right.model.toJSON().workbookProtection).toEqual({ lockStructure: true });
+  });
+
   test('out-of-order named-cell and directory updates cannot clear received content during style creation', () => {
     const left = setup();
     const right = peer(left.doc);
@@ -460,8 +471,8 @@ describe('collaboration protocol v3', () => {
 
   test('invalid/mixed versions and malformed v2 documents fail without destructive migration', () => {
     const doc = new Doc();
-    doc.getMap('excel:meta').set('version', 4);
-    expect(() => new SharedRoot(doc)).toThrow('Unsupported collaboration protocol: 4');
+    doc.getMap('excel:meta').set('version', 5);
+    expect(() => new SharedRoot(doc)).toThrow('Unsupported collaboration protocol: 5');
     doc.getMap('excel:meta').set('version', 2);
     doc.getMap('excel:workbook').set('broken', new YMap([['rows', new YArray()]]));
     const before = encodeStateAsUpdate(doc);
@@ -470,6 +481,10 @@ describe('collaboration protocol v3', () => {
     const legacy = setup().model.toJSON();
     const clean = new Doc();
     hydrateDocument(clean, legacy);
-    expect(clean.getMap('excel:meta').get('version')).toBe(3);
+    expect(clean.getMap('excel:meta').get('version')).toBe(4);
+    const protocolV3 = new Doc();
+    protocolV3.getMap('excel:meta').set('version', 3);
+    expect(upgradeDocument(protocolV3)).toEqual({ fromVersion: 3, version: 4 });
+    expect(protocolV3.getMap('excel:meta').get('version')).toBe(4);
   });
 });

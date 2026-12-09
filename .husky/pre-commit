@@ -1,2 +1,6 @@
+yarn build
+yarn type-check
 yarn check:dependencies
+yarn check:bundle
+yarn check:dts-deps
 yarn lint-staged

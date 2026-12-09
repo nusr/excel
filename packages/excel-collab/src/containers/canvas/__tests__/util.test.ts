@@ -2,13 +2,15 @@ import { MainCanvas, scrollSheetToView } from '../../../canvas';
 import { initHeadlessController } from '../../../controller/headless';
 import {
   EHorizontalAlign,
+  EditorStatus,
   EUnderLine,
   EVerticalAlign,
   type DrawingElement,
   type IController,
   type IRange,
 } from '../../../types';
-import { DEFAULT_FONT_SIZE, DEFAULT_FORMAT_CODE } from '../../../util';
+import { DEFAULT_FONT_SIZE, DEFAULT_FORMAT_CODE, WORKBOOK_THEMES } from '../../../util';
+import { applyUpdate, encodeStateAsUpdate } from 'yjs';
 import { getEditorStores, type EditorStores } from '../../store';
 import { initCanvas } from '../util';
 
@@ -163,6 +165,65 @@ describe('canvas state synchronization', () => {
       horizontalAlign: EHorizontalAlign.LEFT,
       verticalAlign: EVerticalAlign.MIDDLE,
     });
+  });
+
+  test('projects named styles and theme changes without overwriting an active draft', () => {
+    controller.setCell([['Report']], [], range());
+    cleanup = initCanvas(controller, canvas);
+    controller.applyNamedStyle('Title', range());
+    expect(stores.style.getState()).toMatchObject({
+      isBold: true,
+      fontSize: 18,
+      fontFamily: 'Arial',
+      fontColor: WORKBOOK_THEMES[0].colors.accent1,
+    });
+
+    stores.core.setState({ editorStatus: EditorStatus.EDIT_CELL });
+    stores.activeCell.setState({ value: 'draft', displayValue: 'draft' });
+    controller.setWorkbookTheme(WORKBOOK_THEMES[1]);
+    expect(stores.activeCell.getState()).toMatchObject({ value: 'draft', displayValue: 'draft' });
+    expect(stores.style.getState()).toMatchObject({
+      fontFamily: 'Trebuchet MS',
+      fontColor: WORKBOOK_THEMES[1].colors.accent1,
+    });
+
+    controller.setNamedStyle({
+      name: 'Title',
+      style: { fontColor: 'theme:accent2', isItalic: true },
+    });
+    expect(stores.style.getState()).toMatchObject({
+      fontColor: WORKBOOK_THEMES[1].colors.accent2,
+      isItalic: true,
+    });
+    expect(stores.activeCell.getState()).toMatchObject({ value: 'draft', displayValue: 'draft' });
+
+    controller.updateCellStyle({ fontColor: '#123456' }, range());
+    controller.setWorkbookTheme(WORKBOOK_THEMES[2]);
+    expect(stores.style.getState().fontColor).toBe('#123456');
+  });
+
+  test('projects a collaborator workbook theme change', () => {
+    controller.setCell([['Report']], [], range());
+    controller.applyNamedStyle('Accent', range());
+    cleanup = initCanvas(controller, canvas);
+    const peer = initHeadlessController();
+    try {
+      applyUpdate(peer.getHooks().doc, encodeStateAsUpdate(controller.getHooks().doc));
+      peer.setWorkbookTheme(WORKBOOK_THEMES[1]);
+      applyUpdate(controller.getHooks().doc, encodeStateAsUpdate(peer.getHooks().doc));
+      expect(stores.style.getState().fillColor).toBe(WORKBOOK_THEMES[1].colors.accent1);
+    } finally {
+      peer.destroy();
+      peer.getHooks().doc.destroy();
+    }
+  });
+
+  test('refreshes the displayed value when a named style changes its number format', () => {
+    controller.setCell([[0.5]], [], range());
+    controller.applyNamedStyle('Accent', range());
+    cleanup = initCanvas(controller, canvas);
+    controller.setNamedStyle({ name: 'Accent', style: { numberFormat: '0.00%' } });
+    expect(stores.activeCell.getState().displayValue).toBe('50.00%');
   });
 
   test.each([

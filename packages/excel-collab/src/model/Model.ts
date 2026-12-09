@@ -12,6 +12,7 @@ import {
   EMergeCellType,
   IHooks,
   AutoFilterItem,
+  CreateTableOptions,
   ModelScroll,
   SYNC_FLAG,
   ModelEventEmitterType,
@@ -25,6 +26,10 @@ import {
   SeriesDirection,
   SeriesOptions,
   PlacedSnapshot,
+  TableItem,
+  TableTotalFunction,
+  NamedStyle,
+  WorkbookTheme,
 } from '../types';
 import { XLSX_MAX_ROW_COUNT, XLSX_MAX_COL_COUNT, EventEmitter, containRange } from '../util';
 import { Workbook } from './workbook';
@@ -38,6 +43,8 @@ import { ColManager } from './col';
 import { FilterManger } from './filter';
 import { ScrollManager } from './scroll';
 import { ConditionalFormatManager } from './conditionalFormat';
+import { TableManager } from './table';
+import { CellStyles } from './cellStyles';
 import { Doc, UndoManager, type Map as YMap } from 'yjs';
 import { SharedRoot, type SharedType } from '../protocol';
 
@@ -52,6 +59,8 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   private readonly rowManager: RowManager;
   private readonly colManager: ColManager;
   private readonly filterManager: FilterManger;
+  private readonly tableManager: TableManager;
+  private readonly cellStylesManager: CellStyles;
   private readonly scrollManager: ScrollManager;
   private readonly doc: Doc;
   private readonly undoManager: UndoManager;
@@ -113,6 +122,8 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.rowManager = new RowManager(this);
     this.colManager = new ColManager(this);
     this.filterManager = new FilterManger(this);
+    this.tableManager = new TableManager(this);
+    this.cellStylesManager = new CellStyles(this);
     this.scrollManager = new ScrollManager(this);
   }
   transaction = <T>(fn: () => T, origin?: SYNC_FLAG): T => {
@@ -228,6 +239,8 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
       this.rowManager.fromJSON(json);
       this.colManager.fromJSON(json);
       this.filterManager.fromJSON(json);
+      this.tableManager.fromJSON(json);
+      this.cellStylesManager.fromJSON(json);
       this.conditionalFormatManager.fromJSON(json);
       this.scrollManager.fromJSON(json);
     }, SYNC_FLAG.SKIP_UNDO_REDO);
@@ -244,14 +257,31 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
 
   setCell(value: ResultType[][], style: Array<Array<Partial<StyleType>>>, range: IRange) {
-    return this.worksheetManager.setCell(value, style, range);
+    this.worksheetManager.setCell(value, style, range);
+    this.tableManager.expandFromWrite(range);
   }
   setCellValue(value: ResultType, range: IRange) {
-    return this.worksheetManager.setCellValue(value, range);
+    this.worksheetManager.setCellValue(value, range);
+    this.tableManager.expandFromWrite(range);
   }
 
   updateCellStyle(style: Partial<StyleType>, range: IRange): void {
     return this.worksheetManager.updateCellStyle(style, range);
+  }
+  getNamedStyles(): NamedStyle[] {
+    return this.cellStylesManager.getNamedStyles();
+  }
+  setNamedStyle(style: NamedStyle): void {
+    this.cellStylesManager.setNamedStyle(style);
+  }
+  applyNamedStyle(name: string, range: IRange): boolean {
+    return this.cellStylesManager.applyNamedStyle(name, range);
+  }
+  getWorkbookTheme(): WorkbookTheme {
+    return this.cellStylesManager.getWorkbookTheme();
+  }
+  setWorkbookTheme(theme: WorkbookTheme): void {
+    this.cellStylesManager.setWorkbookTheme(theme);
   }
   getCell = (range: IRange) => {
     return this.worksheetManager.getCell(range);
@@ -309,6 +339,12 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
   getCol(col: number, sheetId?: string): CustomItem {
     return this.colManager.getCol(col, sheetId);
+  }
+  getColItem(col: number, sheetId?: string): CustomItem {
+    return this.colManager.getCol(col, sheetId);
+  }
+  setColItem(col: number, item: Partial<CustomItem>, sheetId?: string): void {
+    this.colManager.setColItem(col, item, sheetId);
   }
   setColWidth(col: number, width: number, sheetId?: string): void {
     this.colManager.setColWidth(col, width, sheetId);
@@ -373,6 +409,12 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
         result.isHide || this.filterManager.isRowFiltered(row, sheetId || this.getCurrentSheetId()),
     };
   }
+  getRowItem(row: number, sheetId?: string): CustomItem {
+    return this.rowManager.getRow(row, sheetId);
+  }
+  setRowItem(row: number, item: Partial<CustomItem>, sheetId?: string): void {
+    this.rowManager.setRowItem(row, item, sheetId);
+  }
   setRowHeight(row: number, height: number, sheetId?: string): void {
     this.rowManager.setRowHeight(row, height, sheetId);
   }
@@ -392,7 +434,9 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
 
   pasteRange(fromRange: IRange, isCut: boolean, mode?: PasteMode, options?: PasteOptions): IRange {
-    return this.worksheetManager.pasteRange(fromRange, isCut, mode, options);
+    const result = this.worksheetManager.pasteRange(fromRange, isCut, mode, options);
+    this.tableManager.expandFromWrite(result);
+    return result;
   }
   applyClipboardSnapshot(placed: PlacedSnapshot): void {
     this.worksheetManager.applyClipboardSnapshot(placed);
@@ -420,12 +464,19 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
   fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void {
     this.worksheetManager.fillSeries(range, direction, options);
+    this.tableManager.expandFromWrite(range);
+  }
+  flashFill(range: IRange): number {
+    const result = this.worksheetManager.flashFill(range);
+    if (result > 0) this.tableManager.expandFromWrite(range);
+    return result;
   }
   removeDuplicates(range: IRange, cols: number[]): number {
     return this.worksheetManager.removeDuplicates(range, cols);
   }
   autoFill(source: IRange, target: IRange): void {
     this.worksheetManager.autoFill(source, target);
+    this.tableManager.expandFromWrite(target);
   }
   updateCellMeta(meta: CellMeta, range: IRange): void {
     this.worksheetManager.updateCellMeta(meta, range);
@@ -438,7 +489,36 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.drawingsManager.deleteAll(sheetId);
     if (!preserveDefinedNames) this.definedNameManager.deleteAll(sheetId);
     this.filterManager.deleteAll(sheetId);
+    this.tableManager.deleteAll(sheetId);
     this.conditionalFormatManager.deleteAll(sheetId);
+  }
+  createTable(range: IRange, options?: Partial<CreateTableOptions>): TableItem | undefined {
+    return this.tableManager.createTable(range, options);
+  }
+  getTables(sheetId?: string): TableItem[] {
+    return this.tableManager.getTables(sheetId);
+  }
+  getTableFilter(id: string): AutoFilterItem | undefined {
+    return this.tableManager.getTableFilter(id);
+  }
+  updateTableFilter(id: string, value: Partial<AutoFilterItem>): boolean {
+    return this.tableManager.updateTableFilter(id, value);
+  }
+  updateTable(id: string, value: Partial<Omit<TableItem, 'id'>>): void {
+    this.tableManager.updateTable(id, value);
+  }
+  setTableTotalRow(id: string, enabled: boolean): boolean {
+    return this.tableManager.setTableTotalRow(id, enabled);
+  }
+  setTableTotalFunction(
+    id: string,
+    columnIndex: number,
+    totalFunction: TableTotalFunction | undefined,
+  ): boolean {
+    return this.tableManager.setTableTotalFunction(id, columnIndex, totalFunction);
+  }
+  deleteTable(id: string): void {
+    this.tableManager.deleteTable(id);
   }
   getDefineNameList(): DefinedNameItem[] {
     return this.definedNameManager.getDefineNameList();

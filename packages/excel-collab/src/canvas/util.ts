@@ -17,6 +17,7 @@ import {
   EUnderLine,
   IWindowSize,
   ModelCellType,
+  Sparkline,
   StyleType,
   EHorizontalAlign,
   EVerticalAlign,
@@ -25,6 +26,7 @@ import {
   BorderType,
 } from '../types';
 import { numberFormat, isDateFormat } from '../formula/numberFormat';
+import type { ConditionalDecoration } from '../util/conditionalFormat';
 
 // Keyed by text and font; bounded so long sessions with ever-changing content cannot grow it
 // without limit.
@@ -447,6 +449,7 @@ export function renderCell(
   if (value === '' && isEmpty(style)) {
     return result;
   }
+
   const format = cellInfo?.numberFormat || DEFAULT_FORMAT_CODE;
   const isRight = format === DEFAULT_FORMAT_CODE && typeof value === 'number';
   const text = numberFormat(value, format);
@@ -533,6 +536,117 @@ export function renderCell(
   result.width = Math.ceil(width);
 
   return result;
+}
+
+export function drawSparkline(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  position: CanvasOverlayPosition,
+  sparkline: Sparkline,
+  values: number[],
+): void {
+  const data = values.filter(Number.isFinite);
+  if (!data.length) return;
+  const inset = Math.min(3, position.width / 4, position.height / 4);
+  const width = Math.max(0, position.width - inset * 2);
+  const height = Math.max(0, position.height - inset * 2);
+  if (!width || !height) return;
+
+  const left = position.left + inset;
+  const top = position.top + inset;
+  const color = sparkline.color || '#4472C4';
+  ctx.save();
+  ctx.beginPath();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = npx(1.5);
+
+  if (sparkline.type === 'winLoss') {
+    const gap = Math.min(2, width / Math.max(data.length * 3, 1));
+    const barWidth = Math.max(1, (width - gap * (data.length - 1)) / data.length);
+    const middle = top + height / 2;
+    for (let index = 0; index < data.length; index++) {
+      if (data[index] === 0) continue;
+      const barHeight = height / 2;
+      const x = left + index * (barWidth + gap);
+      ctx.fillRect(npx(x), npx(data[index] > 0 ? top : middle), npx(barWidth), npx(barHeight));
+    }
+  } else if (sparkline.type === 'column') {
+    const min = Math.min(0, ...data);
+    const max = Math.max(0, ...data);
+    const span = max - min || 1;
+    const zero = top + (max / span) * height;
+    const gap = Math.min(2, width / Math.max(data.length * 3, 1));
+    const barWidth = Math.max(1, (width - gap * (data.length - 1)) / data.length);
+    for (let index = 0; index < data.length; index++) {
+      const valueY = top + ((max - data[index]) / span) * height;
+      const y = Math.min(zero, valueY);
+      ctx.fillRect(
+        npx(left + index * (barWidth + gap)),
+        npx(y),
+        npx(barWidth),
+        npx(Math.max(1, Math.abs(zero - valueY))),
+      );
+    }
+  } else {
+    const min = Math.min(...data);
+    const max = Math.max(...data);
+    const span = max - min || 1;
+    const point = (index: number) => ({
+      x: left + (data.length === 1 ? width / 2 : (index / (data.length - 1)) * width),
+      y: top + ((max - data[index]) / span) * height,
+    });
+    const first = point(0);
+    ctx.moveTo(npx(first.x), npx(first.y));
+    for (let index = 1; index < data.length; index++) {
+      const next = point(index);
+      ctx.lineTo(npx(next.x), npx(next.y));
+    }
+    ctx.stroke();
+    if (sparkline.markers) {
+      for (let index = 0; index < data.length; index++) {
+        const next = point(index);
+        ctx.beginPath();
+        ctx.arc(npx(next.x), npx(next.y), npx(2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.restore();
+}
+
+export function drawConditionalIcon(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  position: CanvasOverlayPosition,
+  icon: NonNullable<ConditionalDecoration['icon']>,
+): void {
+  const palettes: Record<string, string[]> = {
+    '3TrafficLights1': ['#F8696B', '#FFEB84', '#63BE7B'],
+    '3Symbols': ['#F8696B', '#FFEB84', '#63BE7B'],
+    '3Arrows': ['#F8696B', '#FFEB84', '#63BE7B'],
+    '4Arrows': ['#F8696B', '#F4B183', '#A9D08E', '#63BE7B'],
+    '5Arrows': ['#F8696B', '#F4B183', '#FFEB84', '#A9D08E', '#63BE7B'],
+  };
+  const palette = palettes[icon.iconSet] ?? palettes['3Arrows'];
+  const index = Math.max(0, Math.min(palette.length - 1, icon.index));
+  const arrows =
+    palette.length === 3
+      ? ['↓', '→', '↑']
+      : palette.length === 4
+        ? ['↓', '↘', '↗', '↑']
+        : ['↓', '↘', '→', '↗', '↑'];
+  const symbols = ['×', '!', '✓'];
+  const glyph = icon.iconSet.includes('Arrows')
+    ? arrows[index]
+    : icon.iconSet.includes('Symbols')
+      ? symbols[Math.min(symbols.length - 1, index)]
+      : '●';
+  ctx.save();
+  ctx.fillStyle = palette[index];
+  ctx.font = `${Math.max(8, Math.min(position.height - 2, 14))}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(glyph, npx(position.left + 8), npx(position.top + position.height / 2));
+  ctx.restore();
 }
 
 type ComputedLine = { text: string; width: number; height: number; items: TextItem[] };

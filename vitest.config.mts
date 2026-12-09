@@ -11,6 +11,13 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['clover', 'json', 'lcov', 'text', 'html'],
+      include: ['packages/*/src/**/*.{ts,tsx}', 'packages/demo/*/src/**/*.{ts,tsx}'],
+      exclude: ['**/__tests__/**', '**/*.test.ts', '**/*.test.tsx'],
+      thresholds: {
+        statements: 80,
+        functions: 80,
+        lines: 80,
+      },
     },
   },
 });

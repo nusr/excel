@@ -151,8 +151,10 @@ export const KEY_LIST: Array<keyof ModelJSON> = [
   'definedNames',
   'drawings',
   'mergeCells',
+  'namedStyles',
   'rangeMap',
   'scroll',
+  'workbookTheme',
 ] as const;
 
 export function sleep(ms: number) {

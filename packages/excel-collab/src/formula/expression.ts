@@ -7,6 +7,7 @@ export interface Visitor {
   visitPostUnaryExpression: (expr: PostUnaryExpression) => any;
   visitLiteralExpression: (expr: LiteralExpression) => any;
   visitCellExpression: (expr: CellExpression) => any;
+  visitStructuredReference: (expr: StructuredReferenceExpression) => any;
   visitCellRangeExpression: (expr: CellRangeExpression) => any;
   visitCallExpression: (expr: CallExpression) => any;
   visitGroupExpression: (expr: GroupExpression) => any;
@@ -110,6 +111,19 @@ export class CellExpression implements Expression {
     } else {
       return t;
     }
+  }
+}
+
+export class StructuredReferenceExpression implements Expression {
+  readonly value: Token;
+  constructor(value: Token) {
+    this.value = value;
+  }
+  accept(visitor: Visitor) {
+    return visitor.visitStructuredReference(this);
+  }
+  toString(): string {
+    return this.value.toString();
   }
 }
 

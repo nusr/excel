@@ -9,3 +9,4 @@ export {
   EXPORT_EXTENSIONS,
   type ExportExtension,
 } from './exportExcel';
+export { convertToPDFData, exportPDF } from './exportPdf';

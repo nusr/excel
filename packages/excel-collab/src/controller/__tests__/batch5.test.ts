@@ -6,6 +6,7 @@ import {
   buildTrendValues,
   verifyProtectionPassword,
   encodeModernProtectionHash,
+  isUnsupportedProtectionHash,
   findMentions,
   splitMentions,
   collectMentionNotices,
@@ -214,6 +215,56 @@ describe('modern protection hashes', () => {
     expect(controller.isSheetProtected()).toBe(true);
     expect(await controller.unprotectSheet('abc')).toBe(true);
     expect(controller.isSheetProtected()).toBe(false);
+  });
+
+  test('unsupported protection hashes stay locked and survive XLSX export', async () => {
+    const api = await loadExcelize();
+    const file = api.NewFile();
+    file.ProtectSheet('Sheet1', { Password: 'abc', AlgorithmName: 'SHA-256' } as never);
+    const buffer = file.WriteToBuffer();
+    const files = unzipSync(new Uint8Array(buffer.buffer as ArrayBuffer));
+    const sheetPath = 'xl/worksheets/sheet1.xml';
+    const sheetXml = new TextDecoder()
+      .decode(files[sheetPath])
+      .replace(/algorithmName="[^"]+"/, 'algorithmName="MD5"');
+    files[sheetPath] = new TextEncoder().encode(sheetXml);
+    const workbookXml = new TextDecoder().decode(files['xl/workbook.xml']);
+    files['xl/workbook.xml'] = new TextEncoder().encode(
+      workbookXml.replace(
+        '<sheets>',
+        '<workbookProtection lockStructure="1" algorithmName="MD5" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"/><sheets>',
+      ),
+    );
+
+    const model = await importExcel(zipSync(files));
+    const id = Object.keys(model.workbook)[0];
+    expect(isUnsupportedProtectionHash(model.workbook[id].protectionHash!)).toBe(true);
+    expect(isUnsupportedProtectionHash(model.workbookProtection!.protectionHash!)).toBe(true);
+
+    const controller = initHeadlessController();
+    try {
+      controller.fromJSON(model);
+      expect(controller.protectSheet(false, 'abc', id)).toBe(false);
+      expect(await controller.unprotectSheet('abc', id)).toBe(false);
+      expect(controller.protectWorkbook(false, 'anything')).toBe(false);
+      expect(await controller.unprotectWorkbook('anything')).toBe(false);
+      expect(controller.isSheetProtected(id)).toBe(true);
+      expect(controller.isWorkbookStructureProtected()).toBe(true);
+
+      const exported = unzipSync(await convertToXLSXData(controller));
+      const exportedWorkbookXml = new TextDecoder().decode(exported['xl/workbook.xml']);
+      expect(exportedWorkbookXml).toContain(
+        'lockStructure="1" algorithmName="MD5" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"',
+      );
+      const exportedSheetXml = Object.entries(exported)
+        .filter(([path]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(path))
+        .map(([, bytes]) => new TextDecoder().decode(bytes))
+        .find((xml) => xml.includes('algorithmName="MD5"'));
+      expect(exportedSheetXml).toContain('algorithmName="MD5"');
+    } finally {
+      controller.destroy();
+      controller.getHooks().doc.destroy();
+    }
   });
 });
 

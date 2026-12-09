@@ -19,13 +19,11 @@ async function fillCell(page: Page, reference: string, value: string) {
 }
 
 async function importCsv(page: Page, name: string, contents: string) {
-  await page.getByTestId('menubar-excel-trigger').click();
   await page.getByTestId('menubar-import-input').setInputFiles({
     name,
     mimeType: 'text/csv',
     buffer: Buffer.from(contents),
   });
-  await page.keyboard.press('Escape');
   await expect(page.getByTestId('formula-editor-trigger')).toHaveText(
     contents.split(/\r?\n/, 1)[0].split(',', 1)[0],
   );
@@ -34,7 +32,7 @@ async function importCsv(page: Page, name: string, contents: string) {
 async function openContextMenu(page: Page) {
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
-    position: { x: 40, y: 40 },
+    position: { x: 90, y: 57 },
   });
   await expect(page.getByTestId('context-menu')).toBeVisible();
 }
@@ -102,6 +100,63 @@ test('fill series populates a selected range from its starting value', async ({ 
 
   await selectRange(page, 'A4');
   await expect(page.getByTestId('formula-editor-trigger')).toHaveText('5');
+});
+
+test('inserts a sparkline from a selected source range', async ({ page }) => {
+  await addSheet(page);
+  await fillCell(page, 'A1', '1');
+  await fillCell(page, 'A2', '3');
+  await fillCell(page, 'A3', '2');
+  await selectRange(page, 'B1');
+  await page.getByTestId(MAIN_CANVAS).click({
+    button: 'right',
+    position: { x: 165, y: 57 },
+  });
+  await page.getByTestId('context-menu-sparkline').click();
+
+  await expect(page.getByTestId('sparkline-dialog')).toBeVisible();
+  await page.getByTestId('sparkline-source').fill('A1:A3');
+  await page.getByTestId('dialog-confirm-button').click();
+
+  await page.getByTestId(MAIN_CANVAS).click({
+    button: 'right',
+    position: { x: 165, y: 57 },
+  });
+  await expect(page.getByTestId('context-menu-remove-sparkline')).toBeVisible();
+});
+
+test('creates a top-N conditional-format rule', async ({ page }) => {
+  await addSheet(page);
+  await fillCell(page, 'A1', '1');
+  await fillCell(page, 'A2', '5');
+  await fillCell(page, 'A3', '3');
+  await selectRange(page, 'A1:A3');
+  await openContextMenu(page);
+  await page.getByTestId('context-menu-conditional-format').click();
+
+  await expect(page.getByTestId('conditional-format-dialog')).toBeVisible();
+  await page.getByTestId('conditional-format-kind').getByRole('button').click();
+  await page.getByRole('option', { name: 'Top/bottom values', exact: true }).click();
+  await page.getByTestId('conditional-format-rank').fill('1');
+  await page.getByTestId('dialog-confirm-button').click();
+
+  await selectRange(page, 'A1:A3');
+  await openContextMenu(page);
+  await page.getByTestId('context-menu-conditional-format').click();
+  await expect(page.getByTestId('conditional-format-rules')).toContainText('Top/bottom values');
+});
+
+test('splits the sheet at the active cell and can remove the split', async ({ page }) => {
+  await addSheet(page);
+  await selectRange(page, 'B2');
+  const canvas = page.getByTestId(MAIN_CANVAS);
+  const splitPoint = { x: 165, y: 79 };
+  await canvas.click({ button: 'right', position: splitPoint });
+  await page.getByTestId('context-menu-split').click();
+
+  await canvas.click({ button: 'right', position: splitPoint });
+  await expect(page.getByTestId('context-menu-unsplit')).toBeVisible();
+  await page.getByTestId('context-menu-unsplit').click();
 });
 
 test('text to columns splits a cell using the configured delimiter', async ({ page }) => {

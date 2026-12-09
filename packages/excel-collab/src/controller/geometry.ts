@@ -9,6 +9,7 @@ export interface GeometryHost {
   getRowHeight(row: number, sheetId?: string): number;
   getColWidth(col: number, sheetId?: string): number;
   getFreeze(sheetId?: string): { row: number; col: number; width: number; height: number };
+  getSplit(sheetId?: string): { row: number; col: number; width: number; height: number };
   getZoom(): number;
 }
 
@@ -103,6 +104,34 @@ export class SheetGeometry {
     const sheetId = range.sheetId || this.host.getCurrentSheetId();
     const size = this.host.getHeaderSize();
     const scroll = this.host.getScroll(sheetId);
+    const split = this.host.getSplit(sheetId);
+    if (split.row || split.col) {
+      const top = !split.row || row < split.row;
+      const left = !split.col || col < split.col;
+      const pane = `${top ? 'top' : 'bottom'}${left ? 'Left' : 'Right'}` as
+        | 'topLeft'
+        | 'topRight'
+        | 'bottomLeft'
+        | 'bottomRight';
+      const paneScroll = scroll.panes?.[pane] ?? {
+        row: top ? 0 : split.row,
+        col: left ? 0 : split.col,
+      };
+      return {
+        left:
+          size.width +
+          (left ? 0 : split.width) +
+          (col >= paneScroll.col
+            ? this.colSum(sheetId, paneScroll.col, col)
+            : -this.colSum(sheetId, col, paneScroll.col)),
+        top:
+          size.height +
+          (top ? 0 : split.height) +
+          (row >= paneScroll.row
+            ? this.rowSum(sheetId, paneScroll.row, row)
+            : -this.rowSum(sheetId, row, paneScroll.row)),
+      };
+    }
     const freeze = this.host.getFreeze(sheetId);
     // Frozen rows/columns sit right after the headers; the rest scrolls below/right of them.
     const left =

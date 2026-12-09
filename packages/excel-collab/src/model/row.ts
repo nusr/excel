@@ -42,10 +42,14 @@ export class RowManager implements IRow {
       if (key === undefined) throw new RangeError('Row is outside the worksheet');
       const old = this.getRow(r);
 
-      if (old.isHide === isHide) {
+      if (isHide && old.isHide && !old.hiddenByOutline) continue;
+      if (!isHide && !old.isHide && !old.manuallyHidden) {
         continue;
       }
-      const newData = { ...old, isHide };
+      const newData = { ...old, isHide: isHide || old.hiddenByOutline === true };
+      if (isHide && (old.outlineGroups?.length || old.hiddenByOutline))
+        newData.manuallyHidden = true;
+      else delete newData.manuallyHidden;
 
       this.getModel().set(key, newData);
     }
@@ -67,6 +71,21 @@ export class RowManager implements IRow {
       };
     }
     return { ...temp };
+  }
+  setRowItem(row: number, item: Partial<CustomItem>, sheetId?: string): void {
+    const id = sheetId || this.model.getCurrentSheetId();
+    const key = this.model.getRoot().sizeKey(id, 'rows', row);
+    if (key === undefined) throw new RangeError('Row is outside the worksheet');
+    const next = { ...this.getRow(row, id), ...item };
+    for (const field of [
+      'outlineGroups',
+      'outlineLevel',
+      'hiddenByOutline',
+      'manuallyHidden',
+    ] as const) {
+      if (item[field] === undefined) delete next[field];
+    }
+    this.getModel().set(key, next);
   }
   /* jscpd:ignore-start */
   setRowHeight(row: number, height: number, sheetId?: string): void {

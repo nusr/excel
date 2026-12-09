@@ -4,21 +4,29 @@ import type { PointerEvent } from 'react';
 const EDGE = 4;
 
 /**
- * The frozen-pane dividers can be dragged to move the split: drop them on another row or
- * column boundary to freeze up to there, or back into the headers to unfreeze that axis.
+ * Pane dividers can be dragged to another row or column boundary, or back into the headers
+ * to remove that axis.
  */
 export class DividerHandler implements EventHandler {
   private axis: 'row' | 'col' | undefined;
   private pointerId = -1;
+  private isSplit = false;
 
   private hit(data: EventData): 'row' | 'col' | undefined {
     const { controller, x, y } = data;
     const freeze = controller.getFreeze();
+    const split = controller.getSplit();
     const header = controller.getHeaderSize();
     if (freeze.row && Math.abs(y - (header.height + freeze.height)) <= EDGE && x >= header.width) {
       return 'row';
     }
     if (freeze.col && Math.abs(x - (header.width + freeze.width)) <= EDGE && y >= header.height) {
+      return 'col';
+    }
+    if (split.row && Math.abs(y - (header.height + split.height)) <= EDGE && x >= header.width) {
+      return 'row';
+    }
+    if (split.col && Math.abs(x - (header.width + split.width)) <= EDGE && y >= header.height) {
       return 'col';
     }
     return undefined;
@@ -35,6 +43,8 @@ export class DividerHandler implements EventHandler {
     if (!axis) return false;
     this.axis = axis;
     this.pointerId = event.pointerId;
+    const split = data.controller.getSplit();
+    this.isSplit = Boolean(split.row || split.col);
     event.currentTarget.setPointerCapture?.(event.pointerId);
     return true;
   }
@@ -53,6 +63,9 @@ export class DividerHandler implements EventHandler {
     const { controller, position, x, y } = data;
     const header = controller.getHeaderSize();
     const freeze = controller.getFreeze();
+    const split = controller.getSplit();
+    const isSplit = this.isSplit;
+    this.isSplit = false;
     const insideHeader = axis === 'row' ? y < header.height : x < header.width;
     let next = insideHeader ? 0 : undefined;
     if (next === undefined && position) {
@@ -66,7 +79,10 @@ export class DividerHandler implements EventHandler {
       next = margin > size / 2 ? index + 1 : index;
     }
     if (next === undefined) return true;
-    if (axis === 'row') controller.setFreeze(next, freeze.col);
+    if (isSplit) {
+      if (axis === 'row') controller.setSplit(next, split.col);
+      else controller.setSplit(split.row, next);
+    } else if (axis === 'row') controller.setFreeze(next, freeze.col);
     else controller.setFreeze(freeze.row, next);
     return true;
   }

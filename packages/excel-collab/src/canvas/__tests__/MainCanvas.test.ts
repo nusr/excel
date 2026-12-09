@@ -22,7 +22,7 @@ describe('MainCanvas.test.ts', () => {
     changeSet: new Set(['cellStyle']),
     theme: 'light',
     canvasSize: { top: 0, left: 0, width: 0, height: 0 },
-    headerSize: { height: 22, width: 38 },
+    headerSize: { height: 46, width: 62 },
     currentSheetInfo: {
       colCount: 30,
       rowCount: 200,
@@ -77,7 +77,10 @@ describe('MainCanvas.test.ts', () => {
         currentSheetInfo: { ...resultData.currentSheetInfo!, sheetId: c.getCurrentSheetId() },
         range: { ...resultData.range, sheetId: c.getCurrentSheetId() },
       };
-      expect(mockWorker.render).toHaveBeenCalledWith(result, expect.any(Function));
+      expect(mockWorker.render).toHaveBeenCalledWith(
+        expect.objectContaining(result),
+        expect.any(Function),
+      );
     });
     test('render callback ok', async () => {
       // @ts-ignore

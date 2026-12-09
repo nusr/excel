@@ -8,7 +8,7 @@ import type {
   IWindowSize,
   ModelJSON,
 } from '../types';
-import { dpr } from '../util';
+import { DEFAULT_WORKBOOK_THEME, dpr, getWorksheetKey } from '../util';
 import { getTheme } from '../theme';
 import { transfer, proxy } from 'comlink';
 import { getEditorStores } from '../containers/store';
@@ -18,6 +18,33 @@ function pickSheet<T>(data: Record<string, T>, sheetId: string, pattern: RegExp)
   const result: Record<string, T> = {};
   for (const [key, value] of Object.entries(data)) {
     if (key.startsWith(prefix) && pattern.test(key.slice(prefix.length))) result[key] = value;
+  }
+  return result;
+}
+
+function sparklineValues(
+  cells: ModelJSON['worksheets'],
+  sheetData: ModelJSON['worksheets'],
+): Record<string, number[]> {
+  const result: Record<string, number[]> = {};
+  for (const [key, cell] of Object.entries(sheetData)) {
+    const sparkline = cell.sparkline;
+    if (!sparkline) continue;
+    const { source } = sparkline;
+    if (source.rowCount <= 0 || source.colCount <= 0) continue;
+    const count = source.rowCount * source.colCount;
+    const step = Math.max(1, Math.ceil(count / 1000));
+    const values: number[] = [];
+    for (let index = 0; index < count; index += step) {
+      const row = source.row + Math.floor(index / source.colCount);
+      const col = source.col + (index % source.colCount);
+      const value = cells[getWorksheetKey(source.sheetId, row, col)]?.value;
+      if (typeof value === 'number' && Number.isFinite(value)) values.push(value);
+      else if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+        values.push(Number(value));
+      }
+    }
+    result[key] = values;
   }
   return result;
 }
@@ -93,8 +120,16 @@ export class MainCanvas implements MainView {
       copyRange,
       currentMergeCells: controller.getMergeCellList(currentId),
       autoFilter: filter,
+      tables: controller.getTables(currentId),
+      namedStyles: snapshot.namedStyles ?? {},
+      workbookTheme: snapshot.workbookTheme ?? DEFAULT_WORKBOOK_THEME,
       zoom: controller.getZoom(),
       conditionalFormats: controller.getConditionalFormats(currentId),
+      conditionalFormulaContext: {
+        definedNames: snapshot.definedNames,
+        currentSheetId: currentId,
+        workbook: Object.values(snapshot.workbook),
+      },
       formulaReferences: getEditorStores(controller).core.getState().formulaReferences,
     };
     // Sheet data only changes with the document, so skip re-sending it on scroll/selection.
@@ -112,7 +147,9 @@ export class MainCanvas implements MainView {
       }
       eventData.customHeight = customHeight;
       eventData.customWidth = pickSheet(snapshot.customWidth, currentId, /^\d+$/);
-      eventData.sheetData = pickSheet(snapshot.worksheets, currentId, /^\d+_\d+$/);
+      const sheetData = pickSheet(snapshot.worksheets, currentId, /^\d+_\d+$/);
+      eventData.sheetData = sheetData;
+      eventData.sparklineValues = sparklineValues(snapshot.worksheets, sheetData);
       this.lastSent = { snapshot, sheetId: currentId };
     }
 

@@ -15,7 +15,9 @@ import type {
   ModelCellType,
   DrawingElement,
   AutoFilterItem,
+  TableItem,
   ConditionalFormatRule,
+  WorkbookProtection,
 } from './types/model';
 import type { ResultType } from './types/parser';
 import type { IRange } from './types/range';
@@ -25,7 +27,7 @@ import {
   type BoundFormula,
 } from './formula/bindings';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const SHARED_KEYS = [
   'workbook',
   'worksheets',
@@ -35,7 +37,11 @@ export const SHARED_KEYS = [
   'definedNames',
   'drawings',
   'autoFilter',
+  'tables',
   'conditionalFormats',
+  'namedStyles',
+  'workbookTheme',
+  'workbookProtection',
 ] as const;
 export type SharedKey = (typeof SHARED_KEYS)[number];
 const CELL_PREFIX = 'excel:cell:';
@@ -56,8 +62,9 @@ type CellContent = {
   value: ResultType;
   formula?: string;
   binding?: BoundFormula<AnchoredRange>;
+  spillValues?: ResultType[][];
 };
-type ComputedValue = { revision: string; value: ResultType };
+type ComputedValue = { revision: string; value: ResultType; spillValues?: ResultType[][] };
 type StoredCellValue = ModelCellType[keyof ModelCellType] | CellContent | ComputedValue;
 export type SharedType = AbstractType<any>;
 export interface CellMap {
@@ -117,8 +124,11 @@ export function readSheet(sheet: TypedMap<SharedSheet>): WorksheetType {
   const tabColor = sheet.get('tabColor');
   const freezeRow = sheet.get('freezeRow');
   const freezeCol = sheet.get('freezeCol');
+  const splitRow = sheet.get('splitRow');
+  const splitCol = sheet.get('splitCol');
   const isProtected = sheet.get('isProtected');
   const protectionHash = sheet.get('protectionHash');
+  const pageSetup = sheet.get('pageSetup');
   return {
     sheetId: sheet.get('sheetId')!,
     name: sheet.get('name')!,
@@ -129,8 +139,11 @@ export function readSheet(sheet: TypedMap<SharedSheet>): WorksheetType {
     ...(tabColor === undefined ? {} : { tabColor }),
     ...(freezeRow ? { freezeRow } : {}),
     ...(freezeCol ? { freezeCol } : {}),
+    ...(splitRow ? { splitRow } : {}),
+    ...(splitCol ? { splitCol } : {}),
     ...(isProtected ? { isProtected } : {}),
     ...(isProtected && protectionHash ? { protectionHash } : {}),
+    ...(pageSetup ? { pageSetup } : {}),
   };
 }
 
@@ -158,7 +171,7 @@ export class SharedRoot {
     trackDocVersion(doc);
     const meta = doc.getMap('excel:meta');
     const version = meta.get('version');
-    if (version === 2) upgradeDocument(doc);
+    if (version === 2 || version === 3) upgradeDocument(doc);
     else if (version !== undefined && version !== PROTOCOL_VERSION) {
       throw new Error(`Unsupported collaboration protocol: ${version}`);
     }
@@ -209,10 +222,24 @@ export class SharedRoot {
             const next = { ...previous, [field]: value };
             if (field === 'value') next.formula = previous.formula === undefined ? undefined : '';
             cell.set('content', this.makeContent(key, next));
-          } else cell.set(field, value);
+          } else {
+            cell.set(field, value);
+            if (field === 'sparkline') {
+              const sparkline = value as ModelCellType['sparkline'];
+              if (sparkline) this.bindRange(`sparkline:${key}`, sparkline.source);
+              else this.anchors.delete(`sparkline:${key}`);
+            }
+          }
+          for (const [key, item] of this.get('tables')) {
+            const range = item.get('range');
+            if (range) this.bindRange(`table:${key}`, range);
+          }
           return value;
         },
-        clear: () => cell.clear(),
+        clear: () => {
+          cell.clear();
+          this.anchors.delete(`sparkline:${key}`);
+        },
         toJSON: () => this.readCell(key, cell),
       };
       this.cellFacades.set(key, facade);
@@ -250,14 +277,18 @@ export class SharedRoot {
     const { content: rawContent, computed: rawComputed, ...styles } = cell.toJSON();
     const content = isContent(rawContent) ? rawContent : undefined;
     const computed = isContent(rawComputed) ? rawComputed : undefined;
-    const result = {
+    const currentComputed =
+      computed && content && computed.revision === content.revision ? computed : undefined;
+    const result: ModelCellType = {
       ...styles,
-      value:
-        computed && content && computed.revision === content.revision
-          ? computed.value
-          : (content?.value ?? ''),
+      value: currentComputed ? currentComputed.value : (content?.value ?? ''),
       ...(content?.formula === undefined ? {} : { formula: content.formula }),
+      ...(currentComputed?.spillValues ? { spillValues: currentComputed.spillValues } : {}),
     };
+    if (result.sparkline) {
+      const source = this.range(`sparkline:${key}`, result.sparkline.source, context?.indexOf);
+      if (source) result.sparkline = { ...result.sparkline, source };
+    }
     const binding = content?.binding;
     const coordinate =
       render && binding ? (context?.coordinate ?? this.cellCoordinate(key)) : undefined;
@@ -310,17 +341,25 @@ export class SharedRoot {
     const raw = this.doc.getMap<StoredCellValue>(`${CELL_PREFIX}${key}`);
     raw.clear();
     const { value, formula, ...styles } = data;
+    delete styles.spillValues;
+    delete styles.spillAnchor;
     for (const [field, fieldValue] of Object.entries(styles)) raw.set(field, fieldValue);
     raw.set(
       'content',
       this.makeContent(key, { value: value ?? '', ...(formula === undefined ? {} : { formula }) }),
     );
   }
-  setComputedValue(key: string, value: ResultType) {
+  setComputedValue(key: string, value: ResultType, spillValues?: ResultType[][]) {
     const raw = this.doc.getMap<StoredCellValue>(`${CELL_PREFIX}${key}`);
     const valueBefore = raw.get('content');
     const content = isContent(valueBefore) ? valueBefore : undefined;
-    if (content?.formula) raw.set('computed', { revision: content.revision, value });
+    if (content?.formula) {
+      raw.set('computed', {
+        revision: content.revision,
+        value,
+        ...(spillValues ? { spillValues } : {}),
+      });
+    }
   }
   anchorRange(range: IRange): AnchoredRange | undefined {
     const sheet = this.get('workbook').get(range.sheetId);
@@ -427,6 +466,8 @@ export class SharedRoot {
     for (const [key, rule] of this.get('conditionalFormats'))
       this.bindRange(`cf:${key}`, rule.range);
     for (const [key, cell] of this.cells()) {
+      const sparkline = cell.get('sparkline');
+      if (sparkline) this.bindRange(`sparkline:${key}`, sparkline.source);
       const formula = cell.get('formula');
       if (formula) this.bindFormula(key, formula, true);
     }
@@ -596,6 +637,51 @@ export class SharedRoot {
         );
       }
     }
+    for (const [key, anchor] of Object.entries(worksheets)) {
+      const spillValues = anchor.spillValues;
+      if (!anchor.formula || !spillValues) continue;
+      const parts = key.split('_');
+      const col = Number(parts.pop());
+      const row = Number(parts.pop());
+      const sheetId = parts.join('_');
+      const sheet = workbook[sheetId];
+      if (!sheet || !Number.isInteger(row) || !Number.isInteger(col)) continue;
+      let blocked =
+        row + spillValues.length > sheet.rowCount ||
+        col + (spillValues[0]?.length ?? 0) > sheet.colCount;
+      if (!blocked) {
+        for (let spillRow = 0; spillRow < spillValues.length && !blocked; spillRow++) {
+          for (let spillCol = 0; spillCol < spillValues[spillRow].length && !blocked; spillCol++) {
+            if (spillRow === 0 && spillCol === 0) continue;
+            const target = worksheets[`${sheetId}_${row + spillRow}_${col + spillCol}`];
+            if (
+              target &&
+              target.spillAnchor !== key &&
+              (target.spillAnchor || target.formula || target.value !== '')
+            ) {
+              blocked = true;
+            }
+          }
+        }
+      }
+      if (blocked) {
+        const result = { ...anchor, value: '#SPILL!' };
+        delete result.spillValues;
+        worksheets[key] = result;
+        continue;
+      }
+      for (let spillRow = 0; spillRow < spillValues.length; spillRow++) {
+        for (let spillCol = 0; spillCol < spillValues[spillRow].length; spillCol++) {
+          if (spillRow === 0 && spillCol === 0) continue;
+          const targetKey = `${sheetId}_${row + spillRow}_${col + spillCol}`;
+          worksheets[targetKey] = {
+            ...worksheets[targetKey],
+            value: spillValues[spillRow][spillCol],
+            spillAnchor: key,
+          };
+        }
+      }
+    }
     const sizes = (key: 'customHeight' | 'customWidth', axis: 'rows' | 'cols') => {
       const result: ModelJSON['customHeight'] = {};
       for (const [keyId, value] of this.get(key)) {
@@ -613,6 +699,9 @@ export class SharedRoot {
       }
       return result;
     };
+    const namedStyles = Object.fromEntries(this.get('namedStyles').entries());
+    const workbookTheme = this.get('workbookTheme').get('theme');
+    const workbookProtection: WorkbookProtection = this.get('workbookProtection').toJSON();
     return {
       workbook,
       worksheets,
@@ -649,12 +738,26 @@ export class SharedRoot {
           .map((key) => [key, this.filter(key)])
           .filter(([, value]) => value),
       ),
+      tables: Object.fromEntries(
+        Array.from(this.get('tables').keys())
+          .map((key) => [key, this.table(key)])
+          .filter(([, value]) => value),
+      ),
       conditionalFormats: Object.fromEntries(
         Array.from(this.get('conditionalFormats').entries())
           .map(([key, rule]) => [key, this.conditionalFormat(key, rule, indexOf)])
           .filter(([, value]) => value),
       ),
+      ...(Object.keys(namedStyles).length ? { namedStyles } : {}),
+      ...(workbookTheme ? { workbookTheme } : {}),
+      ...(Object.keys(workbookProtection).length ? { workbookProtection } : {}),
     };
+  }
+  table(id: string): TableItem | undefined {
+    const item = this.get('tables').get(id)?.toJSON();
+    if (!item || !this.get('workbook').has(item.range.sheetId)) return undefined;
+    const range = this.range(`table:${id}`, item.range);
+    return range ? { ...item, range } : undefined;
   }
   conditionalFormat(
     key: string,
@@ -668,6 +771,15 @@ export class SharedRoot {
 }
 
 export function hydrateDocument(doc: Doc, json: ModelJSON) {
+  const protection = json.workbookProtection;
+  if (
+    protection &&
+    ((protection.lockStructure !== undefined && typeof protection.lockStructure !== 'boolean') ||
+      (protection.lockWindows !== undefined && typeof protection.lockWindows !== 'boolean') ||
+      (protection.protectionHash !== undefined && typeof protection.protectionHash !== 'string'))
+  ) {
+    throw new Error('Invalid workbook protection in stored document');
+  }
   for (const sheet of Object.values(json.workbook ?? {})) {
     if (
       !Number.isInteger(sheet.rowCount) ||
@@ -714,9 +826,25 @@ export function hydrateDocument(doc: Doc, json: ModelJSON) {
     for (const [id, value] of Object.entries(json.autoFilter ?? {})) {
       root.get('autoFilter').set(id, new YMap(Object.entries(value)) as TypedMap<AutoFilterItem>);
     }
+    for (const [id, value] of Object.entries(json.tables ?? {})) {
+      root.get('tables').set(id, new YMap(Object.entries(value)) as TypedMap<TableItem>);
+    }
     for (const [id, value] of Object.entries(json.conditionalFormats ?? {})) {
       root.get('conditionalFormats').set(id, { ...value, id });
     }
+    for (const [name, style] of Object.entries(json.namedStyles ?? {})) {
+      root.get('namedStyles').set(name, style);
+    }
+    if (json.workbookTheme) {
+      root.get('workbookTheme').set('theme', json.workbookTheme);
+    }
+    const workbookProtection = root.get('workbookProtection');
+    if (protection?.lockStructure !== undefined)
+      workbookProtection.set('lockStructure', protection.lockStructure);
+    if (protection?.lockWindows !== undefined)
+      workbookProtection.set('lockWindows', protection.lockWindows);
+    if (protection?.protectionHash !== undefined)
+      workbookProtection.set('protectionHash', protection.protectionHash);
     for (const key of ['customHeight', 'customWidth'] as const) {
       for (const [id, value] of Object.entries(json[key] ?? {})) {
         const separator = id.lastIndexOf('_');
@@ -742,10 +870,14 @@ export function hydrateDocument(doc: Doc, json: ModelJSON) {
   }, 'initialization');
 }
 
-export function upgradeDocument(doc: Doc): { fromVersion: 2 | 3; version: 3 } {
+export function upgradeDocument(doc: Doc): { fromVersion: 2 | 3 | 4; version: 4 } {
   const meta = doc.getMap('excel:meta');
   const version = meta.get('version');
-  if (version === undefined || version === PROTOCOL_VERSION) return { fromVersion: 3, version: 3 };
+  if (version === undefined || version === PROTOCOL_VERSION) return { fromVersion: 4, version: 4 };
+  if (version === 3) {
+    doc.transact(() => meta.set('version', PROTOCOL_VERSION), 'protocol-migration');
+    return { fromVersion: 3, version: 4 };
+  }
   if (version !== 2) throw new Error(`Unsupported collaboration protocol: ${version}`);
   if (doc.getMap('excel').size) throw new Error('Unsupported legacy collaboration root');
   const workbook = doc.getMap<TypedMap<SharedSheet>>('excel:workbook');
@@ -826,7 +958,7 @@ export function upgradeDocument(doc: Doc): { fromVersion: 2 | 3; version: 3 } {
     }
     root.bindMetadata();
   }, 'protocol-migration');
-  return { fromVersion: 2, version: 3 };
+  return { fromVersion: 2, version: 4 };
 }
 
 export function initializeEmptyDocument(doc: Doc) {

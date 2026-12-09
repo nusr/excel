@@ -6,6 +6,7 @@ import {
   EMergeCellType,
   EHorizontalAlign,
   EVerticalAlign,
+  EditorStatus,
 } from '../../types';
 import type { StoreApi } from 'zustand';
 import { shallow } from 'zustand/shallow';
@@ -18,6 +19,8 @@ import {
   getFormatCode,
   parseNumber,
   KEY_LIST,
+  DEFAULT_WORKBOOK_THEME,
+  resolveWorkbookCellStyle,
 } from '../../util';
 import { getThemeColor } from '../../theme';
 import {
@@ -113,18 +116,18 @@ function updateActiveCell(
   controller: IController,
   canvas: HTMLCanvasElement,
   stores: EditorStores,
+  styleOnly = false,
 ) {
   const { range: activeCell, isMerged } = controller.getActiveRange();
   const sheetId = activeCell.sheetId || controller.getCurrentSheetId();
   const cell = controller.getCell(activeCell);
-  const defineName = controller.getDefineName({
-    row: activeCell.row,
-    col: activeCell.col,
-    rowCount: 1,
-    colCount: 1,
-    sheetId,
-  });
-  let fontFamily = cell?.fontFamily ?? '';
+  const snapshot = controller.model.getRoot().snapshot();
+  const style = resolveWorkbookCellStyle(
+    cell ?? {},
+    snapshot.namedStyles ?? {},
+    snapshot.workbookTheme ?? DEFAULT_WORKBOOK_THEME,
+  );
+  let fontFamily = style.fontFamily ?? '';
   if (!fontFamily) {
     let defaultFontFamily = '';
     const list = stores.core.getState().fontFamilies;
@@ -149,9 +152,9 @@ function updateActiveCell(
     verticalAlign = EVerticalAlign.MIDDLE,
     indent = 0,
     textRotation = 0,
-  } = cell || {};
+  } = style;
 
-  const numberFormat = cell?.numberFormat || DEFAULT_FORMAT_CODE;
+  const numberFormat = style.numberFormat || DEFAULT_FORMAT_CODE;
   const isRight = numberFormat === DEFAULT_FORMAT_CODE && typeof cell?.value === 'number';
   const horAlign = horizontalAlign ?? (isRight ? EHorizontalAlign.RIGHT : EHorizontalAlign.LEFT);
   let displayValue = numberFormatUtil(cell?.value, numberFormat);
@@ -174,12 +177,21 @@ function updateActiveCell(
     }
   }
 
-  updateStore(stores.activeCell, {
-    ...getActiveCellPosition(controller, canvas),
-    value: cell?.formula || realValue,
-    defineName,
-    displayValue: cell?.formula || displayValue,
-  });
+  if (!styleOnly || stores.core.getState().editorStatus === EditorStatus.NONE) {
+    const defineName = controller.getDefineName({
+      row: activeCell.row,
+      col: activeCell.col,
+      rowCount: 1,
+      colCount: 1,
+      sheetId,
+    });
+    updateStore(stores.activeCell, {
+      ...getActiveCellPosition(controller, canvas),
+      value: cell?.formula || realValue,
+      defineName,
+      displayValue: cell?.formula || displayValue,
+    });
+  }
 
   updateStore(stores.style, {
     isBold,
@@ -225,6 +237,9 @@ const handleStateChange = (
   if (activeCellChanged) {
     updateActiveCell(controller, canvas, stores);
   } else {
+    if (changeSet.has('namedStyles') || changeSet.has('workbookTheme')) {
+      updateActiveCell(controller, canvas, stores, true);
+    }
     if (viewportChanged) {
       updateStore(stores.activeCell, getActiveCellPosition(controller, canvas));
     }

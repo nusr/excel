@@ -8,13 +8,11 @@ async function selectCell(page: Page, reference: string) {
 }
 
 async function prepareFilter(page: Page) {
-  await page.getByTestId('menubar-excel-trigger').click();
   await page.getByTestId('menubar-import-input').setInputFiles({
     name: 'filter-data.csv',
     mimeType: 'text/csv',
     buffer: Buffer.from('Name,Score\nAlpha,10\nBeta,20\nAlpha,30\nGamma,40'),
   });
-  await page.keyboard.press('Escape');
   await expect(page.getByTestId('formula-editor-trigger')).toHaveText('Name');
   await selectCell(page, 'A1:B5');
   await page.getByTestId('toolbar-filter').click();
@@ -22,7 +20,7 @@ async function prepareFilter(page: Page) {
 
 test('filter searches values and skips filtered-out rows', async ({ page }, testInfo) => {
   await prepareFilter(page);
-  await page.getByTestId(MAIN_CANVAS).click({ position: { x: 106, y: 36 } });
+  await page.getByTestId(MAIN_CANVAS).click({ position: { x: 130, y: 57 } });
   const panel = page.getByTestId('filter-modal');
   await expect(panel).toBeVisible();
   await page.getByRole('textbox', { name: 'Search values' }).fill('alp');
@@ -39,7 +37,7 @@ for (const width of [1280, 390]) {
   test(`numeric filter remains usable at ${width}px`, async ({ page }, testInfo) => {
     await prepareFilter(page);
     await page.setViewportSize({ width, height: 800 });
-    await page.getByTestId(MAIN_CANVAS).click({ position: { x: 182, y: 36 } });
+    await page.getByTestId(MAIN_CANVAS).click({ position: { x: 206, y: 57 } });
     const panel = page.getByTestId('filter-modal');
     await expect(panel).toBeVisible();
     await page.getByTestId('filter-mode').getByRole('button').click();

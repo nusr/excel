@@ -32,7 +32,7 @@ test('context menu copy option', async ({ page }) => {
   // Right click to open context menu
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
-    position: { x: 40, y: 40 },
+    position: { x: 90, y: 57 },
   });
   await sleep(100);
 
@@ -63,7 +63,7 @@ test('context menu cut option', async ({ page }) => {
   // Right click to open context menu
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
-    position: { x: 40, y: 40 },
+    position: { x: 90, y: 57 },
   });
   await sleep(100);
 
@@ -131,7 +131,7 @@ test('context menu has insert row options', async ({ page }) => {
   // Right click to open context menu
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
-    position: { x: 40, y: 40 },
+    position: { x: 90, y: 57 },
   });
   await sleep(200);
 
@@ -159,7 +159,7 @@ test('context menu has insert column options', async ({ page }) => {
   // Right click to open context menu
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
-    position: { x: 40, y: 40 },
+    position: { x: 90, y: 57 },
   });
   await sleep(200);
 

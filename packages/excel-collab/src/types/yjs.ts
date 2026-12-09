@@ -5,8 +5,12 @@ import type {
   CustomItem,
   DrawingElement,
   AutoFilterItem,
+  TableItem,
   ModelScroll,
   ConditionalFormatRule,
+  NamedStyle,
+  WorkbookTheme,
+  WorkbookProtection,
 } from './model';
 import type { IRange } from './range';
 
@@ -54,6 +58,7 @@ export type YRange = TypedMap<Record<string, IRange>>;
 export type YCustomSize = TypedMap<Record<string, CustomItem>>;
 export type YDrawings = TypedMap<Record<string, TypedMap<DrawingElement>>>;
 export type YAutoFilter = TypedMap<Record<string, TypedMap<AutoFilterItem>>>;
+export type YTables = TypedMap<Record<string, TypedMap<TableItem>>>;
 export type YConditionalFormats = TypedMap<Record<string, ConditionalFormatRule>>;
 export type YScroll = TypedMap<Record<string, TypedMap<ModelScroll>>>;
 
@@ -68,7 +73,11 @@ export type YjsModelJson = {
   drawings: YDrawings; // key: uuid, chart floatImage
   rangeMap: YRange; // key: sheetId
   autoFilter: YAutoFilter; // key: sheetId
+  tables: YTables; // key: table id
   conditionalFormats: YConditionalFormats; // key: rule id
+  namedStyles: TypedMap<Record<string, NamedStyle>>;
+  workbookTheme: TypedMap<Record<string, WorkbookTheme>>;
+  workbookProtection: TypedMap<WorkbookProtection>;
   scroll: YScroll; // key: sheetId
 };
 
@@ -81,9 +90,16 @@ type Convert<T> =
         }
     : NonNullable<T>;
 
-export type ModelJSON = Omit<Convert<YjsModelJson>, 'workbook' | 'worksheets'> & {
+export type ModelJSON = Omit<
+  Convert<YjsModelJson>,
+  'workbook' | 'worksheets' | 'tables' | 'namedStyles' | 'workbookTheme' | 'workbookProtection'
+> & {
   workbook: Record<string, WorksheetType>;
   worksheets: Record<string, ModelCellType>;
+  tables?: Record<string, TableItem>;
+  namedStyles?: Record<string, NamedStyle>;
+  workbookTheme?: WorkbookTheme;
+  workbookProtection?: WorkbookProtection;
 };
 
 export type ModelRoot = import('../protocol').SharedRoot;

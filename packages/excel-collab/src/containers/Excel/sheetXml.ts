@@ -7,13 +7,20 @@ import type {
   StyleType,
   ValidationOperator,
   ChartType,
+  ChartDisplayOptions,
   DrawingElement,
+  Sparkline,
+  SparklineType,
+  WorkbookProtection,
 } from '../../types';
 import {
   intToColumnName,
   parseReference,
   encodeModernProtectionHash,
   decodeModernProtectionHash,
+  encodeUnsupportedProtectionHash,
+  decodeUnsupportedProtectionHash,
+  isUnsupportedProtectionHash,
   isModernAlgorithm,
 } from '../../util';
 
@@ -83,15 +90,63 @@ const CHART_ELEMENTS: Record<string, ChartType> = {
   radarChart: 'radar',
   scatterChart: 'scatter',
   bubbleChart: 'bubble',
-  areaChart: 'line',
 };
 
 function chartType(doc: Document): ChartType | undefined {
   for (const element of Array.from(doc.querySelectorAll('*'))) {
+    if (element.localName === 'areaChart') {
+      return attr(descendants(element, 'grouping')[0], 'val') === 'stacked'
+        ? 'stackedArea'
+        : 'area';
+    }
+    if (
+      element.localName === 'barChart' &&
+      attr(descendants(element, 'grouping')[0], 'val') === 'stacked'
+    ) {
+      return 'stackedBar';
+    }
     const type = CHART_ELEMENTS[element.localName];
     if (type) return type;
   }
   return undefined;
+}
+
+function chartOptions(doc: Document): ChartDisplayOptions {
+  const legend = descendants(doc, 'legend')[0];
+  const legendPosition = attr(descendants(legend, 'legendPos')[0], 'val');
+  const axes = descendants(doc, 'catAx').concat(
+    descendants(doc, 'dateAx'),
+    descendants(doc, 'valAx'),
+  );
+  const axis = (local: string) => descendants(doc, local)[0];
+  const axisTitle = (node: Element | undefined) => childText(children(node, 'title')[0], 't');
+  const labelValue = descendants(doc, 'showVal').some((item) => attr(item, 'val') === '1');
+  return {
+    showLegend: Boolean(legend),
+    ...(legendPosition
+      ? {
+          legendPosition:
+            legendPosition === 't'
+              ? 'top'
+              : legendPosition === 'l'
+                ? 'left'
+                : legendPosition === 'r'
+                  ? 'right'
+                  : 'bottom',
+        }
+      : {}),
+    showXAxis: !axes.some(
+      (item) =>
+        (item.localName === 'catAx' || item.localName === 'dateAx') &&
+        attr(descendants(item, 'delete')[0], 'val') === '1',
+    ),
+    showYAxis: !axes.some(
+      (item) => item.localName === 'valAx' && attr(descendants(item, 'delete')[0], 'val') === '1',
+    ),
+    ...(axisTitle(axis('catAx')) ? { xAxisTitle: axisTitle(axis('catAx')) } : {}),
+    ...(axisTitle(axis('valAx')) ? { yAxisTitle: axisTitle(axis('valAx')) } : {}),
+    showDataLabels: labelValue,
+  };
 }
 
 function chartDataRange(
@@ -189,6 +244,7 @@ function parseCharts(
       originWidth: width,
       originHeight: height,
       chartType: type,
+      chartOptions: chartOptions(chartDoc),
       chartRange: range.toIRange(),
     });
   }
@@ -285,7 +341,7 @@ function customCondition(operator: string, value: string): FilterCondition {
   };
 }
 
-/** AutoFilter criteria of a sheet, keyed by the column index relative to the filter range. */
+/** Parses AutoFilter criteria, keyed by the column index relative to the filter range. */
 export function parseAutoFilter(
   sheetXml: Document,
 ): { ref: string; filters: Record<number, FilterValue> } | undefined {
@@ -387,9 +443,113 @@ export function parseConditionalFormats(
             color: color ?? '#638EC6',
             ...stop,
           });
+        } else if (type === 'top10') {
+          const rank = Number(attr(rule, 'rank') || 10);
+          if (!Number.isInteger(rank) || rank < 1) continue;
+          result.push({
+            id,
+            range: target,
+            type: 'top10',
+            rank,
+            ...(['1', 'true'].includes(attr(rule, 'percent')) ? { percent: true } : {}),
+            ...(['1', 'true'].includes(attr(rule, 'bottom')) ? { bottom: true } : {}),
+            style: dxfs[Number(attr(rule, 'dxfId'))] ?? {},
+            ...stop,
+          });
+        } else if (type === 'aboveAverage') {
+          const stdDev = Number(attr(rule, 'stdDev') || 0);
+          result.push({
+            id,
+            range: target,
+            type: 'aboveAverage',
+            ...(['0', 'false'].includes(attr(rule, 'aboveAverage')) ? { below: true } : {}),
+            ...(['1', 'true'].includes(attr(rule, 'equalAverage')) ? { equal: true } : {}),
+            ...(Number.isInteger(stdDev) && stdDev > 0 ? { stdDev } : {}),
+            style: dxfs[Number(attr(rule, 'dxfId'))] ?? {},
+            ...stop,
+          });
+        } else if (type === 'duplicateValues' || type === 'uniqueValues') {
+          result.push({
+            id,
+            range: target,
+            type: 'duplicateValues',
+            ...(type === 'uniqueValues' ? { unique: true } : {}),
+            style: dxfs[Number(attr(rule, 'dxfId'))] ?? {},
+            ...stop,
+          });
+        } else if (type === 'expression') {
+          const formula = children(rule, 'formula')[0]?.textContent?.trim();
+          if (!formula) continue;
+          result.push({
+            id,
+            range: target,
+            type: 'expression',
+            formula,
+            style: dxfs[Number(attr(rule, 'dxfId'))] ?? {},
+            ...stop,
+          });
+        } else if (type === 'iconSet') {
+          const iconSet = attr(children(rule, 'iconSet')[0], 'iconSet') || '3Arrows';
+          if (!['3Arrows', '3TrafficLights1', '3Symbols', '4Arrows', '5Arrows'].includes(iconSet)) {
+            continue;
+          }
+          const iconNode = children(rule, 'iconSet')[0];
+          result.push({
+            id,
+            range: target,
+            type: 'iconSet',
+            iconSet: iconSet as Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet'],
+            ...(['1', 'true'].includes(attr(iconNode, 'reverse')) ? { reverse: true } : {}),
+            ...(['0', 'false'].includes(attr(iconNode, 'showValue')) ? { showValue: false } : {}),
+            ...stop,
+          });
         }
       }
     }
+  }
+  return result;
+}
+
+export function parseSparklines(
+  sheetXml: Document,
+  sheetId: string,
+  nameToId: Record<string, string>,
+): Array<{ row: number; col: number; sparkline: Sparkline }> {
+  const result: Array<{ row: number; col: number; sparkline: Sparkline }> = [];
+  for (const node of descendants(sheetXml, 'sparkline')) {
+    let group: Element | null = node.parentElement;
+    while (group && group.localName !== 'sparklineGroup') group = group.parentElement;
+    if (!group) continue;
+
+    const source = parseReference(childText(node, 'f'), (name) => nameToId[name] ?? '');
+    const location = parseReference(childText(node, 'sqref'), (name) => nameToId[name] ?? '');
+    if (!source || !location || source.rowCount < 1 || source.colCount < 1) continue;
+    const sourceSheetId = source.sheetId || sheetId;
+    const locationSheetId = location.sheetId || sheetId;
+    if (locationSheetId !== sheetId || location.rowCount !== 1 || location.colCount !== 1) {
+      continue;
+    }
+
+    const groupType = attr(group, 'type');
+    const type: SparklineType =
+      groupType === 'column'
+        ? 'column'
+        : groupType === 'winLoss' || groupType === 'win_loss'
+          ? 'winLoss'
+          : 'line';
+    const color = argb(descendants(group, 'colorSeries')[0]);
+    result.push({
+      row: location.row,
+      col: location.col,
+      sparkline: {
+        source: { ...source.toIRange(), sheetId: sourceSheetId },
+        type,
+        ...(color ? { color } : {}),
+        ...(['1', 'true'].includes(attr(group, 'displayMarkers') || attr(group, 'markers'))
+          ? { markers: true }
+          : {}),
+      },
+    });
   }
   return result;
 }
@@ -398,42 +558,174 @@ export function parseConditionalFormats(
 /**
  * Password hash of a protected sheet: the legacy `password` attribute, or a modern
  * `algorithmName` / `hashValue` / `saltValue` / `spinCount` set encoded for the model.
- * Algorithms WebCrypto cannot verify (MD2 / MD4 / MD5 / RIPEMD / WHIRLPOOL) yield undefined.
+ * Algorithms WebCrypto cannot verify (MD2 / MD4 / MD5 / RIPEMD / WHIRLPOOL) stay opaque so
+ * protection cannot be removed without verification and XLSX export can preserve the hash.
  */
 export function parseProtectionPassword(doc: Document): string | undefined {
   const node = descendants(doc, 'sheetProtection')[0];
   if (!node) return undefined;
+  return parseProtectionHash(node, 'password');
+}
+
+function parseProtectionHash(node: Element, passwordAttribute: string): string | undefined {
   const algorithmName = attr(node, 'algorithmName');
   const hashValue = attr(node, 'hashValue');
   const saltValue = attr(node, 'saltValue');
-  const spinCount = Number(attr(node, 'spinCount') || 0);
+  const spinCountValue = attr(node, 'spinCount');
+  const spinCount = Number(spinCountValue || 0);
   if (algorithmName && hashValue) {
-    return isModernAlgorithm(algorithmName) && Number.isInteger(spinCount) && spinCount >= 0
-      ? encodeModernProtectionHash({
-          algorithmName,
-          hashValue,
-          saltValue,
-          spinCount,
-        })
-      : undefined;
+    if (isModernAlgorithm(algorithmName) && Number.isInteger(spinCount) && spinCount >= 0) {
+      return encodeModernProtectionHash({
+        algorithmName,
+        hashValue,
+        saltValue,
+        spinCount,
+      });
+    }
+    const attributes = Object.fromEntries(
+      ['algorithmName', 'hashValue', 'saltValue', 'spinCount']
+        .filter((name) => node.hasAttribute(name))
+        .map((name) => [name, attr(node, name)]),
+    );
+    return encodeUnsupportedProtectionHash({
+      algorithmName,
+      hashValue,
+      ...attributes,
+    });
   }
-  return attr(node, 'password') || undefined;
+  return attr(node, passwordAttribute) || undefined;
+}
+
+export function parseWorkbookProtection(doc: Document): WorkbookProtection | undefined {
+  const node = descendants(doc, 'workbookProtection')[0];
+  if (!node) return undefined;
+  const enabled = (name: string) => ['1', 'true'].includes(attr(node, name).toLowerCase());
+  const protectionHash = parseProtectionHash(node, 'workbookPassword');
+  const result: WorkbookProtection = {
+    ...(enabled('lockStructure') ? { lockStructure: true } : {}),
+    ...(enabled('lockWindows') ? { lockWindows: true } : {}),
+    ...(protectionHash ? { protectionHash } : {}),
+  };
+  return Object.keys(result).length ? result : undefined;
 }
 
 export function readSheetExtras(data: Uint8Array) {
   const files = unzipSync(data);
   const paths = sheetPaths(files);
   const dxfs = parseDxfs(files);
+  const tables = Object.fromEntries(
+    Object.entries(files)
+      .filter(([path]) => /^xl\/tables\/table\d+\.xml$/.test(path))
+      .flatMap(([, bytes]) => {
+        const tableDoc = parseXml(decoder.decode(bytes));
+        const table = tableDoc.documentElement;
+        const name = attr(table, 'name');
+        if (!name) return [];
+        const filter = parseAutoFilter(tableDoc);
+        const columns = children(children(table, 'tableColumns')[0], 'tableColumn').map(
+          (column) => ({
+            name: attr(column, 'name'),
+            totalFunction: attr(column, 'totalsRowFunction') || undefined,
+          }),
+        );
+        return [
+          [
+            name,
+            {
+              totalRow:
+                Number(attr(table, 'totalsRowCount')) > 0 || attr(table, 'totalsRowShown') === '1',
+              columns,
+              filters: Object.fromEntries(
+                Object.entries(filter?.filters ?? {}).map(([column, criterion]) => [
+                  String(column),
+                  criterion,
+                ]),
+              ),
+            },
+          ],
+        ];
+      }),
+  );
   return {
     sheet(name: string) {
       const path = paths[name];
       const xml = path ? files[path] : undefined;
       return xml ? parseXml(decoder.decode(xml)) : undefined;
     },
+    pageMargins(name: string) {
+      const path = paths[name];
+      const xml = path ? files[path] : undefined;
+      const node = xml
+        ? children(parseXml(decoder.decode(xml)).documentElement, 'pageMargins')[0]
+        : undefined;
+      if (!node) return undefined;
+      const values = ['top', 'bottom', 'left', 'right', 'header', 'footer'].map((key) => {
+        const value = Number(attr(node, key));
+        return Number.isFinite(value) ? value : undefined;
+      });
+      if (values.some((value) => value === undefined)) return undefined;
+      const [top, bottom, left, right, header, footer] = values as number[];
+      return { top, bottom, left, right, header, footer };
+    },
+    pageLayout(name: string) {
+      const path = paths[name];
+      const xml = path ? files[path] : undefined;
+      const node = xml
+        ? children(parseXml(decoder.decode(xml)).documentElement, 'pageSetup')[0]
+        : undefined;
+      if (!node) return undefined;
+      const number = (key: string) => {
+        const value = Number(attr(node, key));
+        return Number.isFinite(value) ? value : undefined;
+      };
+      const orientation = attr(node, 'orientation');
+      return {
+        ...(number('paperSize') === undefined ? {} : { paperSize: number('paperSize') }),
+        ...(orientation === 'portrait' || orientation === 'landscape' ? { orientation } : {}),
+        ...(number('scale') === undefined ? {} : { scale: number('scale') }),
+        ...(number('fitToWidth') === undefined ? {} : { fitToWidth: number('fitToWidth') }),
+        ...(number('fitToHeight') === undefined ? {} : { fitToHeight: number('fitToHeight') }),
+      };
+    },
+    headerFooter(name: string) {
+      const path = paths[name];
+      const xml = path ? files[path] : undefined;
+      const node = xml
+        ? children(parseXml(decoder.decode(xml)).documentElement, 'headerFooter')[0]
+        : undefined;
+      if (!node) return undefined;
+      const text = (key: string) => children(node, key)[0]?.textContent ?? undefined;
+      const flag = (key: string) => {
+        const value = attr(node, key);
+        return value === '1' || value === 'true';
+      };
+      return {
+        ...(text('oddHeader') === undefined ? {} : { oddHeader: text('oddHeader') }),
+        ...(text('oddFooter') === undefined ? {} : { oddFooter: text('oddFooter') }),
+        ...(text('evenHeader') === undefined ? {} : { evenHeader: text('evenHeader') }),
+        ...(text('evenFooter') === undefined ? {} : { evenFooter: text('evenFooter') }),
+        ...(text('firstHeader') === undefined ? {} : { firstHeader: text('firstHeader') }),
+        ...(text('firstFooter') === undefined ? {} : { firstFooter: text('firstFooter') }),
+        ...(attr(node, 'differentFirst') === '' ? {} : { differentFirst: flag('differentFirst') }),
+        ...(attr(node, 'differentOddEven') === ''
+          ? {}
+          : { differentOddEven: flag('differentOddEven') }),
+      };
+    },
+    workbookProtection() {
+      const xml = files['xl/workbook.xml'];
+      return xml ? parseWorkbookProtection(parseXml(decoder.decode(xml))) : undefined;
+    },
     charts(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
       const path = paths[sheetName];
       return path ? parseCharts(files, path, sheetId, nameToId) : [];
     },
+    sparklines(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
+      const path = paths[sheetName];
+      const xml = path ? files[path] : undefined;
+      return xml ? parseSparklines(parseXml(decoder.decode(xml)), sheetId, nameToId) : [];
+    },
+    tables,
     dxfs,
   };
 }
@@ -518,6 +810,59 @@ export function editSheetXml(
   return changed ? zipSync(files) : data;
 }
 
+export function injectConditionalFormatAttributes(
+  data: Uint8Array,
+  rules: Array<{ sheetName: string; reference: string; equal?: boolean; stdDev?: number }>,
+): Uint8Array {
+  const grouped = new Map<string, Map<string, Array<{ equal?: boolean; stdDev?: number }>>>();
+  for (const rule of rules) {
+    const sheetRules = grouped.get(rule.sheetName) ?? new Map();
+    const rangeRules = sheetRules.get(rule.reference) ?? [];
+    rangeRules.push(rule);
+    sheetRules.set(rule.reference, rangeRules);
+    grouped.set(rule.sheetName, sheetRules);
+  }
+  return editSheetXml(
+    data,
+    Array.from(grouped, ([sheetName, entries]) => ({
+      sheetName,
+      edit(xml: string) {
+        let next = xml;
+        for (const [reference, items] of entries) {
+          let index = 0;
+          next = next.replace(
+            /<conditionalFormatting\b([^>]*?)>([\s\S]*?)<\/conditionalFormatting>/g,
+            (block, attrs: string, content: string) => {
+              const sqref = /\bsqref="([^"]+)"/.exec(attrs)?.[1];
+              if (!sqref?.split(/\s+/).includes(reference)) return block;
+              const updated = content.replace(
+                /<cfRule\b([^>]*?)(\/?>)/g,
+                (node, ruleAttrs: string, end: string) => {
+                  if (/\btype="aboveAverage"/.test(ruleAttrs) === false) return node;
+                  const target = items[index++];
+                  if (!target) return node;
+                  let changed = ruleAttrs;
+                  const set = (name: string, value: string) => {
+                    const expression = new RegExp(`\\b${name}="[^"]*"`);
+                    changed = expression.test(changed)
+                      ? changed.replace(expression, `${name}="${value}"`)
+                      : `${changed} ${name}="${value}"`;
+                  };
+                  if (target.equal) set('equalAverage', '1');
+                  if (target.stdDev) set('stdDev', String(target.stdDev));
+                  return `<cfRule${changed}${end}`;
+                },
+              );
+              return `<conditionalFormatting${attrs}>${updated}</conditionalFormatting>`;
+            },
+          );
+        }
+        return next === xml ? undefined : next;
+      },
+    })),
+  );
+}
+
 export function injectAutoFilters(
   data: Uint8Array,
   filters: Array<{
@@ -547,6 +892,70 @@ export function injectAutoFilters(
   );
 }
 
+export function injectTableTotals(
+  data: Uint8Array,
+  tables: Array<{
+    name: string;
+    totalRow: boolean;
+    columns: Array<{ totalFunction?: string }>;
+    filters?: Record<string, FilterValue>;
+  }>,
+): Uint8Array {
+  if (
+    !tables.some(
+      (table) =>
+        table.totalRow ||
+        table.columns.some((column) => column.totalFunction) ||
+        Object.keys(table.filters ?? {}).length > 0,
+    )
+  )
+    return data;
+  const totalsByName = new Map(tables.map((table) => [table.name, table]));
+  const files = unzipSync(data);
+  let changed = false;
+  for (const [path, bytes] of Object.entries(files)) {
+    if (!/^xl\/tables\/table\d+\.xml$/.test(path)) continue;
+    const xml = decoder.decode(bytes);
+    const root = xml.match(/<table\b([^>]*)>/);
+    const name = root?.[1].match(/\bname="([^"]*)"/)?.[1];
+    const table = name ? totalsByName.get(name) : undefined;
+    if (!root || !table) continue;
+
+    let updated = xml.replace(/<table\b([^>]*)>/, (_, attrs: string) => {
+      let next = attrs.replace(/\s+totalsRowCount="[^"]*"/g, '');
+      next = next.replace(/\s+totalsRowShown="[^"]*"/g, '');
+      if (table.totalRow) next += ' totalsRowCount="1" totalsRowShown="1"';
+      return `<table${next}>`;
+    });
+    let columnIndex = 0;
+    updated = updated.replace(
+      /<tableColumn\b([^>]*?)(\/?)>/g,
+      (_, attrs: string, close: string) => {
+        const totalFunction = table.columns[columnIndex++]?.totalFunction;
+        let next = attrs.replace(/\s+totalsRowFunction="[^"]*"/g, '');
+        if (table.totalRow && totalFunction) {
+          next += ` totalsRowFunction="${escapeXml(totalFunction)}"`;
+        }
+        return `<tableColumn${next}${close}>`;
+      },
+    );
+    const filterColumns = Object.entries(table.filters ?? {})
+      .map(([column, filter]) => filterColumnXml(Number(column), filter))
+      .join('');
+    if (filterColumns) {
+      updated = updated.replace(
+        /<autoFilter\b([^>]*?)(?:\/>|>\s*<\/autoFilter>)/,
+        (_, attrs: string) => `<autoFilter${attrs}>${filterColumns}</autoFilter>`,
+      );
+    }
+    if (updated !== xml) {
+      files[path] = encoder.encode(updated);
+      changed = true;
+    }
+  }
+  return changed ? zipSync(files) : data;
+}
+
 /**
  * Excelize only accepts plain-text passwords, while the model keeps a hash, so the legacy
  * `password` or the modern algorithm / hash / salt / spin attributes are written directly.
@@ -565,13 +974,116 @@ export function injectProtectionPasswords(
             /\s+(?:password|algorithmName|hashValue|saltValue|spinCount)="[^"]*"/g,
             '',
           );
-          const modern = decodeModernProtectionHash(hash);
-          const head = modern
-            ? `algorithmName="${modern.algorithmName}" hashValue="${escapeXml(modern.hashValue)}" ` +
-              `saltValue="${escapeXml(modern.saltValue)}" spinCount="${modern.spinCount}"`
-            : `password="${escapeXml(hash)}"`;
+          const head = protectionHashAttributes(hash);
           return `<sheetProtection ${head}${rest}${close}>`;
         }),
     })),
   );
+}
+
+export function injectOutlineState(
+  data: Uint8Array,
+  sheets: Array<{ sheetName: string; collapsedRows: number[]; collapsedCols: number[] }>,
+): Uint8Array {
+  const edits = sheets.map(({ sheetName, collapsedRows, collapsedCols }) => {
+    const rowMarkers = new Set(collapsedRows);
+    const colMarkers = new Set(collapsedCols);
+    return {
+      sheetName,
+      edit(xml: string) {
+        const setCollapsed = (tag: string, value: boolean) => {
+          const clean = tag.replace(/\s+collapsed="[^"]*"/g, '');
+          return value ? clean.replace(/\/?>$/, (close) => ` collapsed="1"${close}`) : clean;
+        };
+        let next = xml.replace(/<row\b[^>]*\/?>/g, (tag) => {
+          const row = Number(/\br="(\d+)"/.exec(tag)?.[1]);
+          return setCollapsed(tag, rowMarkers.has(row));
+        });
+        next = next.replace(/<col\b[^>]*\/?>/g, (tag) => {
+          const min = Number(/\bmin="(\d+)"/.exec(tag)?.[1]);
+          const max = Number(/\bmax="(\d+)"/.exec(tag)?.[1]);
+          const collapsed = [...colMarkers].some((col) => col >= min && col <= max);
+          return setCollapsed(tag, collapsed);
+        });
+        return next === xml ? undefined : next;
+      },
+    };
+  });
+  return editSheetXml(data, edits);
+}
+
+export function injectChartOptions(
+  data: Uint8Array,
+  charts: Array<ChartDisplayOptions | undefined>,
+): Uint8Array {
+  const files = unzipSync(data);
+  let changed = false;
+  charts.forEach((options, index) => {
+    if (options?.showLegend !== false) return;
+    const path = `xl/charts/chart${index + 1}.xml`;
+    const chart = files[path];
+    if (!chart) throw new Error(`Excelize returned a workbook without ${path}`);
+    const xml = decoder.decode(chart);
+    const updated = xml.replace(/<legend\b[^>]*>[\s\S]*?<\/legend>/, '');
+    if (updated !== xml) {
+      files[path] = encoder.encode(updated);
+      changed = true;
+    }
+  });
+  return changed ? zipSync(files) : data;
+}
+
+export function injectWorkbookProtection(
+  data: Uint8Array,
+  protection?: WorkbookProtection,
+): Uint8Array {
+  const files = unzipSync(data);
+  const workbook = files['xl/workbook.xml'];
+  if (!workbook) throw new Error('Excelize returned a workbook without xl/workbook.xml');
+  let xml = decoder.decode(workbook);
+  const tag = /<workbookProtection\b[^>]*(?:\/>|>[\s\S]*?<\/workbookProtection>)/;
+  const lockStructure = protection?.lockStructure === true;
+  const lockWindows = protection?.lockWindows === true;
+  if (!lockStructure && !lockWindows) {
+    xml = xml.replace(tag, '');
+  } else {
+    const attrs = [
+      ...(lockStructure ? ['lockStructure="1"'] : []),
+      ...(lockWindows ? ['lockWindows="1"'] : []),
+    ];
+    if (protection?.protectionHash) {
+      attrs.push(protectionHashAttributes(protection.protectionHash, 'workbookPassword'));
+    }
+    const replacement = `<workbookProtection ${attrs.join(' ')}/>`;
+    if (tag.test(xml)) xml = xml.replace(tag, replacement);
+    else {
+      const insertionPoint = xml.search(/<(?:bookViews|sheets)\b/);
+      if (insertionPoint < 0) throw new Error('Workbook XML has no sheet collection');
+      xml = `${xml.slice(0, insertionPoint)}${replacement}${xml.slice(insertionPoint)}`;
+    }
+  }
+  files['xl/workbook.xml'] = encoder.encode(xml);
+  return zipSync(files);
+}
+
+function protectionHashAttributes(hash: string, legacyAttribute = 'password'): string {
+  if (isUnsupportedProtectionHash(hash)) {
+    const unsupported = decodeUnsupportedProtectionHash(hash);
+    if (!unsupported) throw new Error('Invalid unsupported protection hash metadata');
+    const names = ['algorithmName', 'hashValue', 'saltValue', 'spinCount'] as const;
+    return names
+      .flatMap((name) => {
+        const value = unsupported[name];
+        return value === undefined ? [] : [`${name}="${escapeXml(value)}"`];
+      })
+      .join(' ');
+  }
+  const modern = decodeModernProtectionHash(hash);
+  if (modern) {
+    return (
+      `algorithmName="${modern.algorithmName}" hashValue="${escapeXml(modern.hashValue)}" ` +
+      `saltValue="${escapeXml(modern.saltValue)}" spinCount="${modern.spinCount}"`
+    );
+  }
+  return `${legacyAttribute}="${escapeXml(hash)}"`;
 }

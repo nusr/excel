@@ -97,12 +97,12 @@ excel/
 │   │   │   ├── MainCanvas.ts      # Main canvas controller
 │   │   │   ├── offScreenWorker.ts # Offscreen canvas worker
 │   │   │   └── worker.ts          # Web Worker for heavy computations
-│   │   ├── components/      # Reusable UI components
-│   │   ├── containers/      # Application containers and business logic
-│   │   │   ├── Excel/             # Main editor container
+│   │   ├── component/       # Reusable UI components
+│   │   ├── containers/      # Editor UI and application composition
+│   │   │   ├── Excel/             # Import/export and editor integration
 │   │   │   ├── FormulaBar/        # Formula input and editing
-│   │   │   ├── CanvasContainer/   # Canvas wrapper
-│   │   │   └── store/             # State management
+│   │   │   ├── canvas/            # Canvas UI, dialogs, and events
+│   │   │   └── store/             # Editor state management
 │   │   ├── controller/      # Business logic controller
 │   │   │   ├── Controller.ts      # Main controller
 │   │   │   └── decorator.ts       # Transaction decorators
@@ -114,6 +114,7 @@ excel/
 │   │   ├── model/           # Data models
 │   │   ├── types/           # TypeScript type definitions
 │   │   ├── util/            # Utility functions
+│   │   ├── theme/           # Theme and color mode
 │   │   └── i18n/            # Internationalization
 ```
 
@@ -159,9 +160,11 @@ Formula String → Scanner → Parser → Interpreter → Result
 - Calls Excel functions with proper parameter handling
 - Manages circular dependency detection
 
-Formula support includes named ranges, cross-sheet references, rectangular array
-constants, and error propagation. Dynamic array spilling and several advanced
-Excel reference types are not supported. See the [formula compatibility notes](./packages/excel-collab/README.md#formula-compatibility)
+Formula support includes named ranges, cross-sheet references, structured table
+references, rectangular array constants, basic dynamic array spilling, and
+error propagation. Several advanced Excel reference types and dynamic array
+functions such as `FILTER` and `SEQUENCE` are not supported. See the
+[formula compatibility notes](./packages/excel-collab/README.md#formula-compatibility)
 for the supported syntax and limitations.
 
 #### State Management
@@ -194,6 +197,7 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Find and Replace (plain / wildcard / regex / find & replace by format)
 - [x] Fill Handle (numbers, dates, weekday & month lists, formulas)
 - [x] Fill Series dialog (linear / growth / date, step & stop value, trend)
+- [x] Flash Fill (Ctrl/Cmd+E; infers text transformations from examples in an adjacent column)
 - [x] Drag to Move Range
 - [x] Formula Autocomplete & Signature Hints
 
@@ -201,8 +205,10 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 
 - [x] FormulaJS-backed functions
 - [x] Rectangular array constants
+- [x] Basic dynamic array spilling for array constants and element-wise expressions
 - [x] Cross-sheet References
 - [x] Defined Names
+- [x] Structured Table References
 - [x] Circular Reference Detection
 - [x] Web Worker Formula Parsing
 
@@ -221,11 +227,13 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Number Formats
 - [x] Date/Time Formats
 - [x] Custom Formats
-- [x] Conditional Formatting (cell value / color scale / data bar)
+- [x] Conditional Formatting (cell value / color scale / data bar / top-bottom / average / duplicate-unique / formula / icon sets)
+- [x] Named Cell Styles and Workbook Themes (theme-referenced styles change with Office/Ocean/Forest; explicit formatting takes precedence; XLSX preserves resolved appearance)
 
 ### Data Operations
 
 - [x] AutoFilter
+- [x] Tables (create/convert, banded styles, independent filters, total rows, structured references with rename updates, adjacent-write expansion and XLSX round trip)
 - [x] Sort (single & multi-column)
 - [x] Remove Duplicates (with expand-selection prompt)
 - [x] Merge Cells
@@ -234,13 +242,15 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Hide Row/Column
 - [x] Row Height / Column Width (dialog, header drag, double-click auto-fit)
 - [x] Freeze Panes (draggable dividers)
+- [x] Split Panes (independent quadrant scrolling, draggable dividers, and XLSX split-boundary import/export; XLSX stores only the bottom-right starting cell, not each quadrant's independent scroll position)
+- [x] Row/Column Outlines (nested groups, collapse/expand controls, context-menu grouping, and XLSX outline round trip)
 - [x] Zoom
 
 ### Visualization
 
 - [x] Charts
 - [x] Floating Pictures
-- [ ] Sparklines
+- [x] Sparklines (line, column, win/loss; XLSX import/export)
 
 ### Sheet Management
 
@@ -251,6 +261,7 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Sheet Color
 - [x] Duplicate / Move / Drag-reorder Sheet
 - [x] Protect Sheet (optional password, legacy & SHA hashes)
+- [x] Protect Workbook Structure (optional password; blocks sheet add, delete, hide, rename, move and copy)
 
 ### Import/Export
 
@@ -258,7 +269,13 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Export XLSX, XLSM, XLAM, XLTM, XLTX (incl. charts & pictures)
 - [x] Import CSV
 - [x] Export CSV
-- [ ] Export PDF
+- [x] Export PDF (visible worksheets; rasterized pages)
+
+PDF export and Print Preview use each worksheet's page setup, print area, repeat
+rows, margins, and headers/footers. Pages paginate horizontally and vertically;
+the canvas also shows dashed page boundaries using those settings. Cell contents
+are rasterized, so cell text is not selectable. Charts and floating pictures are
+not included.
 
 ### Other Features
 
@@ -400,15 +417,6 @@ controller.addFirstSheet();
   <ExcelEditor />
 </StateContext>;
 ```
-
-### Upgrading from 0.1.x
-
-- `workerMethod`, `getFunction` and `getCustomError` moved to `excel-collab/worker`.
-- `initController` now requires `{ worker, doc }`.
-- `useCoreStore`, `useActiveCell`, `useScrollStore`, `useStyleStore` and `useUserInfo` are
-  per-editor hooks and must be called under `StateContext`; their static `getState` /
-  `setState` are replaced by `getEditorStores(controller)`.
-- `isTestEnv` was removed.
 
 ## Acknowledgments
 

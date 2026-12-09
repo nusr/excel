@@ -1,4 +1,4 @@
-import { IRange, WorksheetType, ModelCellType } from '../types';
+import { IRange, WorksheetType, ModelCellType, TableItem } from '../types';
 import { type SheetRange } from '../util/range';
 
 export type ResultType = boolean | string | number;
@@ -173,6 +173,11 @@ export enum TokenType {
   DEFINED_NAME,
 
   /**
+   * Structured table reference (e.g., `Table1[Column]`).
+   */
+  STRUCTURED_REFERENCE,
+
+  /**
    * Built-in Excel function followed by a left parenthesis `(`.
    */
   EXCEL_FUNCTION,
@@ -234,6 +239,11 @@ export interface CellDataMap {
   getDefinedName: (name: string) => SheetRange | undefined;
 
   /**
+   * Retrieves the current table metadata for structured-reference evaluation.
+   */
+  getTables: () => TableItem[];
+
+  /**
    * Handles the data of a specific cell.
    * @param value - The data of the cell to handle.
    * @param coord - The coordinates of the cell to handle.
@@ -260,6 +270,9 @@ export interface InterpreterResult {
    * An array of results produced by the interpreter.
    */
   result: ResultType[];
+
+  /** Two-dimensional top-level array result, when the formula returns an array or range. */
+  array?: ResultType[][];
 
   /**
    * An optional string representation of the expression that was interpreted.

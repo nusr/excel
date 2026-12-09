@@ -7,7 +7,7 @@ test('formula reference outlines follow the active argument and disappear on can
   await page.getByTestId('sheet-bar-add-sheet').click();
   await page.getByTestId('formula-editor-trigger').click();
   const editor = page.getByTestId('formula-editor');
-  await editor.fill('=SUM(B2,C3)');
+  await editor.fill('=SUM(B8,C9)');
   await editor.press('ArrowLeft');
 
   const colors = async () => {

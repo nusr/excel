@@ -9,6 +9,7 @@ import {
   LiteralExpression,
   CellRangeExpression,
   CellExpression,
+  StructuredReferenceExpression,
   ArrayExpression,
   MissingExpression,
 } from './expression';
@@ -204,6 +205,9 @@ export class Parser {
     ) {
       const token = this.previous();
       return new CellExpression(token, undefined);
+    }
+    if (this.match(TokenType.STRUCTURED_REFERENCE)) {
+      return new StructuredReferenceExpression(this.previous());
     }
     throw getCustomError('#VALUE!');
   }

@@ -13,11 +13,72 @@ npm i --save excel-collab
 
 Excel import/export uses lazily loaded `excelize-wasm`. Import supports XLSX,
 XLSM, XLAM, XLTM, XLTX and CSV; downloads support XLSX, XLSM, XLAM, XLTM,
-XLTX, CSV and JSON.
+XLTX, CSV, JSON and PDF.
 CSV/JSON operations do not load WASM. Legacy SheetJS-only formats such as XLS,
 XLSB, ODS and DBF are not supported.
 CSV downloads use UTF-8 with a BOM and CRLF record separators. Formula-like text
 is prefixed to reduce the risk of spreadsheet formula injection.
+Flash Fill (Ctrl/Cmd+E) infers word-token ordering, prefixes or suffixes, case
+changes and literal separators from at least two examples in a selected output
+column and its adjacent input column. It fills blank output cells only and
+leaves the selection unchanged when the pattern is ambiguous.
+Sparklines (line, column and win/loss) can be inserted from the context menu
+and are supported by XLSX import/export. PDF export and Print Preview include
+visible worksheets and honor per-sheet paper size, orientation, scale or fit,
+margins, print area, repeated rows, and headers/footers. Pages paginate in both
+directions, and the canvas displays dashed page boundaries using those
+settings; cell contents are rasterized, so cell text is not selectable. Charts
+and floating pictures are not included.
+Conditional formatting includes cell-value rules, color scales, data bars, top
+or bottom values, average and standard-deviation rules, duplicate or unique
+values, formula rules and icon sets. Split panes can be created from the cell
+context menu, each quadrant scrolls independently, and dividers can be dragged.
+XLSX import/export preserves split boundaries and the bottom-right starting cell;
+the format does not preserve independent scroll positions for all four panes.
+Row and column outlines support nested groups, collapse/expand controls,
+context-menu grouping and XLSX outline round trips.
+Named cell styles and workbook themes are shared and serialized with the model.
+The toolbar includes built-in styles and Office/Ocean/Forest themes; custom
+styles and themes are available through the controller API. XLSX import/export
+preserves resolved cell appearance but flattens named-style and theme identity.
+Theme changes affect theme-referenced styles, not unformatted cells or explicit
+cell formatting, which takes precedence.
+Tables support creation, conversion to ranges, shared metadata, banded styling,
+adjacent-write expansion, independent filters, total rows with
+SUM/COUNT/AVERAGE/MAX/MIN, and XLSX round trips. Formulas support structured
+references such as `Table1[Amount]`, `[@Amount]`, and the `#All`, `#Data`,
+`#Headers`, `#Totals`, and `#This Row` selectors. References follow table range
+changes, and renaming a table or column updates formulas. Table filters remain
+independent of worksheet-level AutoFilter criteria; both are preserved in XLSX.
+
+Per-sheet print settings are available through `WorksheetType.pageSetup` and
+survive XLSX import/export:
+
+```ts
+controller.updateSheetInfo({
+  pageSetup: {
+    paperSize: 9, // A4
+    orientation: 'portrait',
+    fitToWidth: 1,
+    fitToHeight: 0,
+    margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5, header: 0.3, footer: 0.3 },
+  },
+});
+```
+
+```ts
+const selection = controller.getActiveRange().range;
+controller.setNamedStyle({
+  name: 'Title',
+  style: { fontSize: 18, isBold: true, fontColor: 'theme:accent1' },
+});
+controller.applyNamedStyle('Title', selection);
+controller.setWorkbookTheme({
+  name: 'Ocean',
+  colors: { accent1: '#0F6B78' },
+  fonts: { major: 'Trebuchet MS', minor: 'Arial' },
+});
+```
 
 Deploy the generated `main.js` and `excelize.wasm.gz` assets alongside the
 library JavaScript. Vite applications copy these relative assets automatically.
@@ -63,10 +124,14 @@ npm run dev
 
 ## Collaboration
 
-Protocol v3 requires the server and all clients to upgrade together. Existing
+Protocol v4 requires the server and all clients to upgrade together. Existing
 coordinate APIs and JSON remain compatible; new sheet IDs are UUIDs. Do not
 assume sheet IDs are sequential numbers. Concurrent duplicate sheet names are
-projected to deterministic, unique display/export names.
+projected to deterministic, unique display/export names. Workbook structure
+protection is shared across collaborators and blocks sheet creation, deletion,
+hiding, renaming, moving, and copying; XLSX import/export preserves its optional
+password hash. Protection hashes using algorithms the editor cannot verify are
+preserved unchanged and cannot be removed from the editor.
 
 The server must initialize the shared workbook before completing the first
 sync. Pass an externally owned Yjs `Doc`, optional Awareness, and a stable
@@ -141,11 +206,14 @@ and circular references produce `#REF!` rather than fabricated zero values.
 Unknown functions produce `#NAME?`; malformed expressions produce `#VALUE!`;
 non-finite numeric results produce `#NUM!`.
 
-Array constants can be consumed by aggregate/lookup functions, but dynamic
-array spilling and element-wise array arithmetic are not implemented. The
-`parseFormula` result remains a flat value list, and a worksheet formula stores
-its first value. Reference unions/intersections, external workbooks, structured
-table references, and iterative circular calculation are not supported.
+Rectangular array constants and element-wise array expressions spill into
+adjacent cells when the destination range is empty. Occupied or out-of-bounds
+destinations return `#SPILL!`; derived spill cells are read-only and are
+recomputed when formula dependencies change. XLSX export writes the anchor
+formula and omits derived spill cells. Functions that generate dynamic arrays,
+such as `FILTER` and `SEQUENCE`, are not implemented. Reference
+unions/intersections, external workbooks, and iterative circular calculation
+are not supported.
 Calculations operate within the worksheet dimensions and FormulaJS semantics;
 this is not a complete implementation of every Excel function/coercion rule.
 

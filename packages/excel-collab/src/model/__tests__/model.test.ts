@@ -26,6 +26,7 @@ describe('model.test.ts', () => {
     const result: RequestFormulas = {
       currentSheetId: sheetId,
       definedNames: {},
+      tables: [],
       workbook: [model.getSheetInfo()!],
       worksheets: { [`${sheetId}_0_0`]: { formula: '=sum(1,1)', value: '' } },
     };
@@ -57,6 +58,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      tables: {},
       conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);
@@ -91,6 +93,7 @@ describe('model.test.ts', () => {
       },
       drawings: {},
       autoFilter: {},
+      tables: {},
       conditionalFormats: {},
     };
     model.fromJSON(json);
@@ -123,6 +126,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      tables: {},
       conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);
@@ -141,6 +145,7 @@ describe('model.test.ts', () => {
       drawings: {},
       rangeMap: {},
       autoFilter: {},
+      tables: {},
       conditionalFormats: {},
     };
     expect(model.toJSON()).toEqual(result);

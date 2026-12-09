@@ -66,6 +66,34 @@ describe('frozen pane divider', () => {
   });
 });
 
+describe('split pane divider', () => {
+  let controller: IController;
+  beforeEach(() => {
+    controller = initHeadlessController();
+    controller.addSheet();
+    controller.setCanvasSize({ top: 0, left: 0, width: 800, height: 600 });
+  });
+
+  test('dragging a split divider moves it and dropping in the header removes that axis', () => {
+    controller.setSplit(1, 1);
+    const handler = new DividerHandler();
+    const header = controller.getHeaderSize();
+    const height = controller.getRowHeight(0);
+    const x = header.width + 50;
+
+    expect(
+      handler.pointerDown(eventData(controller, x, header.height + height), pointerEvent()),
+    ).toBe(true);
+    handler.pointerUp(eventData(controller, x, header.height + 3 * height + 2), pointerEvent());
+    expect(controller.getSheetInfo()).toMatchObject({ splitRow: 3, splitCol: 1 });
+
+    handler.pointerDown(eventData(controller, x, header.height + 3 * height), pointerEvent());
+    handler.pointerUp(eventData(controller, x, 2), pointerEvent());
+    expect(controller.getSheetInfo()?.splitRow).toBeUndefined();
+    expect(controller.getSheetInfo()?.splitCol).toBe(1);
+  });
+});
+
 describe('move range by dragging the selection border', () => {
   let controller: IController;
   beforeEach(() => {

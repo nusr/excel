@@ -3,6 +3,20 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## Unreleased
+
+### Features
+
+- Add rasterized PDF export for visible worksheets.
+- Add line, column, and win/loss sparklines with XLSX import/export.
+- Add independently scrolling split panes with XLSX split-state import/export.
+- Add Flash Fill for inferred text patterns in selected columns.
+- Add shared named cell styles and workbook themes with built-in toolbar presets.
+- Add shared Excel tables with banded styles, expansion, independent filters, and XLSX round trips.
+- Add Excel table total rows with common summary functions and XLSX round trips.
+- Expand conditional formatting with top/bottom, average, duplicate/unique,
+  formula, and icon-set rules.
+
 ## 0.1.13 (2026-01-15)
 
 ### Bug Fixes

@@ -1,11 +1,16 @@
 import { initHeadlessController } from '../headless';
-import { getHitInfo } from '../../util';
+import { CELL_HEIGHT, CELL_WIDTH, getHitInfo } from '../../util';
 
 describe('getHitInfo.test.ts', () => {
   test('basic', () => {
     const controller = initHeadlessController();
     controller.addSheet();
-    const range = getHitInfo(controller, 120, 48);
+    const header = controller.getHeaderSize();
+    const range = getHitInfo(
+      controller,
+      header.width + CELL_WIDTH + 1,
+      header.height + CELL_HEIGHT + 1,
+    );
     expect(range!.row).toEqual(1);
     expect(range!.col).toEqual(1);
   });

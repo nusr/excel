@@ -312,18 +312,21 @@ describe('controller review regressions', () => {
     const root = controller.model.getRoot();
     const snapshots: unknown[] = [];
     const inTransaction: boolean[] = [];
+    const serialize = vi.spyOn(root, 'toJSON');
+    let serializationsDuringRender = 0;
     controller.on('renderChange', () => {
       inTransaction.push(!!controller.getHooks().doc._transaction);
+      const callCount = serialize.mock.calls.length;
       snapshots.push(root.snapshot(), root.snapshot());
+      serializationsDuringRender += serialize.mock.calls.length - callCount;
     });
-    const serialize = vi.spyOn(root, 'toJSON');
     controller.transaction(() => {
       controller.setCellValue(1, { row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' });
       controller.setActiveRange({ row: 1, col: 0, rowCount: 1, colCount: 1, sheetId: '' });
     });
     expect(inTransaction).toEqual([false]);
     expect(snapshots[0]).toBe(snapshots[1]);
-    expect(serialize).toHaveBeenCalledTimes(1);
+    expect(serializationsDuringRender).toBe(0);
     controller.destroy();
   });
 

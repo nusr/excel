@@ -241,7 +241,7 @@ describe('shortcut.test.tsx', () => {
       const transform = window.getComputedStyle(
         screen.getByTestId('horizontal-scroll-bar-content'),
       ).transform;
-      expect(transform).toEqual('translateX(208px)');
+      expect(transform).toEqual('translateX(204px)');
     });
   });
 

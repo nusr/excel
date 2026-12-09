@@ -60,7 +60,7 @@ describe('FloatElement.test.ts', () => {
         clientX: 20,
       });
 
-      expect(screen.getAllByRole('menuitem')).toHaveLength(10);
+      expect(screen.getAllByRole('menuitem')).toHaveLength(11);
     });
     test('copy', async () => {
       type('1');
@@ -299,7 +299,17 @@ describe('FloatElement.test.ts', () => {
     });
   });
   describe('chart type', () => {
-    for (const item of ['line', 'bar', 'pie', 'scatter', 'radar', 'polarArea']) {
+    for (const item of [
+      'line',
+      'bar',
+      'stackedBar',
+      'area',
+      'stackedArea',
+      'pie',
+      'scatter',
+      'radar',
+      'polarArea',
+    ]) {
       test(`change chart type to: ${item}`, async () => {
         type('1');
         fireEvent.click(screen.getByTestId('toolbar-chart'));
@@ -319,6 +329,7 @@ describe('FloatElement.test.ts', () => {
         await waitFor(() => {
           const dataset = ChartJS.getChart(canvas)?.data.datasets[0];
           expect(dataset).toBeDefined();
+          const chart = ChartJS.getChart(canvas)!;
           if (item === 'pie' || item === 'polarArea') {
             expect(dataset?.backgroundColor).toEqual(['#4E79A7']);
           } else if (item === 'radar') {
@@ -328,9 +339,50 @@ describe('FloatElement.test.ts', () => {
             expect(dataset?.backgroundColor).toBe('#4E79A7');
             if (item === 'line') expect(dataset?.borderColor).toBe('#4E79A7');
           }
+          if (item === 'area' || item === 'stackedArea') {
+            expect(dataset && 'fill' in dataset && dataset.fill).toBe(true);
+          }
+          if (item === 'stackedBar' || item === 'stackedArea') {
+            expect(dataset && 'stack' in dataset && dataset.stack).toBe('stacked');
+            const xScale = chart.options.scales?.x;
+            const yScale = chart.options.scales?.y;
+            expect(xScale && 'stacked' in xScale && xScale.stacked).toBe(true);
+            expect(yScale && 'stacked' in yScale && yScale.stacked).toBe(true);
+          }
         });
       });
     }
+    test('edit axis, legend, and data-label settings', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-chart'));
+      fireEvent.contextMenu(await screen.findByTestId('float-element'), {
+        clientY: 20,
+        clientX: 20,
+      });
+      fireEvent.click(screen.getByTestId('float-element-context-menu-chart-settings'));
+
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Show X axis' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Show data labels' }));
+      await chooseSelectOption('dialog-chart-legend-position', 'Right');
+      fireEvent.change(screen.getByLabelText('X-axis title'), {
+        target: { value: 'Quarter' },
+      });
+      fireEvent.click(screen.getByTestId('dialog-confirm-button'));
+
+      expect(controller.getDrawingList()[0].chartOptions).toMatchObject({
+        showXAxis: false,
+        xAxisTitle: 'Quarter',
+        showDataLabels: true,
+        legendPosition: 'right',
+      });
+      const canvas = await screen.findByTestId<HTMLCanvasElement>('float-element-chart');
+      await waitFor(() => {
+        const chart = ChartJS.getChart(canvas);
+        expect(chart?.options.scales?.x?.display).toBe(false);
+        expect(chart?.options.plugins?.legend?.display).toBe(true);
+        expect(chart?.options.plugins?.legend?.position).toBe('right');
+      });
+    });
     test('cancel dialog', async () => {
       type('1');
       fireEvent.click(screen.getByTestId('toolbar-chart'));

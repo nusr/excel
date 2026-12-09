@@ -41,10 +41,14 @@ export class ColManager implements ICol {
       const key = this.model.getRoot().sizeKey(id, 'cols', c);
       if (key === undefined) throw new RangeError('Column is outside the worksheet');
       const oldData = this.getCol(c, id);
-      if (oldData.isHide === isHide) {
+      if (isHide && oldData.isHide && !oldData.hiddenByOutline) continue;
+      if (!isHide && !oldData.isHide && !oldData.manuallyHidden) {
         continue;
       }
-      const newData = { ...oldData, isHide };
+      const newData = { ...oldData, isHide: isHide || oldData.hiddenByOutline === true };
+      if (isHide && (oldData.outlineGroups?.length || oldData.hiddenByOutline))
+        newData.manuallyHidden = true;
+      else delete newData.manuallyHidden;
       this.getModel().set(key, newData);
     }
   }
@@ -65,6 +69,21 @@ export class ColManager implements ICol {
       };
     }
     return { ...temp };
+  }
+  setColItem(col: number, item: Partial<CustomItem>, sheetId?: string): void {
+    const id = sheetId || this.model.getCurrentSheetId();
+    const key = this.model.getRoot().sizeKey(id, 'cols', col);
+    if (key === undefined) throw new RangeError('Column is outside the worksheet');
+    const next = { ...this.getCol(col, id), ...item };
+    for (const field of [
+      'outlineGroups',
+      'outlineLevel',
+      'hiddenByOutline',
+      'manuallyHidden',
+    ] as const) {
+      if (item[field] === undefined) delete next[field];
+    }
+    this.getModel().set(key, next);
   }
   setColWidth(col: number, width: number, sheetId?: string): void {
     const id = sheetId || this.model.getCurrentSheetId();

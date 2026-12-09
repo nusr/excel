@@ -5,6 +5,7 @@ import {
   LOCAL_FONT_KEY,
   splitCell,
   ZOOM_LEVELS,
+  WORKBOOK_THEMES,
 } from '../../util';
 import { EUnderLine, OptionItem, EHorizontalAlign, EVerticalAlign } from '../../types';
 import styles from './index.module.css';
@@ -345,6 +346,46 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
         >
           <Paintbrush />
         </ToggleButton>
+        <MenuTrigger>
+          <Button data-testid="toolbar-cell-styles-trigger" aria-label={i18n.t('cell-styles')}>
+            {i18n.t('cell-styles')} <ChevronDown />
+          </Button>
+          <Menu
+            data-testid="toolbar-cell-styles-popup"
+            aria-label={i18n.t('cell-styles')}
+            onAction={(key) => {
+              controller.applyNamedStyle(String(key), controller.getActiveRange().range);
+            }}
+          >
+            {controller.getNamedStyles().map((style) => (
+              <MenuItem id={style.name} key={style.name} textValue={style.name}>
+                {style.name}
+              </MenuItem>
+            ))}
+          </Menu>
+        </MenuTrigger>
+        <MenuTrigger>
+          <Button
+            data-testid="toolbar-workbook-theme-trigger"
+            aria-label={i18n.t('workbook-theme')}
+          >
+            {i18n.t('workbook-theme')} <ChevronDown />
+          </Button>
+          <Menu
+            data-testid="toolbar-workbook-theme-popup"
+            aria-label={i18n.t('workbook-theme')}
+            onAction={(key) => {
+              const theme = WORKBOOK_THEMES.find((item) => item.name === String(key));
+              if (theme) controller.setWorkbookTheme(theme);
+            }}
+          >
+            {WORKBOOK_THEMES.map((theme) => (
+              <MenuItem id={theme.name} key={theme.name} textValue={theme.name}>
+                {theme.name}
+              </MenuItem>
+            ))}
+          </Menu>
+        </MenuTrigger>
 
         <Select
           aria-label="Select font family"

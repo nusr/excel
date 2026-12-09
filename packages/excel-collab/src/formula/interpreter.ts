@@ -7,6 +7,7 @@ import {
   BinaryExpression,
   UnaryExpression,
   CellExpression,
+  StructuredReferenceExpression,
   CallExpression,
   LiteralExpression,
   GroupExpression,
@@ -19,6 +20,7 @@ import { getCustomError } from './functions';
 import { Scanner } from './scanner';
 import { Parser } from './parser';
 import { convertDateToNumber } from './numberFormat';
+import { parseStructuredReference } from './structuredReference';
 
 type Scalar = ResultType | null;
 type Value = Scalar | SheetRange | Value[];
@@ -37,43 +39,55 @@ export class Interpreter implements Visitor {
     this.currentCoord = currentCoord;
   }
   interpret(): ResultType[] {
-    return this.expressions.flatMap((item) => this.flatten(this.evaluate(item)));
+    return this.interpretResult().result;
+  }
+  interpretResult(): { result: ResultType[]; array?: ResultType[][] } {
+    const values = this.expressions.map((item) => this.evaluate(item));
+    const result = values.flatMap((item) => this.flatten(item));
+    const value = values.length === 1 ? values[0] : undefined;
+    const array =
+      value instanceof SheetRange || Array.isArray(value)
+        ? this.matrix(value).map((row) => row.map((item) => item ?? 0))
+        : undefined;
+    return { result, ...(array ? { array } : {}) };
   }
 
-  visitBinaryExpression(data: BinaryExpression): Scalar {
-    const left = this.getOneValue(this.evaluate(data.left));
-    const right = this.getOneValue(this.evaluate(data.right));
-    switch (data.operator.type) {
-      case TokenType.MINUS:
-        return this.parseNumber(left) - this.parseNumber(right);
-      case TokenType.PLUS:
-        return this.parseNumber(left) + this.parseNumber(right);
-      case TokenType.SLASH: {
-        const divisor = this.parseNumber(right);
-        if (divisor === 0) throw getCustomError('#DIV/0!');
-        return this.parseNumber(left) / divisor;
+  visitBinaryExpression(data: BinaryExpression): Value {
+    const left = this.evaluate(data.left);
+    const right = this.evaluate(data.right);
+    return this.mapBinary(left, right, (leftValue, rightValue) => {
+      switch (data.operator.type) {
+        case TokenType.MINUS:
+          return this.parseNumber(leftValue) - this.parseNumber(rightValue);
+        case TokenType.PLUS:
+          return this.parseNumber(leftValue) + this.parseNumber(rightValue);
+        case TokenType.SLASH: {
+          const divisor = this.parseNumber(rightValue);
+          if (divisor === 0) throw getCustomError('#DIV/0!');
+          return this.parseNumber(leftValue) / divisor;
+        }
+        case TokenType.STAR:
+          return this.parseNumber(leftValue) * this.parseNumber(rightValue);
+        case TokenType.EXPONENT:
+          return Math.pow(this.parseNumber(leftValue), this.parseNumber(rightValue));
+        case TokenType.EQUAL:
+          return this.compare(leftValue, rightValue) === 0;
+        case TokenType.NOT_EQUAL:
+          return this.compare(leftValue, rightValue) !== 0;
+        case TokenType.GREATER:
+          return this.compare(leftValue, rightValue) > 0;
+        case TokenType.GREATER_EQUAL:
+          return this.compare(leftValue, rightValue) >= 0;
+        case TokenType.LESS:
+          return this.compare(leftValue, rightValue) < 0;
+        case TokenType.LESS_EQUAL:
+          return this.compare(leftValue, rightValue) <= 0;
+        case TokenType.CONCATENATE:
+          return this.text(leftValue) + this.text(rightValue);
+        default:
+          throw getCustomError('#GETTING_DATA');
       }
-      case TokenType.STAR:
-        return this.parseNumber(left) * this.parseNumber(right);
-      case TokenType.EXPONENT:
-        return Math.pow(this.parseNumber(left), this.parseNumber(right));
-      case TokenType.EQUAL:
-        return this.compare(left, right) === 0;
-      case TokenType.NOT_EQUAL:
-        return this.compare(left, right) !== 0;
-      case TokenType.GREATER:
-        return this.compare(left, right) > 0;
-      case TokenType.GREATER_EQUAL:
-        return this.compare(left, right) >= 0;
-      case TokenType.LESS:
-        return this.compare(left, right) < 0;
-      case TokenType.LESS_EQUAL:
-        return this.compare(left, right) <= 0;
-      case TokenType.CONCATENATE:
-        return this.text(left) + this.text(right);
-      default:
-        throw getCustomError('#GETTING_DATA');
-    }
+    });
   }
   visitCallExpression(expr: CallExpression): Value {
     const name = expr.name.value;
@@ -174,6 +188,70 @@ export class Interpreter implements Visitor {
       range.sheetId = this.currentCoord.sheetId || this.cellDataMap.getSheetInfo()?.sheetId || '';
     return range;
   }
+  visitStructuredReference(expr: StructuredReferenceExpression): Value {
+    const reference = parseStructuredReference(expr.value.value);
+    if (!reference) throw getCustomError('#REF!');
+    const sheetId = this.currentCoord.sheetId || this.cellDataMap.getSheetInfo()?.sheetId || '';
+    const tables = this.cellDataMap.getTables();
+    const table = reference.tableName
+      ? tables.find((item) => item.name.toLowerCase() === reference.tableName.toLowerCase())
+      : tables.find((item) => {
+          const itemSheetId = item.range.sheetId || sheetId;
+          const firstDataRow = item.range.row + Number(item.headerRow);
+          const dataEndRow = item.range.row + item.range.rowCount - Number(item.totalRow);
+          return (
+            itemSheetId === sheetId &&
+            this.currentCoord.row >= firstDataRow &&
+            this.currentCoord.row < dataEndRow
+          );
+        });
+    if (!table) throw getCustomError('#REF!');
+
+    const columnIndex = reference.columnName
+      ? table.columns.findIndex(
+          (column) => column.name.toLowerCase() === reference.columnName?.toLowerCase(),
+        )
+      : undefined;
+    if (columnIndex === -1) throw getCustomError('#REF!');
+    const col = table.range.col + (columnIndex ?? 0);
+    const colCount = columnIndex === undefined ? table.range.colCount : 1;
+    let row = table.range.row + Number(table.headerRow);
+    let rowCount = table.range.rowCount - Number(table.headerRow) - Number(table.totalRow);
+
+    switch (reference.section) {
+      case 'all':
+        row = table.range.row;
+        rowCount = table.range.rowCount;
+        break;
+      case 'headers':
+        if (!table.headerRow) throw getCustomError('#REF!');
+        row = table.range.row;
+        rowCount = 1;
+        break;
+      case 'totals':
+        if (!table.totalRow) throw getCustomError('#REF!');
+        row = table.range.row + table.range.rowCount - 1;
+        rowCount = 1;
+        break;
+      case 'thisRow': {
+        const firstDataRow = table.range.row + Number(table.headerRow);
+        const dataEndRow = table.range.row + table.range.rowCount - Number(table.totalRow);
+        if (
+          (table.range.sheetId || sheetId) !== sheetId ||
+          this.currentCoord.row < firstDataRow ||
+          this.currentCoord.row >= dataEndRow
+        ) {
+          throw getCustomError('#VALUE!');
+        }
+        row = this.currentCoord.row;
+        rowCount = 1;
+        break;
+      }
+    }
+
+    if (rowCount === 0) return [];
+    return new SheetRange(row, col, rowCount, colCount, table.range.sheetId || sheetId);
+  }
   visitLiteralExpression(expr: LiteralExpression) {
     const { type, value } = expr.value;
     switch (type) {
@@ -197,17 +275,18 @@ export class Interpreter implements Visitor {
         throw getCustomError('#VALUE!');
     }
   }
-  visitUnaryExpression(data: UnaryExpression): any {
-    const value = this.evaluate(data.right);
-    const result = this.parseNumber(this.getOneValue(value));
-    switch (data.operator.type) {
-      case TokenType.MINUS:
-        return -result;
-      case TokenType.PLUS:
-        return result;
-      default:
-        throw getCustomError('#VALUE!');
-    }
+  visitUnaryExpression(data: UnaryExpression): Value {
+    return this.mapUnary(this.evaluate(data.right), (value) => {
+      const result = this.parseNumber(value);
+      switch (data.operator.type) {
+        case TokenType.MINUS:
+          return -result;
+        case TokenType.PLUS:
+          return result;
+        default:
+          throw getCustomError('#VALUE!');
+      }
+    });
   }
 
   visitCellRangeExpression(expr: CellRangeExpression): any {
@@ -251,15 +330,16 @@ export class Interpreter implements Visitor {
   visitMissingExpression() {
     return null;
   }
-  visitPostUnaryExpression(expr: PostUnaryExpression): any {
-    const value = this.evaluate(expr.left);
-    const result = this.parseNumber(this.getOneValue(value));
-    switch (expr.operator.type) {
-      case TokenType.PERCENT:
-        return result * 0.01;
-      default:
-        throw getCustomError('#VALUE!');
-    }
+  visitPostUnaryExpression(expr: PostUnaryExpression): Value {
+    return this.mapUnary(this.evaluate(expr.left), (value) => {
+      const result = this.parseNumber(value);
+      switch (expr.operator.type) {
+        case TokenType.PERCENT:
+          return result * 0.01;
+        default:
+          throw getCustomError('#VALUE!');
+      }
+    });
   }
   private evaluate(expr: Expression): Value {
     const value: Value = expr.accept(this);
@@ -279,6 +359,48 @@ export class Interpreter implements Visitor {
   private getOneValue(value: Value): Scalar {
     const result = this.getRangeCellValue(value);
     return Array.isArray(result) ? this.getOneValue(result[0] ?? null) : result;
+  }
+  private mapBinary(
+    left: Value,
+    right: Value,
+    operation: (left: Scalar, right: Scalar) => Scalar,
+  ): Value {
+    if (
+      !(left instanceof SheetRange || Array.isArray(left)) &&
+      !(right instanceof SheetRange || Array.isArray(right))
+    ) {
+      return operation(left, right);
+    }
+    const leftMatrix = this.matrix(left);
+    const rightMatrix = this.matrix(right);
+    const rows = Math.max(leftMatrix.length, rightMatrix.length);
+    const cols = Math.max(leftMatrix[0]?.length ?? 0, rightMatrix[0]?.length ?? 0);
+    const isScalar = (matrix: Scalar[][]) => matrix.length === 1 && matrix[0].length === 1;
+    const hasShape = (matrix: Scalar[][]) =>
+      matrix.length === rows && matrix.every((row) => row.length === cols);
+    if (
+      rows === 0 ||
+      cols === 0 ||
+      !(hasShape(leftMatrix) || isScalar(leftMatrix)) ||
+      !(hasShape(rightMatrix) || isScalar(rightMatrix))
+    ) {
+      throw getCustomError('#VALUE!');
+    }
+    const result = Array.from({ length: rows }, (_, row) =>
+      Array.from({ length: cols }, (_, col) =>
+        operation(
+          isScalar(leftMatrix) ? leftMatrix[0][0] : leftMatrix[row][col],
+          isScalar(rightMatrix) ? rightMatrix[0][0] : rightMatrix[row][col],
+        ),
+      ),
+    );
+    return rows === 1 && cols === 1 ? result[0][0] : result;
+  }
+  private mapUnary(value: Value, operation: (value: Scalar) => Scalar): Value {
+    if (!(value instanceof SheetRange || Array.isArray(value))) return operation(value);
+    const matrix = this.matrix(value);
+    const result = matrix.map((row) => row.map(operation));
+    return result.length === 1 && result[0].length === 1 ? result[0][0] : result;
   }
   private parseNumber(value: Scalar): number {
     const result = Number(value);

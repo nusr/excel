@@ -113,6 +113,31 @@ describe('new editing features', () => {
       controller.sortColumn(0, 'ascending');
       expect(values(0, 0, 3)).toEqual(['h', 1, 2, 3]);
     });
+    test('sorts only table data when invoked from its filter, excluding totals and nearby rows', () => {
+      controller.setCell(
+        [
+          ['Name', 'Score'],
+          ['b', 2],
+          ['a', 1],
+          ['', ''],
+          ['', ''],
+          ['outside', 99],
+        ],
+        [],
+        { ...cell(controller, 0, 0), rowCount: 6, colCount: 2 },
+      );
+      const table = controller.createTable({
+        ...cell(controller, 0, 0),
+        rowCount: 3,
+        colCount: 2,
+      })!;
+      controller.setTableTotalRow(table.id, true);
+
+      controller.sortColumn(0, 'ascending', table.id);
+
+      expect(values(0, 0, 5)).toEqual(['Name', 'a', 'b', '', '', 'outside']);
+      expect(values(1, 0, 5)).toEqual(['Score', 1, 2, '', '', 99]);
+    });
     test('refuses to sort through merged cells', () => {
       controller.setCell(
         [

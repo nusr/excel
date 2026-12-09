@@ -16,6 +16,9 @@ import {
   type WorksheetData,
   type EMergeCellType,
   type AutoFilterItem,
+  type CreateTableOptions,
+  type TableItem,
+  type TableTotalFunction,
   type CanvasOverlayPosition,
   SYNC_FLAG,
   type ControllerEventEmitterType,
@@ -32,10 +35,18 @@ import {
   type TextToColumnsOptions,
   type DataValidationItem,
   type RequestFormulas,
+  type SplitPane,
+  type NamedStyle,
+  type WorkbookTheme,
+  type PageSetup,
+  type WorkbookProtection,
+  type OutlineGroup,
+  type CustomItem,
 } from '../types';
 import {
   ROW_TITLE_HEIGHT,
   COL_TITLE_WIDTH,
+  OUTLINE_GUTTER_SIZE,
   controllerLog,
   EventEmitter,
   modelToChangeSet,
@@ -56,15 +67,24 @@ import {
   convertStringToResultType,
   MIN_ZOOM,
   MAX_ZOOM,
+  DEFAULT_NAMED_STYLES,
+  DEFAULT_WORKBOOK_THEME,
+  resolveWorkbookCellStyle,
   legacyPasswordHash,
   decodeModernProtectionHash,
+  isUnsupportedProtectionHash,
   verifyProtectionPassword,
 } from '../util';
 import { numberFormat } from '../formula/numberFormat';
-import { renameFormulaSheetReferences } from '../formula/eval';
+import { renameFormulaSheetReferences } from '../formula/renameFormulaSheetReferences';
+import { Scanner } from '../formula/scanner';
+import {
+  formatStructuredReference,
+  parseStructuredReference,
+} from '../formula/structuredReference';
 import type { Transaction } from 'yjs';
 import { isDateFormat, convertDateToNumber } from '../formula/numberFormat';
-import { transaction } from './decorator';
+import { containsSpillCell, transaction } from './decorator';
 import { Clipboard } from './clipboard';
 import { SheetGeometry } from './geometry';
 import i18n from '../i18n';
@@ -77,6 +97,63 @@ const defaultScrollValue: Omit<ScrollValue, 'row' | 'col'> = {
   scrollLeft: 0,
   scrollTop: 0,
 };
+
+function adjustPrintRange(
+  start: number,
+  end: number,
+  index: number,
+  count: number,
+  insert: boolean,
+): { start: number; end: number } | undefined {
+  if (insert) {
+    if (index <= start) return { start: start + count, end: end + count };
+    if (index <= end) return { start, end: end + count };
+    return { start, end };
+  }
+  const deletionEnd = index + count - 1;
+  const removedBefore = Math.max(0, Math.min(deletionEnd, start - 1) - index + 1);
+  const removedInside = Math.max(0, Math.min(end, deletionEnd) - Math.max(start, index) + 1);
+  const remaining = end - start + 1 - removedInside;
+  if (!remaining) return undefined;
+  const nextStart = start - removedBefore;
+  return { start: nextStart, end: nextStart + remaining - 1 };
+}
+
+function adjustPageSetup(
+  pageSetup: PageSetup,
+  axis: 'row' | 'col',
+  index: number,
+  count: number,
+  insert: boolean,
+): PageSetup {
+  const next = { ...pageSetup };
+  if (axis === 'row' && pageSetup.repeatRows) {
+    const updated = adjustPrintRange(
+      pageSetup.repeatRows.start,
+      pageSetup.repeatRows.end,
+      index,
+      count,
+      insert,
+    );
+    if (updated) next.repeatRows = updated;
+    else delete next.repeatRows;
+  }
+  if (pageSetup.printArea) {
+    const area = pageSetup.printArea;
+    const start = axis === 'row' ? area.row : area.col;
+    const end = start + (axis === 'row' ? area.rowCount : area.colCount) - 1;
+    const updated = adjustPrintRange(start, end, index, count, insert);
+    if (updated) {
+      next.printArea = {
+        ...area,
+        ...(axis === 'row'
+          ? { row: updated.start, rowCount: updated.end - updated.start + 1 }
+          : { col: updated.start, colCount: updated.end - updated.start + 1 }),
+      };
+    } else delete next.printArea;
+  }
+  return next;
+}
 
 export class Controller extends EventEmitter<ControllerEventEmitterType> implements IController {
   private scrollValue: Record<string, Omit<ScrollValue, 'row' | 'col'>> = {};
@@ -168,13 +245,13 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const { row } = this.model.getScroll();
     if (row > 9999) {
       return {
-        width: Math.floor(COL_TITLE_WIDTH * 2),
-        height: ROW_TITLE_HEIGHT,
+        width: Math.floor(COL_TITLE_WIDTH * 2) + OUTLINE_GUTTER_SIZE,
+        height: ROW_TITLE_HEIGHT + OUTLINE_GUTTER_SIZE,
       };
     }
     return {
-      width: COL_TITLE_WIDTH,
-      height: ROW_TITLE_HEIGHT,
+      width: COL_TITLE_WIDTH + OUTLINE_GUTTER_SIZE,
+      height: ROW_TITLE_HEIGHT + OUTLINE_GUTTER_SIZE,
     };
   }
   clearHistory() {
@@ -234,6 +311,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       changeSet.has('worksheets') ||
       changeSet.has('workbook') ||
       changeSet.has('definedNames') ||
+      changeSet.has('tables') ||
       changeSet.has('currentSheetId')
     ) {
       void this.scheduleFormulas();
@@ -422,6 +500,16 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         rowCount: source.rowCount,
         colCount: source.colCount,
         ...(source.tabColor ? { tabColor: source.tabColor } : {}),
+        ...(source.pageSetup
+          ? {
+              pageSetup: {
+                ...source.pageSetup,
+                ...(source.pageSetup.printArea
+                  ? { printArea: { ...source.pageSetup.printArea, sheetId: copy.sheetId } }
+                  : {}),
+              },
+            }
+          : {}),
       },
       copy.sheetId,
     );
@@ -484,6 +572,14 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
       return undefined;
     }
+    if (target.isWorkbookStructureProtected()) {
+      target.emit('toastMessage', { type: 'error', message: i18n.t('workbook-is-protected') });
+      return undefined;
+    }
+    if (move && this.isWorkbookStructureProtected()) {
+      this.emit('toastMessage', { type: 'error', message: i18n.t('workbook-is-protected') });
+      return undefined;
+    }
     if (move && this.isSheetProtected(sheetId)) {
       this.emit('toastMessage', { type: 'error', message: i18n.t('sheet-is-protected') });
       return undefined;
@@ -508,6 +604,53 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       sheetId: newId,
       name,
       sort: Math.max(0, ...target.getSheetList().map((sheet) => sheet.sort)) + 1,
+      ...(sourceSheet.pageSetup
+        ? {
+            pageSetup: {
+              ...sourceSheet.pageSetup,
+              ...(sourceSheet.pageSetup.printArea
+                ? {
+                    printArea: {
+                      ...sourceSheet.pageSetup.printArea,
+                      sheetId: newId,
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+    };
+    const namedStyles = { ...destination.namedStyles };
+    const copiedStyleNames = new Map<string, string>();
+    const usedStyleNames = new Set(
+      Object.values(namedStyles).map((style) => style.name.toLowerCase()),
+    );
+    const copyStyleReference = (styleName: string) => {
+      if (this === target) return styleName;
+      const key = styleName.toLowerCase();
+      const existing = copiedStyleNames.get(key);
+      if (existing) return existing;
+      const sourceStyle =
+        source.namedStyles?.[key] ??
+        Object.values(source.namedStyles ?? {}).find((style) => style.name.toLowerCase() === key) ??
+        DEFAULT_NAMED_STYLES.find((style) => style.name.toLowerCase() === key);
+      if (!sourceStyle) return styleName;
+      const base = `${sourceStyle.name} (${sourceSheet.name})`.slice(0, 255);
+      let copiedName = base;
+      for (let suffix = 2; usedStyleNames.has(copiedName.toLowerCase()); suffix++) {
+        copiedName = `${base.slice(0, 255 - String(suffix).length)}${suffix}`;
+      }
+      usedStyleNames.add(copiedName.toLowerCase());
+      copiedStyleNames.set(key, copiedName);
+      namedStyles[copiedName.toLowerCase()] = {
+        name: copiedName,
+        style: resolveWorkbookCellStyle(
+          { styleName: sourceStyle.name },
+          source.namedStyles ?? {},
+          source.workbookTheme ?? DEFAULT_WORKBOOK_THEME,
+        ),
+      };
+      return copiedName;
     };
     const rangeOnCopy = (range: IRange) => ({
       ...range,
@@ -517,7 +660,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     for (const [key, cell] of Object.entries(source.worksheets)) {
       const coordinate = convertWorksheetKey(key);
       if (!coordinate || coordinate.sheetId !== sheetId) continue;
-      worksheets[getWorksheetKey(newId, coordinate.row, coordinate.col)] = {
+      const copiedCell = {
         ...cell,
         ...(cell.formula
           ? {
@@ -525,6 +668,8 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
             }
           : {}),
       };
+      if (cell.styleName) copiedCell.styleName = copyStyleReference(cell.styleName);
+      worksheets[getWorksheetKey(newId, coordinate.row, coordinate.col)] = copiedCell;
     }
     const customSize = (
       sourceSizes: ModelJSON['customHeight'],
@@ -566,6 +711,21 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         range: rangeOnCopy(source.autoFilter[sheetId].range),
       };
     }
+    const tables = { ...destination.tables };
+    const usedTableNames = new Set(
+      Object.values(destination.tables ?? {}).map((table) => table.name.toLowerCase()),
+    );
+    for (const table of Object.values(source.tables ?? {})) {
+      if (table.range.sheetId !== sheetId) continue;
+      const id = v4();
+      const base = table.name;
+      let name = base;
+      for (let suffix = 2; usedTableNames.has(name.toLowerCase()); suffix++) {
+        name = `${base.slice(0, 250)}_${suffix}`;
+      }
+      usedTableNames.add(name.toLowerCase());
+      tables[id] = { ...table, id, name, range: rangeOnCopy(table.range) };
+    }
 
     target.fromJSON({
       ...destination,
@@ -576,7 +736,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       customWidth: customSize(source.customWidth, destination.customWidth),
       drawings,
       autoFilter,
+      tables,
       conditionalFormats,
+      ...(Object.keys(namedStyles).length ? { namedStyles } : {}),
       scroll: {
         ...destination.scroll,
         ...(source.scroll[sheetId] ? { [newId]: source.scroll[sheetId] } : {}),
@@ -595,6 +757,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.changeSet.add('definedNames');
     this.changeSet.add('mergeCells');
     this.changeSet.add('autoFilter');
+    this.changeSet.add('tables');
+    this.changeSet.add('namedStyles');
+    this.changeSet.add('workbookTheme');
     this.changeSet.add('drawings');
     this.changeSet.add('workbook');
     this.changeSet.add('worksheets');
@@ -660,6 +825,20 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.changeSet.add('worksheets');
     this.changeSet.add('cellStyle');
     this.emitChange();
+  }
+  @transaction()
+  flashFill(range: IRange): number {
+    const count = this.model.flashFill(range);
+    if (count === 0) {
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('flash-fill-no-pattern'),
+      });
+      return 0;
+    }
+    this.changeSet.add('worksheets');
+    this.emitChange();
+    return count;
   }
   @transaction()
   removeDuplicates(range: IRange, cols: number[]): number {
@@ -783,16 +962,125 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     if (!info) return;
     const freezeRow = Math.max(0, Math.min(Math.floor(row), info.rowCount - 1));
     const freezeCol = Math.max(0, Math.min(Math.floor(col), info.colCount - 1));
-    this.model.updateSheetInfo({ freezeRow, freezeCol }, id);
+    this.model.updateSheetInfo(
+      { freezeRow, freezeCol, splitRow: undefined, splitCol: undefined },
+      id,
+    );
     const scroll = this.getScroll(id);
     // The scrollable area starts right after the frozen panes.
     this.setScroll(
-      { ...scroll, row: Math.max(scroll.row, freezeRow), col: Math.max(scroll.col, freezeCol) },
+      {
+        ...scroll,
+        row: Math.max(scroll.row, freezeRow),
+        col: Math.max(scroll.col, freezeCol),
+        panes: undefined,
+      },
       id,
     );
     this.changeSet.add('workbook');
     this.changeSet.add('scroll');
     this.emitChange();
+  }
+  @transaction()
+  setSplit(row: number, col: number, sheetId?: string): void {
+    const id = sheetId || this.getCurrentSheetId();
+    const info = this.getSheetInfo(id);
+    if (!info) return;
+    const splitRow = Math.max(0, Math.min(Math.floor(row), info.rowCount - 1));
+    const splitCol = Math.max(0, Math.min(Math.floor(col), info.colCount - 1));
+    this.model.updateSheetInfo(
+      {
+        freezeRow: undefined,
+        freezeCol: undefined,
+        splitRow: splitRow || undefined,
+        splitCol: splitCol || undefined,
+      },
+      id,
+    );
+    const panes =
+      splitRow || splitCol
+        ? {
+            topLeft: { row: 0, col: 0 },
+            topRight: { row: 0, col: splitCol },
+            bottomLeft: { row: splitRow, col: 0 },
+            bottomRight: { row: splitRow, col: splitCol },
+          }
+        : undefined;
+    const current = this.getScroll(id);
+    this.setScroll({ ...current, row: splitRow, col: splitCol, panes }, id);
+    this.changeSet.add('workbook');
+    this.changeSet.add('scroll');
+    this.emitChange();
+  }
+  getSplit(sheetId?: string) {
+    const id = sheetId || this.getCurrentSheetId();
+    const info = this.getSheetInfo(id);
+    const row = Math.min(info?.splitRow ?? 0, Math.max(0, (info?.rowCount ?? 1) - 1));
+    const col = Math.min(info?.splitCol ?? 0, Math.max(0, (info?.colCount ?? 1) - 1));
+    if (!info || (!row && !col)) return { row: 0, col: 0, width: 0, height: 0 };
+    const size = this.geometry.getRangeSize({
+      sheetId: id,
+      row: 0,
+      col: 0,
+      rowCount: row || 1,
+      colCount: col || 1,
+    });
+    return { row, col, width: col ? size.width : 0, height: row ? size.height : 0 };
+  }
+  scrollPane(pane: SplitPane, deltaX: number, deltaY: number, sheetId?: string): void {
+    const id = sheetId || this.getCurrentSheetId();
+    const info = this.getSheetInfo(id);
+    const split = this.getSplit(id);
+    if (!info || (!split.row && !split.col)) return;
+    const scroll = this.getScroll(id);
+    const panes = scroll.panes ?? {
+      topLeft: { row: 0, col: 0 },
+      topRight: { row: 0, col: split.col },
+      bottomLeft: { row: split.row, col: 0 },
+      bottomRight: { row: split.row, col: split.col },
+    };
+    const current = panes[pane];
+    const top = pane.startsWith('top');
+    const left = pane.endsWith('Left');
+    const rowMin = top ? 0 : split.row;
+    const rowMax = top ? Math.max(0, split.row - 1) : info.rowCount - 1;
+    const colMin = left ? 0 : split.col;
+    const colMax = left ? Math.max(0, split.col - 1) : info.colCount - 1;
+    const rowOffset =
+      this.geometry.getRangeSize({
+        sheetId: id,
+        row: 0,
+        col: 0,
+        rowCount: current.row,
+        colCount: 1,
+      }).height + deltaY;
+    const colOffset =
+      this.geometry.getRangeSize({
+        sheetId: id,
+        row: 0,
+        col: 0,
+        rowCount: 1,
+        colCount: current.col,
+      }).width + deltaX;
+    const next = {
+      row:
+        split.row && deltaY
+          ? Math.max(
+              rowMin,
+              Math.min(rowMax, this.getIndexAtOffset('row', Math.max(0, rowOffset), id)),
+            )
+          : current.row,
+      col:
+        split.col && deltaX
+          ? Math.max(
+              colMin,
+              Math.min(colMax, this.getIndexAtOffset('col', Math.max(0, colOffset), id)),
+            )
+          : current.col,
+    };
+    const nextPanes = { ...panes, [pane]: next };
+    const bottomRight = nextPanes.bottomRight;
+    this.setScroll({ ...scroll, row: bottomRight.row, col: bottomRight.col, panes: nextPanes }, id);
   }
   getFreeze(sheetId?: string) {
     const id = sheetId || this.getCurrentSheetId();
@@ -810,17 +1098,31 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     return { row, col, width: col ? size.width : 0, height: row ? size.height : 0 };
   }
   @transaction()
-  sortColumn(col: number, order: SortOrder): void {
+  sortColumn(col: number, order: SortOrder, tableId?: string): void {
     const sheetId = this.getCurrentSheetId();
     const info = this.getSheetInfo(sheetId);
     if (!info || col < 0 || col >= info.colCount) return;
     const getCell = (row: number, c: number) =>
       this.model.getCell({ sheetId, row, col: c, rowCount: 1, colCount: 1 });
+    const table = tableId ? this.getTables(sheetId).find((item) => item.id === tableId) : undefined;
+    if (
+      tableId &&
+      (!table || col < table.range.col || col >= table.range.col + table.range.colCount)
+    )
+      return;
     const active = this.getActiveRange().range;
     const filter = this.getFilter(sheetId);
     let range: IRange;
     const header = { sheetId, row: filter?.range.row ?? 0, col, rowCount: 1, colCount: 1 };
-    if (filter && containRange(header, filter.range)) {
+    if (table) {
+      range = {
+        sheetId,
+        row: table.range.row + 1,
+        col: table.range.col,
+        rowCount: table.range.rowCount - 1 - Number(table.totalRow),
+        colCount: table.range.colCount,
+      };
+    } else if (filter && containRange(header, filter.range)) {
       // The first row of a filtered range is its header.
       const { row, col: start, rowCount, colCount } = filter.range;
       range = {
@@ -845,6 +1147,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     // Merged cells are not re-anchored when rows move, so refuse to sort through them.
     if (this.getMergeCellList(sheetId).some((merge) => containRange(merge, range))) {
       this.emit('toastMessage', { type: 'error', message: i18n.t('sort-merged-cells') });
+      return;
+    }
+    if (containsSpillCell([range], this)) {
+      this.emit('toastMessage', { type: 'error', message: i18n.t('spill-cell-read-only') });
       return;
     }
     this.model.sortRange(range, [{ col, order }]);
@@ -908,7 +1214,12 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       return true;
     }
     if (sheet.protectionHash) {
-      if (decodeModernProtectionHash(sheet.protectionHash)) return false;
+      if (
+        decodeModernProtectionHash(sheet.protectionHash) ||
+        isUnsupportedProtectionHash(sheet.protectionHash)
+      ) {
+        return false;
+      }
       if (legacyPasswordHash(password ?? '') !== sheet.protectionHash) {
         this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
         return false;
@@ -930,6 +1241,13 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         ok = false;
       }
       if (this.disposed) return false;
+      const latest = this.getSheetInfo(id);
+      if (!latest) return false;
+      if (!latest.isProtected) return true;
+      if (latest.protectionHash !== sheet.protectionHash) {
+        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        return false;
+      }
       if (!ok) {
         this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
         return false;
@@ -972,6 +1290,101 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const sheet = this.getSheetInfo(sheetId || this.getCurrentSheetId());
     return Boolean(sheet?.isProtected && sheet.protectionHash);
   }
+  protectWorkbook(isProtected: boolean, password?: string): boolean {
+    if (this.getReadOnly()) {
+      controllerLog('no auth method: protectWorkbook');
+      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      return false;
+    }
+    const current = this.model.toJSON().workbookProtection ?? {};
+    if (isProtected) {
+      if (current.lockStructure) return false;
+      this.setWorkbookProtection({
+        ...current,
+        lockStructure: true,
+        protectionHash: password
+          ? legacyPasswordHash(password)
+          : current.lockWindows
+            ? current.protectionHash
+            : undefined,
+      });
+      return true;
+    }
+    if (!current.lockStructure) return true;
+    if (current.protectionHash) {
+      if (
+        decodeModernProtectionHash(current.protectionHash) ||
+        isUnsupportedProtectionHash(current.protectionHash)
+      ) {
+        return false;
+      }
+      if (legacyPasswordHash(password ?? '') !== current.protectionHash) {
+        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        return false;
+      }
+    }
+    this.setWorkbookProtection({
+      ...current,
+      lockStructure: undefined,
+      protectionHash: current.lockWindows ? current.protectionHash : undefined,
+    });
+    return true;
+  }
+  async unprotectWorkbook(password = ''): Promise<boolean> {
+    if (this.getReadOnly()) {
+      controllerLog('no auth method: unprotectWorkbook');
+      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      return false;
+    }
+    const current = this.model.toJSON().workbookProtection ?? {};
+    if (!current.lockStructure) return true;
+    if (current.protectionHash) {
+      let ok = false;
+      try {
+        ok = await verifyProtectionPassword(current.protectionHash, password);
+      } catch {
+        ok = false;
+      }
+      if (this.disposed) return false;
+      const latest = this.model.toJSON().workbookProtection ?? {};
+      if (!latest.lockStructure) return true;
+      if (latest.protectionHash !== current.protectionHash) {
+        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        return false;
+      }
+      if (!ok) {
+        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        return false;
+      }
+    }
+    const latest = this.model.toJSON().workbookProtection ?? {};
+    this.setWorkbookProtection({
+      ...latest,
+      lockStructure: undefined,
+      protectionHash: latest.lockWindows ? latest.protectionHash : undefined,
+    });
+    return true;
+  }
+  isWorkbookStructureProtected(): boolean {
+    return Boolean(this.model.getRoot().get('workbookProtection').get('lockStructure'));
+  }
+  hasWorkbookProtectionPassword(): boolean {
+    const protection = this.model.getRoot().get('workbookProtection');
+    return Boolean(protection.get('lockStructure') && protection.get('protectionHash'));
+  }
+  @transaction(SYNC_FLAG.SKIP_UNDO_REDO)
+  private setWorkbookProtection(protection: WorkbookProtection) {
+    const workbookProtection = this.model.getRoot().get('workbookProtection');
+    workbookProtection.clear();
+    if (protection.lockStructure !== undefined)
+      workbookProtection.set('lockStructure', protection.lockStructure);
+    if (protection.lockWindows !== undefined)
+      workbookProtection.set('lockWindows', protection.lockWindows);
+    if (protection.protectionHash !== undefined)
+      workbookProtection.set('protectionHash', protection.protectionHash);
+    this.changeSet.add('workbook');
+    this.emitChange();
+  }
   private formulaRequest(): RequestFormulas {
     const definedNames: RequestFormulas['definedNames'] = {};
     for (const item of this.model.getDefineNameList()) definedNames[item.name] = item.range;
@@ -980,6 +1393,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       definedNames,
       currentSheetId: this.getCurrentSheetId(),
       workbook: this.getSheetList(),
+      tables: this.model.getTables(),
     };
   }
   async evaluateFormula(
@@ -1059,6 +1473,35 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.changeSet.add('cellStyle');
     this.emitChange();
   }
+  getNamedStyles(): NamedStyle[] {
+    return this.model.getNamedStyles();
+  }
+  @transaction()
+  setNamedStyle(style: NamedStyle): void {
+    this.model.setNamedStyle(style);
+    this.changeSet.add('namedStyles');
+    this.emitChange();
+  }
+  @transaction()
+  applyNamedStyle(name: string, range: IRange): boolean {
+    const target = { ...range, sheetId: range.sheetId || this.getCurrentSheetId() };
+    if (!this.validateRange(target) || !this.isRangeEditable(target)) return false;
+    const applied = this.model.applyNamedStyle(name, target);
+    if (applied) {
+      this.changeSet.add('cellStyle');
+      this.emitChange();
+    }
+    return applied;
+  }
+  getWorkbookTheme(): WorkbookTheme {
+    return this.model.getWorkbookTheme();
+  }
+  @transaction()
+  setWorkbookTheme(theme: WorkbookTheme): void {
+    this.model.setWorkbookTheme(theme);
+    this.changeSet.add('workbookTheme');
+    this.emitChange();
+  }
   getCell = (range: IRange) => {
     const result = this.model.getCell(range);
     return result;
@@ -1106,6 +1549,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       'definedNames',
       'mergeCells',
       'autoFilter',
+      'tables',
       'drawings',
       'cellStyle',
     ] as const)
@@ -1161,7 +1605,25 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction()
   addRow(rowIndex: number, count: number, isAbove = false): void {
+    const sheetId = this.getCurrentSheetId();
+    const before = this.getSheetInfo(sheetId);
+    const pageSetup = before?.pageSetup;
+    const insertionIndex = rowIndex + (isAbove ? 0 : 1);
     this.model.addRow(rowIndex, count, isAbove);
+    const inserted = this.getSheetInfo(sheetId)!.rowCount - (before?.rowCount ?? 0);
+    if (inserted > 0) {
+      this.adjustOutlineGroups('row', sheetId, {
+        type: 'insert',
+        index: insertionIndex,
+        count: inserted,
+      });
+    }
+    if (pageSetup && inserted > 0) {
+      this.model.updateSheetInfo(
+        { pageSetup: adjustPageSetup(pageSetup, 'row', insertionIndex, inserted, true) },
+        sheetId,
+      );
+    }
     this.changeSet.add('worksheets');
     this.changeSet.add('workbook');
     this.changeSet.add('customHeight');
@@ -1169,7 +1631,25 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction()
   addCol(colIndex: number, count: number, isRight = false): void {
+    const sheetId = this.getCurrentSheetId();
+    const before = this.getSheetInfo(sheetId);
+    const pageSetup = before?.pageSetup;
+    const insertionIndex = colIndex + (isRight ? 1 : 0);
     this.model.addCol(colIndex, count, isRight);
+    const inserted = this.getSheetInfo(sheetId)!.colCount - (before?.colCount ?? 0);
+    if (inserted > 0) {
+      this.adjustOutlineGroups('col', sheetId, {
+        type: 'insert',
+        index: insertionIndex,
+        count: inserted,
+      });
+    }
+    if (pageSetup && inserted > 0) {
+      this.model.updateSheetInfo(
+        { pageSetup: adjustPageSetup(pageSetup, 'col', insertionIndex, inserted, true) },
+        sheetId,
+      );
+    }
     this.changeSet.add('worksheets');
     this.changeSet.add('workbook');
     this.changeSet.add('customWidth');
@@ -1177,7 +1657,24 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction()
   deleteCol(colIndex: number, count: number): void {
+    const sheetId = this.getCurrentSheetId();
+    const before = this.getSheetInfo(sheetId);
+    const pageSetup = before?.pageSetup;
     this.model.deleteCol(colIndex, count);
+    const deleted = (before?.colCount ?? 0) - (this.getSheetInfo(sheetId)?.colCount ?? 0);
+    if (deleted > 0) {
+      this.adjustOutlineGroups('col', sheetId, {
+        type: 'delete',
+        index: colIndex,
+        count: deleted,
+      });
+    }
+    if (pageSetup && deleted > 0) {
+      this.model.updateSheetInfo(
+        { pageSetup: adjustPageSetup(pageSetup, 'col', colIndex, deleted, false) },
+        sheetId,
+      );
+    }
     this.changeSet.add('worksheets');
     this.changeSet.add('workbook');
     this.changeSet.add('customWidth');
@@ -1185,7 +1682,24 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction()
   deleteRow(rowIndex: number, count: number): void {
+    const sheetId = this.getCurrentSheetId();
+    const before = this.getSheetInfo(sheetId);
+    const pageSetup = before?.pageSetup;
     this.model.deleteRow(rowIndex, count);
+    const deleted = (before?.rowCount ?? 0) - (this.getSheetInfo(sheetId)?.rowCount ?? 0);
+    if (deleted > 0) {
+      this.adjustOutlineGroups('row', sheetId, {
+        type: 'delete',
+        index: rowIndex,
+        count: deleted,
+      });
+    }
+    if (pageSetup && deleted > 0) {
+      this.model.updateSheetInfo(
+        { pageSetup: adjustPageSetup(pageSetup, 'row', rowIndex, deleted, false) },
+        sheetId,
+      );
+    }
     this.changeSet.add('worksheets');
     this.changeSet.add('workbook');
     this.changeSet.add('customHeight');
@@ -1195,6 +1709,297 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   hideCol(colIndex: number, count: number): void {
     this.model.hideCol(colIndex, count);
     this.changeSet.add('customWidth');
+    this.emitChange();
+  }
+  private getOutlineItem(axis: 'row' | 'col', index: number, sheetId: string) {
+    return axis === 'row'
+      ? this.model.getRowItem(index, sheetId)
+      : this.model.getColItem(index, sheetId);
+  }
+  private setOutlineItem(
+    axis: 'row' | 'col',
+    index: number,
+    item: Partial<ReturnType<typeof this.getOutlineItem>>,
+    sheetId: string,
+  ) {
+    if (axis === 'row') this.model.setRowItem(index, item, sheetId);
+    else this.model.setColItem(index, item, sheetId);
+  }
+  private collectOutlineGroups(
+    axis: 'row' | 'col',
+    start: number,
+    end: number,
+    sheetId: string,
+  ): OutlineGroup[] {
+    const groups = new Map<string, OutlineGroup>();
+    for (let index = start; index <= end; index++) {
+      for (const group of this.getOutlineItem(axis, index, sheetId).outlineGroups ?? []) {
+        groups.set(group.id, group);
+      }
+    }
+    return [...groups.values()];
+  }
+  private applyOutlineGroups(
+    axis: 'row' | 'col',
+    groups: OutlineGroup[],
+    removedIds: Set<string>,
+    affectedStart: number,
+    affectedEnd: number,
+    sheetId: string,
+  ) {
+    const ordered = [...groups].sort(
+      (a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start,
+    );
+    const leveled: OutlineGroup[] = [];
+    for (const group of ordered) {
+      const parents = leveled.filter(
+        (candidate) =>
+          candidate.start <= group.start &&
+          candidate.end >= group.end &&
+          (candidate.start < group.start || candidate.end > group.end),
+      );
+      leveled.push({
+        ...group,
+        level: parents.length ? Math.max(...parents.map((parent) => parent.level)) + 1 : 1,
+      });
+    }
+    if (leveled.some((group) => group.level > 8)) {
+      throw new RangeError('Outline nesting cannot exceed eight levels');
+    }
+    const byId = new Map(leveled.map((group) => [group.id, group]));
+    const start = Math.min(affectedStart, ...leveled.map((group) => group.start));
+    const end = Math.max(affectedEnd, ...leveled.map((group) => group.end));
+    for (let index = start; index <= end; index++) {
+      const item = this.getOutlineItem(axis, index, sheetId);
+      const nextGroups = (item.outlineGroups ?? [])
+        .filter((group) => !removedIds.has(group.id))
+        .map((group) => byId.get(group.id) ?? group);
+      for (const group of leveled) {
+        if (
+          index >= group.start &&
+          index <= group.end &&
+          !nextGroups.some((existing) => existing.id === group.id)
+        ) {
+          nextGroups.push(group);
+        }
+      }
+      const outlineLevel = nextGroups.reduce((max, group) => Math.max(max, group.level), 0);
+      const hiddenByOutline = nextGroups.some(
+        (group) => group.collapsed && index > group.start && index <= group.end,
+      );
+      const manuallyHidden = item.manuallyHidden ?? (item.isHide && !item.hiddenByOutline);
+      this.setOutlineItem(
+        axis,
+        index,
+        {
+          outlineGroups: nextGroups.length ? nextGroups : undefined,
+          outlineLevel: outlineLevel || undefined,
+          hiddenByOutline: hiddenByOutline || undefined,
+          manuallyHidden: manuallyHidden || undefined,
+          isHide: manuallyHidden || hiddenByOutline,
+        },
+        sheetId,
+      );
+    }
+  }
+  private adjustOutlineGroups(
+    axis: 'row' | 'col',
+    sheetId: string,
+    mutation: { type: 'insert' | 'delete'; index: number; count: number },
+  ) {
+    const root = this.model.getRoot();
+    const axisName = axis === 'row' ? 'rows' : 'cols';
+    const sizeMap = root.get(axis === 'row' ? 'customHeight' : 'customWidth');
+    const order = root.get('workbook').get(sheetId)?.get(axisName);
+    if (!sizeMap || !order) return;
+
+    const outlineEntries = [...sizeMap.entries()].filter(
+      ([key, item]) => key.startsWith(`${sheetId}_`) && item.outlineGroups?.length,
+    );
+    if (!outlineEntries.length) return;
+    const positionByKey = new Map(
+      order.toArray().map((itemId, index) => [`${sheetId}_${itemId}`, index]),
+    );
+    const members: Array<{ index: number; item: CustomItem }> = [];
+    const groupsById = new Map<string, OutlineGroup>();
+    for (const [key, item] of outlineEntries) {
+      const index = positionByKey.get(key);
+      if (index === undefined || !item.outlineGroups?.length) continue;
+      members.push({ index, item });
+      for (const group of item.outlineGroups) groupsById.set(group.id, group);
+    }
+
+    const deleteEnd = mutation.index + mutation.count - 1;
+    const groups: OutlineGroup[] = [];
+    for (const group of groupsById.values()) {
+      if (mutation.type === 'insert') {
+        if (mutation.index <= group.start) {
+          groups.push({
+            ...group,
+            start: group.start + mutation.count,
+            end: group.end + mutation.count,
+          });
+        } else if (mutation.index <= group.end) {
+          groups.push({ ...group, end: group.end + mutation.count });
+        } else {
+          groups.push(group);
+        }
+        continue;
+      }
+
+      if (deleteEnd < group.start) {
+        groups.push({
+          ...group,
+          start: group.start - mutation.count,
+          end: group.end - mutation.count,
+        });
+      } else if (mutation.index > group.end) {
+        groups.push(group);
+      } else {
+        const prefixEnd = Math.min(group.end, mutation.index - 1);
+        const suffixStart = Math.max(group.start, deleteEnd + 1);
+        if (prefixEnd < group.start && suffixStart > group.end) continue;
+        groups.push({
+          ...group,
+          start: prefixEnd >= group.start ? group.start : suffixStart - mutation.count,
+          end: suffixStart <= group.end ? group.end - mutation.count : prefixEnd,
+        });
+      }
+    }
+
+    groups.sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
+    const affectedIndices = new Set(members.map(({ index }) => index));
+    if (mutation.type === 'insert') {
+      for (let index = mutation.index; index < mutation.index + mutation.count; index++) {
+        affectedIndices.add(index);
+      }
+    }
+    for (const index of affectedIndices) {
+      const item = this.getOutlineItem(axis, index, sheetId);
+      const outlineGroups = groups.filter((group) => index >= group.start && index <= group.end);
+      const outlineLevel = outlineGroups.reduce((max, group) => Math.max(max, group.level), 0);
+      const hiddenByOutline = outlineGroups.some((group) => group.collapsed && index > group.start);
+      const manuallyHidden = item.manuallyHidden ?? (item.isHide && !item.hiddenByOutline);
+      this.setOutlineItem(
+        axis,
+        index,
+        {
+          outlineGroups: outlineGroups.length ? outlineGroups : undefined,
+          outlineLevel: outlineLevel || undefined,
+          hiddenByOutline: hiddenByOutline || undefined,
+          manuallyHidden: manuallyHidden || undefined,
+          isHide: manuallyHidden || hiddenByOutline,
+        },
+        sheetId,
+      );
+    }
+  }
+  private createOutlineGroup(axis: 'row' | 'col', start: number, count: number, sheetId?: string) {
+    const id = sheetId ?? this.getCurrentSheetId();
+    const sheet = this.getSheetInfo(id);
+    const limit = sheet ? (axis === 'row' ? sheet.rowCount : sheet.colCount) : undefined;
+    if (
+      !sheet ||
+      limit === undefined ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(count) ||
+      count < 2 ||
+      start < 0 ||
+      start + count > limit
+    ) {
+      throw new RangeError(`Invalid ${axis} outline range`);
+    }
+    const end = start + count - 1;
+    const groups = this.collectOutlineGroups(axis, start, end, id);
+    for (const group of groups) {
+      const overlaps = group.start <= end && group.end >= start;
+      const contains =
+        (group.start <= start && group.end >= end) || (start <= group.start && end >= group.end);
+      if (overlaps && !contains) throw new RangeError('Outline groups cannot partially overlap');
+      if (group.start === start && group.end === end) {
+        throw new RangeError('An outline group already exists for this range');
+      }
+    }
+    const group: OutlineGroup = { id: v4(), start, end, level: 1, collapsed: false };
+    this.applyOutlineGroups(axis, [...groups, group], new Set(), start, end, id);
+    return group.id;
+  }
+  private removeOutlineGroups(axis: 'row' | 'col', start: number, count: number, sheetId?: string) {
+    const id = sheetId ?? this.getCurrentSheetId();
+    const sheet = this.getSheetInfo(id);
+    const limit = sheet ? (axis === 'row' ? sheet.rowCount : sheet.colCount) : undefined;
+    if (
+      !sheet ||
+      limit === undefined ||
+      !Number.isInteger(start) ||
+      !Number.isInteger(count) ||
+      count <= 0 ||
+      start < 0 ||
+      start + count > limit
+    ) {
+      throw new RangeError(`Invalid ${axis} outline range`);
+    }
+    const end = start + count - 1;
+    const groups = this.collectOutlineGroups(axis, start, end, id);
+    const removed = groups.filter((group) => group.start >= start && group.end <= end);
+    if (!removed.length) return false;
+    const removedIds = new Set(removed.map((group) => group.id));
+    this.applyOutlineGroups(
+      axis,
+      groups.filter((group) => !removedIds.has(group.id)),
+      removedIds,
+      start,
+      end,
+      id,
+    );
+    return true;
+  }
+  @transaction()
+  groupRows(row: number, count: number, sheetId?: string): string {
+    const id = sheetId ?? this.getCurrentSheetId();
+    const groupId = this.createOutlineGroup('row', row, count, id);
+    this.changeSet.add('customHeight');
+    this.emitChange();
+    return groupId;
+  }
+  @transaction()
+  ungroupRows(row: number, count: number, sheetId?: string): boolean {
+    const changed = this.removeOutlineGroups('row', row, count, sheetId);
+    if (changed) {
+      this.changeSet.add('customHeight');
+      this.emitChange();
+    }
+    return changed;
+  }
+  @transaction()
+  groupCols(col: number, count: number, sheetId?: string): string {
+    const id = sheetId ?? this.getCurrentSheetId();
+    const groupId = this.createOutlineGroup('col', col, count, id);
+    this.changeSet.add('customWidth');
+    this.emitChange();
+    return groupId;
+  }
+  @transaction()
+  ungroupCols(col: number, count: number, sheetId?: string): boolean {
+    const changed = this.removeOutlineGroups('col', col, count, sheetId);
+    if (changed) {
+      this.changeSet.add('customWidth');
+      this.emitChange();
+    }
+    return changed;
+  }
+  @transaction()
+  toggleOutline(axis: 'row' | 'col', start: number, groupId: string, sheetId?: string): void {
+    const id = sheetId ?? this.getCurrentSheetId();
+    const group = this.getOutlineItem(axis, start, id).outlineGroups?.find(
+      (item) => item.id === groupId,
+    );
+    if (!group || group.start !== start) throw new RangeError('Outline group no longer exists');
+    const groups = this.collectOutlineGroups(axis, group.start, group.end, id).map((item) =>
+      item.id === groupId ? { ...item, collapsed: !group.collapsed } : item,
+    );
+    this.applyOutlineGroups(axis, groups, new Set(), group.start, group.end, id);
+    this.changeSet.add(axis === 'row' ? 'customHeight' : 'customWidth');
     this.emitChange();
   }
   @transaction()
@@ -1219,25 +2024,63 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const id = sheetId || this.model.getCurrentSheetId();
     const data = this.model.getScroll(id);
     const result = this.scrollValue[id] || { ...defaultScrollValue };
-    return { ...result, ...data };
+    const scroll = { ...result, ...data };
+    const split = this.getSplit(id);
+    if ((split.row || split.col) && !scroll.panes) {
+      return {
+        ...scroll,
+        panes: {
+          topLeft: { row: 0, col: 0 },
+          topRight: { row: 0, col: split.col },
+          bottomLeft: { row: split.row, col: 0 },
+          bottomRight: {
+            row: Math.max(split.row, scroll.row),
+            col: Math.max(split.col, scroll.col),
+          },
+        },
+      };
+    }
+    return scroll;
   }
 
   setScroll(data: ScrollValue, sheetId?: string): void {
     const id = sheetId || this.model.getCurrentSheetId();
-    let { row, col, ...realData } = data;
+    const split = this.getSplit(id);
+    const currentScroll = this.getScroll(id);
+    const nextData =
+      (split.row || split.col) && !data.panes
+        ? {
+            ...data,
+            panes: {
+              ...(currentScroll.panes ?? {
+                topLeft: { row: 0, col: 0 },
+                topRight: { row: 0, col: split.col },
+                bottomLeft: { row: split.row, col: 0 },
+                bottomRight: { row: split.row, col: split.col },
+              }),
+              bottomRight: { row: data.row, col: data.col },
+            },
+          }
+        : data;
+    let { row, col, ...realData } = nextData;
 
     const sheetInfo = this.getSheetInfo(id);
     if (sheetInfo) {
-      const freeze = this.getFreeze(id);
-      if (row < freeze.row) {
-        row = freeze.row;
-      } else if (row >= sheetInfo.rowCount - 1) {
-        row = sheetInfo.rowCount - 1;
-      }
-      if (col < freeze.col) {
-        col = freeze.col;
-      } else if (col >= sheetInfo.colCount - 1) {
-        col = sheetInfo.colCount - 1;
+      if (split.row || split.col) {
+        row = Math.max(split.row, Math.min(sheetInfo.rowCount - 1, row));
+        col = Math.max(split.col, Math.min(sheetInfo.colCount - 1, col));
+      } else {
+        const freeze = this.getFreeze(id);
+        if (row < freeze.row) {
+          row = freeze.row;
+        } else if (row >= sheetInfo.rowCount - 1) {
+          row = sheetInfo.rowCount - 1;
+        }
+        if (col < freeze.col) {
+          col = freeze.col;
+        } else if (col >= sheetInfo.colCount - 1) {
+          col = sheetInfo.colCount - 1;
+        }
       }
     }
 
@@ -1250,7 +2093,12 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       },
       id,
     );
-    if (check) {
+    const panesChanged = (['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] as const).some(
+      (pane) =>
+        currentScroll.panes?.[pane]?.row !== realData.panes?.[pane]?.row ||
+        currentScroll.panes?.[pane]?.col !== realData.panes?.[pane]?.col,
+    );
+    if (check || panesChanged) {
       this.changeSet.add('scroll');
     }
     this.emitChange();
@@ -1359,6 +2207,122 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   getFilter(sheetId?: string): AutoFilterItem | undefined {
     return this.model.getFilter(sheetId);
+  }
+  getTables(sheetId?: string): TableItem[] {
+    return this.model.getTables(sheetId);
+  }
+  getTableFilter(id: string): AutoFilterItem | undefined {
+    return this.model.getTableFilter(id);
+  }
+  @transaction()
+  updateTableFilter(id: string, value: Partial<AutoFilterItem>): boolean {
+    if (!this.model.updateTableFilter(id, value)) return false;
+    this.changeSet.add('tables');
+    this.changeSet.add('worksheets');
+    this.emitChange();
+    return true;
+  }
+  @transaction()
+  createTable(range: IRange, options?: Partial<CreateTableOptions>): TableItem | undefined {
+    const table = this.model.createTable(range, options);
+    if (!table) return undefined;
+    this.changeSet.add('tables');
+    this.changeSet.add('worksheets');
+    this.changeSet.add('autoFilter');
+    this.emitChange();
+    return table;
+  }
+  @transaction()
+  updateTable(id: string, value: Partial<Omit<TableItem, 'id'>>): void {
+    const previous = this.model.getTables().find((table) => table.id === id);
+    this.model.updateTable(id, value);
+    const updated = this.model.getRoot().table(id);
+    if (previous && updated) {
+      this.updateStructuredReferences(previous, updated);
+    }
+    this.changeSet.add('tables');
+    this.emitChange();
+  }
+
+  private updateStructuredReferences(previous: TableItem, updated: TableItem): void {
+    const oldName = previous.name.toLowerCase();
+    const renamed = oldName !== updated.name.toLowerCase();
+    const renamedColumns = previous.columns.some(
+      (column, index) => column.name !== updated.columns[index]?.name,
+    );
+    if (!renamed && !renamedColumns) return;
+
+    const dataStart = previous.range.row + Number(previous.headerRow);
+    const dataEnd = previous.range.row + previous.range.rowCount - Number(previous.totalRow);
+    const cells = this.model.getRoot().snapshot().worksheets;
+    for (const [key, cell] of Object.entries(cells)) {
+      if (!cell?.formula) continue;
+      const coordinate = convertWorksheetKey(key);
+      if (!coordinate) continue;
+      const inTable =
+        coordinate.sheetId === previous.range.sheetId &&
+        coordinate.row >= dataStart &&
+        coordinate.row < dataEnd;
+      const scanner = new Scanner(cell.formula);
+      scanner.scan();
+      let formula = cell.formula;
+      for (const span of [...scanner.structuredReferences].reverse()) {
+        const reference = parseStructuredReference(span.value);
+        if (!reference) continue;
+        const refersToTable = reference.tableName
+          ? reference.tableName.toLowerCase() === oldName
+          : inTable;
+        if (!refersToTable) continue;
+
+        const columnIndex = reference.columnName
+          ? previous.columns.findIndex(
+              (column) => column.name.toLowerCase() === reference.columnName?.toLowerCase(),
+            )
+          : -1;
+        const columnName =
+          columnIndex >= 0 ? updated.columns[columnIndex]?.name : reference.columnName;
+        formula =
+          formula.slice(0, span.start) +
+          formatStructuredReference({
+            ...reference,
+            tableName: reference.tableName ? updated.name : '',
+            columnName,
+          }) +
+          formula.slice(span.end);
+      }
+      if (formula !== cell.formula) {
+        this.model.setCell([[formula]], [], { ...coordinate, rowCount: 1, colCount: 1 });
+        this.changeSet.add('worksheets');
+      }
+    }
+  }
+  @transaction()
+  setTableTotalRow(id: string, enabled: boolean): boolean {
+    if (!this.model.setTableTotalRow(id, enabled)) return false;
+    this.changeSet.add('tables');
+    this.changeSet.add('worksheets');
+    this.changeSet.add('autoFilter');
+    this.emitChange();
+    return true;
+  }
+  @transaction()
+  setTableTotalFunction(
+    id: string,
+    columnIndex: number,
+    totalFunction: TableTotalFunction | undefined,
+  ): boolean {
+    if (!this.model.setTableTotalFunction(id, columnIndex, totalFunction)) return false;
+    this.changeSet.add('tables');
+    this.changeSet.add('worksheets');
+    this.emitChange();
+    return true;
+  }
+  @transaction()
+  deleteTable(id: string): void {
+    this.model.deleteTable(id);
+    this.changeSet.add('tables');
+    this.changeSet.add('autoFilter');
+    this.emitChange();
   }
   @transaction()
   addFilter(range: IRange): void {

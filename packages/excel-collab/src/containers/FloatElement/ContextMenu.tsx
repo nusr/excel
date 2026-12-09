@@ -1,6 +1,5 @@
 import React, { memo, useMemo, useCallback, Fragment, useState } from 'react';
 import { ConfirmDialog } from '../../component/ConfirmDialog';
-import type { ChartType } from 'chart.js';
 import {
   saveAs,
   convertToReference,
@@ -11,15 +10,16 @@ import {
   CHART_TYPE_LIST,
 } from '../../util';
 import { useExcel, type FloatElementItem, useEditorStores } from '../../containers/store';
-import { IWindowSize } from '../../types';
+import type { ChartDisplayOptions, ChartType, IWindowSize } from '../../types';
 import i18n, { type TranslationKeys } from '../../i18n';
 import { Menu, MenuItem } from '../../component/Menu';
 import { Select, SelectItem } from '../../component/Select';
 import { useClickOutside } from '../hooks';
 import styles from './FloatElement.module.css';
 import { TextField } from '../../component/TextField';
+import { Checkbox } from '../../component/Checkbox';
 
-type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType';
+type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType' | 'chartSettings';
 
 type Props = FloatElementItem & {
   menuLeft: number;
@@ -35,6 +35,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     uuid,
     type,
     chartType,
+    chartOptions,
     title,
     resetResize,
     originHeight,
@@ -49,6 +50,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
   const [isOpen, onOpenChange] = useState(false);
   const ref = useClickOutside(!isOpen, hideContextMenu);
   const [modalType, setModalType] = useState<ModalType>('selectData');
+  const [chartOptionsDraft, setChartOptionsDraft] = useState<ChartDisplayOptions>({});
 
   const selectData = useCallback(() => {
     const value = convertToReference(props.chartRange!, 'absolute', (sheetId: string) => {
@@ -69,6 +71,11 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     setModalType('changeChartType');
     onOpenChange(true);
   }, [chartType]);
+  const changeChartSettings = useCallback(() => {
+    setChartOptionsDraft(chartOptions ?? {});
+    setModalType('chartSettings');
+    onOpenChange(true);
+  }, [chartOptions]);
   const saveAsPicture = useCallback(() => {
     const list = controller.getDrawingList(controller.getCurrentSheetId());
     const item = list.find((v) => v.uuid === uuid);
@@ -140,6 +147,10 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
           type: 'change-chart-type',
           action: changeChartType,
         },
+        {
+          type: 'chart-settings',
+          action: changeChartSettings,
+        },
       );
     }
 
@@ -175,6 +186,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     selectData,
     changeChartTitle,
     changeChartType,
+    changeChartSettings,
     saveAsPicture,
     originHeight,
     originWidth,
@@ -187,6 +199,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     changeChartTitle: i18n.t('change-chart-title'),
     selectData: i18n.t('select-data'),
     changeChartType: i18n.t('change-chart-type'),
+    chartSettings: i18n.t('chart-settings'),
   };
 
   return (
@@ -206,7 +219,8 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
                 if (
                   item.type !== 'select-data' &&
                   item.type !== 'change-chart-title' &&
-                  item.type !== 'change-chart-type'
+                  item.type !== 'change-chart-type' &&
+                  item.type !== 'chart-settings'
                 ) {
                   hideContextMenu();
                 }
@@ -231,6 +245,10 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
               chartType: dataSource as ChartType,
             });
             return;
+          }
+          if (modalType === 'chartSettings') {
+            controller.updateDrawing(uuid, { chartOptions: chartOptionsDraft });
+            return true;
           }
           if (modalType === 'changeChartTitle') {
             if (!dataSource) {
@@ -307,6 +325,80 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
               </SelectItem>
             ))}
           </Select>
+        )}
+        {modalType === 'chartSettings' && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <Checkbox
+              isSelected={chartOptionsDraft.showLegend ?? true}
+              onChange={(showLegend) =>
+                setChartOptionsDraft((options) => ({ ...options, showLegend }))
+              }
+            >
+              {i18n.t('chart-show-legend')}
+            </Checkbox>
+            <Select
+              label={i18n.t('chart-legend-position')}
+              value={chartOptionsDraft.legendPosition ?? 'bottom'}
+              onChange={(value) =>
+                setChartOptionsDraft((options) => ({
+                  ...options,
+                  legendPosition: value as NonNullable<ChartDisplayOptions['legendPosition']>,
+                }))
+              }
+              aria-label={i18n.t('chart-legend-position')}
+              data-testid="dialog-chart-legend-position"
+            >
+              {(['top', 'bottom', 'left', 'right'] as const).map((position) => (
+                <SelectItem
+                  key={position}
+                  id={position}
+                  textValue={i18n.t(`chart-legend-${position}`)}
+                >
+                  {i18n.t(`chart-legend-${position}`)}
+                </SelectItem>
+              ))}
+            </Select>
+            <Checkbox
+              isSelected={chartOptionsDraft.showXAxis ?? true}
+              onChange={(showXAxis) =>
+                setChartOptionsDraft((options) => ({ ...options, showXAxis }))
+              }
+            >
+              {i18n.t('chart-show-x-axis')}
+            </Checkbox>
+            <TextField
+              label={i18n.t('chart-x-axis-title')}
+              value={chartOptionsDraft.xAxisTitle ?? ''}
+              onChange={(value) =>
+                setChartOptionsDraft((options) => ({ ...options, xAxisTitle: String(value) }))
+              }
+              aria-label={i18n.t('chart-x-axis-title')}
+            />
+            <Checkbox
+              isSelected={chartOptionsDraft.showYAxis ?? true}
+              onChange={(showYAxis) =>
+                setChartOptionsDraft((options) => ({ ...options, showYAxis }))
+              }
+            >
+              {i18n.t('chart-show-y-axis')}
+            </Checkbox>
+            <TextField
+              label={i18n.t('chart-y-axis-title')}
+              value={chartOptionsDraft.yAxisTitle ?? ''}
+              onChange={(value) =>
+                setChartOptionsDraft((options) => ({ ...options, yAxisTitle: String(value) }))
+              }
+              aria-label={i18n.t('chart-y-axis-title')}
+            />
+            <Checkbox
+              isSelected={chartOptionsDraft.showDataLabels ?? false}
+              onChange={(showDataLabels) =>
+                setChartOptionsDraft((options) => ({ ...options, showDataLabels }))
+              }
+            >
+              {i18n.t('chart-show-data-labels')}
+            </Checkbox>
+          </div>
         )}
       </ConfirmDialog>
     </Fragment>

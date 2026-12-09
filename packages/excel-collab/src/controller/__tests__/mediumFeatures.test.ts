@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { initHeadlessController } from '../headless';
 import type { IController, IRange } from '../../types';
 import { buildFillSeries } from '../../util';
@@ -190,6 +191,51 @@ describe('freeze panes', () => {
     expect(controller.computeCellPosition(cell(controller, 10, 5))).toEqual({
       top: header.height + controller.getRowHeight(0),
       left: header.width + controller.getColWidth(0),
+    });
+  });
+
+  describe('split panes', () => {
+    let controller: IController;
+    beforeEach(() => {
+      controller = initHeadlessController();
+      controller.addSheet();
+      controller.setCanvasSize({ top: 0, left: 0, width: 800, height: 600 });
+    });
+    test('keeps pane scroll positions independent and maps each quadrant separately', () => {
+      controller.setSplit(2, 2);
+      const initial = controller.getScroll().panes;
+      expect(controller.getSheetInfo()).toMatchObject({ splitRow: 2, splitCol: 2 });
+      expect(initial?.bottomRight).toEqual({ row: 2, col: 2 });
+
+      const renderChange = vi.fn();
+      controller.on('renderChange', renderChange);
+      controller.scrollPane('topRight', 0, controller.getRowHeight(0));
+      expect(renderChange).toHaveBeenCalled();
+      const topRightScroll = controller.getScroll().panes;
+      expect(topRightScroll?.topRight).toEqual({ row: 1, col: 2 });
+      expect(topRightScroll?.bottomRight).toEqual({ row: 2, col: 2 });
+
+      controller.scrollPane('bottomRight', controller.getColWidth(2), controller.getRowHeight(2));
+
+      const scroll = controller.getScroll();
+      expect(scroll.panes?.topLeft).toEqual({ row: 0, col: 0 });
+      expect(scroll.panes?.topRight).toEqual({ row: 1, col: 2 });
+      expect(scroll.panes?.bottomRight).toEqual({ row: 3, col: 3 });
+      expect(controller.computeCellPosition(cell(controller, 3, 3))).toEqual({
+        top:
+          controller.getHeaderSize().height +
+          controller.getRowHeight(0) +
+          controller.getRowHeight(1),
+        left:
+          controller.getHeaderSize().width + controller.getColWidth(0) + controller.getColWidth(1),
+      });
+    });
+    test('clears split settings when switching to freeze panes', () => {
+      controller.setSplit(1, 1);
+      controller.setFreeze(2, 0);
+      expect(controller.getSheetInfo()).toMatchObject({ freezeRow: 2 });
+      expect(controller.getSheetInfo()?.splitRow).toBeUndefined();
+      expect(controller.getSplit()).toEqual({ row: 0, col: 0, width: 0, height: 0 });
     });
   });
 });

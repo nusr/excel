@@ -1,5 +1,6 @@
 import { IController, KeyboardEventItem, EditorStatus, IRange } from '../types';
 import { CUSTOM_FORMAT, deepEqual, paste, reactLog } from '../util';
+import type { SplitPane } from '../types';
 import { isEditableTarget, ownsEvent } from './editorScope';
 import { keyboardEventList, scrollBar } from './shortcut';
 import { getEditorStores } from '../containers/store';
@@ -68,20 +69,32 @@ export function registerGlobalEvent(
   // frame are applied together instead of being dropped.
   let wheelX = 0;
   let wheelY = 0;
+  let wheelPane: SplitPane | undefined;
   let wheelFrame: number | undefined;
   const flushWheel = () => {
     wheelFrame = undefined;
     if (wheelX === 0 && wheelY === 0) return;
     const x = wheelX;
     const y = wheelY;
+    const pane = wheelPane;
     wheelX = 0;
     wheelY = 0;
-    scrollBar(controller, x, y);
+    wheelPane = undefined;
+    const split = controller.getSplit();
+    if ((split.row || split.col) && pane) controller.scrollPane(pane, x, y);
+    else scrollBar(controller, x, y);
     wheelFrame = requestAnimationFrame(flushWheel);
   };
   function handleWheel(event: WheelEvent) {
     // The sheet scrolls instead of the page while the pointer is over it.
     event.preventDefault();
+    const split = controller.getSplit();
+    if (split.row || split.col) {
+      const header = controller.getHeaderSize();
+      wheelPane = `${
+        !split.row || event.offsetY < header.height + split.height ? 'top' : 'bottom'
+      }${!split.col || event.offsetX < header.width + split.width ? 'Left' : 'Right'}` as SplitPane;
+    }
     wheelX += event.deltaX;
     wheelY += event.deltaY;
     if (wheelFrame === undefined) flushWheel();

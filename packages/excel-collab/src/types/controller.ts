@@ -13,6 +13,7 @@ import {
   ReplaceOptions,
   CellMeta,
   ConditionalFormatRule,
+  SplitPane,
   SortKey,
   SeriesDirection,
   SeriesOptions,
@@ -79,6 +80,12 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
    */
   getIndexAtOffset(axis: 'row' | 'col', offset: number, sheetId?: string): number;
 
+  groupRows(row: number, count: number, sheetId?: string): string;
+  ungroupRows(row: number, count: number, sheetId?: string): boolean;
+  groupCols(col: number, count: number, sheetId?: string): string;
+  ungroupCols(col: number, count: number, sheetId?: string): boolean;
+  toggleOutline(axis: 'row' | 'col', start: number, groupId: string, sheetId?: string): void;
+
   /**
    * Pastes content from the clipboard.
    * @param event - The clipboard event (optional).
@@ -100,7 +107,7 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
    * Sorts the rows around the active cell by the given column. Uses the filter range when the
    * column is filtered, otherwise the selection or the contiguous data region.
    */
-  sortColumn(col: number, order: SortOrder): void;
+  sortColumn(col: number, order: SortOrder, tableId?: string): void;
 
   /**
    * Copies a sheet (cells, sizes, merges) right after the source sheet and activates the copy.
@@ -124,6 +131,8 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   autoFill(source: IRange, target: IRange): void;
   /** Fills the selection from its first row / column with an explicit numeric or date series. */
   fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  /** Infers a text pattern from examples in a single selected column and fills its blank cells. */
+  flashFill(range: IRange): number;
   /** Removes rows of `range` whose `cols` repeat an earlier row; returns how many were removed. */
   removeDuplicates(range: IRange, cols: number[]): number;
   /** Splits the selected single column into adjacent cells; refuses to overwrite existing data. */
@@ -142,6 +151,12 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
 
   /** Frozen row/column counts and their pixel size, used by layout and hit testing. */
   getFreeze(sheetId?: string): { row: number; col: number; width: number; height: number };
+  /** Sets or clears scrollable split boundaries; unlike freeze panes, all quadrants scroll. */
+  setSplit(row: number, col: number, sheetId?: string): void;
+  /** Split boundaries and their pixel positions. */
+  getSplit(sheetId?: string): { row: number; col: number; width: number; height: number };
+  /** Scrolls only the selected split pane. */
+  scrollPane(pane: SplitPane, deltaX: number, deltaY: number, sheetId?: string): void;
 
   /** Moves the cells of `source` so that its top-left lands on `target`. */
   moveRange(source: IRange, target: IRange): void;
@@ -167,6 +182,12 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   /** True when every cell in the range is unlocked, or the sheet is not protected. */
   isRangeEditable(range: IRange): boolean;
   hasProtectionPassword(sheetId?: string): boolean;
+  /** Protects workbook structure (adding, deleting, hiding, renaming or moving sheets). */
+  protectWorkbook(isProtected: boolean, password?: string): boolean;
+  /** Removes workbook structure protection after verifying a legacy or modern hash. */
+  unprotectWorkbook(password?: string): Promise<boolean>;
+  isWorkbookStructureProtected(): boolean;
+  hasWorkbookProtectionPassword(): boolean;
 
   /** Evaluates a formula in the worker, optionally with one cell's value replaced. */
   evaluateFormula(

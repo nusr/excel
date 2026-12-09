@@ -11,7 +11,28 @@ export type ChartType =
   | 'pie'
   | 'doughnut'
   | 'polarArea'
-  | 'radar';
+  | 'radar'
+  | 'area'
+  | 'stackedBar'
+  | 'stackedArea';
+
+export type ChartDisplayOptions = {
+  showXAxis?: boolean;
+  showYAxis?: boolean;
+  xAxisTitle?: string;
+  yAxisTitle?: string;
+  showLegend?: boolean;
+  legendPosition?: 'top' | 'bottom' | 'left' | 'right';
+  showDataLabels?: boolean;
+};
+
+export type SparklineType = 'line' | 'column' | 'winLoss';
+export type Sparkline = {
+  source: IRange;
+  type: SparklineType;
+  color?: string;
+  markers?: boolean;
+};
 
 export enum EVerticalAlign {
   TOP,
@@ -72,6 +93,8 @@ export interface StyleType {
   fillColor: string;
   fontSize: number;
   fontFamily: string;
+  /** References a workbook-level named style; direct cell formatting still takes precedence. */
+  styleName?: string;
   verticalAlign: EVerticalAlign;
   horizontalAlign: EHorizontalAlign;
   isWrapText: boolean;
@@ -93,6 +116,50 @@ export interface StyleType {
   /** False makes this cell editable while its worksheet is protected; defaults to true. */
   locked?: boolean;
 }
+export type NamedStyle = {
+  name: string;
+  style: Partial<Omit<StyleType, 'styleName'>>;
+};
+export type WorkbookTheme = {
+  name: string;
+  colors: Record<string, string>;
+  fonts: {
+    major: string;
+    minor: string;
+  };
+};
+export type PageSetup = {
+  paperSize?: number;
+  orientation?: 'portrait' | 'landscape';
+  scale?: number;
+  fitToWidth?: number;
+  fitToHeight?: number;
+  margins?: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    header: number;
+    footer: number;
+  };
+  printArea?: IRange;
+  repeatRows?: { start: number; end: number };
+  headerFooter?: {
+    oddHeader?: string;
+    oddFooter?: string;
+    evenHeader?: string;
+    evenFooter?: string;
+    firstHeader?: string;
+    firstFooter?: string;
+    differentFirst?: boolean;
+    differentOddEven?: boolean;
+  };
+};
+export type WorkbookProtection = {
+  lockStructure?: boolean;
+  lockWindows?: boolean;
+  protectionHash?: string;
+};
 export interface WorksheetType {
   sheetId: string;
   name: string;
@@ -105,20 +172,29 @@ export interface WorksheetType {
   freezeRow?: number;
   /** Number of columns frozen at the left of the sheet. */
   freezeCol?: number;
+  /** Row boundary for a scrollable split pane. */
+  splitRow?: number;
+  /** Column boundary for a scrollable split pane. */
+  splitCol?: number;
   /** When true, editing the sheet is blocked until it is unprotected. */
   isProtected?: boolean;
   /** Legacy Excel 16-bit password hash (`sheetProtection@password`); unprotecting requires it. */
   protectionHash?: string;
+  /** Per-sheet print settings. */
+  pageSetup?: PageSetup;
 }
 export interface ModelScroll {
   row: number;
   col: number;
 }
+export type SplitPane = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+export type SplitPaneScroll = Record<SplitPane, ModelScroll>;
 export interface ScrollValue extends ModelScroll {
   top: number;
   left: number;
   scrollLeft: number;
   scrollTop: number;
+  panes?: SplitPaneScroll;
 }
 
 export type ValidationOperator =
@@ -179,6 +255,7 @@ export interface CellMeta {
   /** A plain note, or a thread of comments (newest last). */
   comment?: string | CommentItem[];
   validation?: DataValidationItem;
+  sparkline?: Sparkline;
 }
 
 export type ConditionalFormatRule = { id: string; range: IRange; stopIfTrue?: boolean } & (
@@ -191,6 +268,22 @@ export type ConditionalFormatRule = { id: string; range: IRange; stopIfTrue?: bo
     }
   | { type: 'colorScale'; minColor: string; maxColor: string; midColor?: string }
   | { type: 'dataBar'; color: string }
+  | { type: 'top10'; rank: number; percent?: boolean; bottom?: boolean; style: Partial<StyleType> }
+  | {
+      type: 'aboveAverage';
+      below?: boolean;
+      equal?: boolean;
+      stdDev?: number;
+      style: Partial<StyleType>;
+    }
+  | { type: 'duplicateValues'; unique?: boolean; style: Partial<StyleType> }
+  | { type: 'expression'; formula: string; style: Partial<StyleType> }
+  | {
+      type: 'iconSet';
+      iconSet: '3Arrows' | '3TrafficLights1' | '3Symbols' | '4Arrows' | '5Arrows';
+      reverse?: boolean;
+      showValue?: boolean;
+    }
 );
 
 export type SortKey = { col: number; order: SortOrder };
@@ -223,6 +316,10 @@ export type TextToColumnsOptions =
 export interface ModelCellType extends Partial<StyleType>, CellMeta {
   value: ResultType;
   formula?: string;
+  /** Computed array values owned by this formula cell. */
+  spillValues?: ResultType[][];
+  /** Formula cell key owning this read-only spill output cell. */
+  spillAnchor?: string;
 }
 
 export type FindOptions = {
@@ -254,7 +351,19 @@ export type ModelCellValue = ModelCellType & Pick<IRange, 'sheetId' | 'row' | 'c
 export interface CustomItem {
   len: number; // width or height
   isHide: boolean;
+  outlineLevel?: number;
+  outlineGroups?: OutlineGroup[];
+  hiddenByOutline?: boolean;
+  manuallyHidden?: boolean;
 }
+
+export type OutlineGroup = {
+  id: string;
+  start: number;
+  end: number;
+  level: number;
+  collapsed: boolean;
+};
 export type CustomHeightOrWidthItem = Record<string, CustomItem>; // key: sheetId + '_' + row number or col number value: height or width
 
 export type DrawingElement = {
@@ -274,6 +383,7 @@ export type DrawingElement = {
   imageSrc?: string; // floating-picture src
   chartType?: ChartType;
   chartRange?: IRange; // chart reference range
+  chartOptions?: ChartDisplayOptions;
 };
 export type WorksheetData = ModelCellValue[];
 
@@ -351,6 +461,33 @@ export type AutoFilterItem = {
   value?: FilterValue;
   filters?: Record<string, FilterValue>;
 };
+
+export type TableColumn = {
+  name: string;
+  totalFunction?: string;
+};
+
+export type TableTotalFunction = 'sum' | 'count' | 'average' | 'max' | 'min';
+
+export type TableItem = {
+  id: string;
+  name: string;
+  range: IRange;
+  style: string;
+  headerRow: boolean;
+  totalRow: boolean;
+  columns: TableColumn[];
+  filters?: Record<string, FilterValue>;
+  showFirstColumn?: boolean;
+  showLastColumn?: boolean;
+  showRowStripes?: boolean;
+  showColumnStripes?: boolean;
+};
+
+export type CreateTableOptions = Pick<
+  TableItem,
+  'name' | 'style' | 'showFirstColumn' | 'showLastColumn' | 'showRowStripes' | 'showColumnStripes'
+>;
 
 export type DefinedNameItem = { range: IRange; name: string };
 
@@ -738,6 +875,8 @@ export interface IRow extends IBaseManager {
    */
   getRow(row: number, sheetId?: string): CustomItem;
 
+  setRowItem(row: number, item: Partial<CustomItem>, sheetId?: string): void;
+
   /**
    * Sets the height of a specified row in the spreadsheet.
    * @param row - The index of the row to set the height for.
@@ -773,6 +912,8 @@ export interface ICol extends IBaseManager {
    * @returns The column information as a CustomItem.
    */
   getCol(col: number, sheetId?: string): CustomItem;
+
+  setColItem(col: number, item: Partial<CustomItem>, sheetId?: string): void;
 
   /**
    * Sets the width of the specified column.
@@ -860,6 +1001,7 @@ export interface IWorksheet extends IBaseManager {
    */
   autoFill(source: IRange, target: IRange): void;
   fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  flashFill(range: IRange): number;
   /** Keeps the first row of each distinct key (columns `cols`); returns the rows removed. */
   removeDuplicates(range: IRange, cols: number[]): number;
 
@@ -964,6 +1106,29 @@ export interface IFilter extends IBaseManager {
   updateFilter(sheetId: string, value: Partial<AutoFilterItem>): void;
 }
 
+export interface ITable extends IBaseManager {
+  createTable(range: IRange, options?: Partial<CreateTableOptions>): TableItem | undefined;
+  getTables(sheetId?: string): TableItem[];
+  getTableFilter(id: string): AutoFilterItem | undefined;
+  updateTableFilter(id: string, value: Partial<AutoFilterItem>): boolean;
+  updateTable(id: string, value: Partial<Omit<TableItem, 'id'>>): void;
+  setTableTotalRow(id: string, enabled: boolean): boolean;
+  setTableTotalFunction(
+    id: string,
+    columnIndex: number,
+    totalFunction: TableTotalFunction | undefined,
+  ): boolean;
+  deleteTable(id: string): void;
+}
+
+export interface ICellStyles {
+  getNamedStyles(): NamedStyle[];
+  setNamedStyle(style: NamedStyle): void;
+  applyNamedStyle(name: string, range: IRange): boolean;
+  getWorkbookTheme(): WorkbookTheme;
+  setWorkbookTheme(theme: WorkbookTheme): void;
+}
+
 export interface IBaseModel
   extends
     Pick<
@@ -1011,7 +1176,19 @@ export interface IBaseModel
       | 'setCellValue'
       | 'deleteCell'
     >,
-    Pick<IFilter, 'addFilter' | 'getFilter' | 'deleteFilter' | 'updateFilter'> {
+    Pick<IFilter, 'addFilter' | 'getFilter' | 'deleteFilter' | 'updateFilter'>,
+    Pick<
+      ITable,
+      | 'createTable'
+      | 'getTables'
+      | 'getTableFilter'
+      | 'updateTableFilter'
+      | 'updateTable'
+      | 'setTableTotalRow'
+      | 'setTableTotalFunction'
+      | 'deleteTable'
+    >,
+    ICellStyles {
   toJSON(): ModelJSON;
   canRedo(): boolean;
   canUndo(): boolean;
@@ -1053,6 +1230,10 @@ export interface IModel
     Pick<IScroll, 'getScroll' | 'setScroll'>,
     IEventEmitter<ModelEventEmitterType> {
   destroy(): void;
+  getRowItem(row: number, sheetId?: string): CustomItem;
+  getColItem(col: number, sheetId?: string): CustomItem;
+  setRowItem(row: number, item: Partial<CustomItem>, sheetId?: string): void;
+  setColItem(col: number, item: Partial<CustomItem>, sheetId?: string): void;
   /**
    * Pastes a range of cells.
    *
@@ -1075,6 +1256,7 @@ export interface IModel
 
   autoFill(source: IRange, target: IRange): void;
   fillSeries(range: IRange, direction: SeriesDirection, options: SeriesOptions): void;
+  flashFill(range: IRange): number;
   /** Keeps the first row of each distinct key (columns `cols`); returns the rows removed. */
   removeDuplicates(range: IRange, cols: number[]): number;
 
