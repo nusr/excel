@@ -4140,9 +4140,9 @@ ltgt@^2.1.2:
   integrity sha512-AI2r85+4MquTw9ZYqabu4nMwy9Oftlfa/e/52t9IjtfG+mGBbTNdAoZ3RQKLHR6r0wQnwZnPIEh/Ya6XTWAKNA==
 
 lucide-react@^1.84.0:
-  version "1.84.0"
-  resolved "https://registry.yarnpkg.com/lucide-react/-/lucide-react-1.84.0.tgz#4670f76f76fb5b8f7827ee7d2d033977956f798f"
-  integrity sha512-kTIK/SVxMHW/d7hpjgleufRON3s6iWOvv7w9C8AeGQDYM4tDyWp58xltDHzlh7+x2uydNevrr7FgiAv0/dynLA==
+  version "1.88.0"
+  resolved "https://registry.yarnpkg.com/lucide-react/-/lucide-react-1.88.0.tgz#a218e0524bacd85599a9d8f89fe44d43d9078b12"
+  integrity sha512-kXYtoW6WrOopqyMdqOogyUb1LgTQp2RkXtvq3OyQz2owX895fkxaVwQO/eS63ToBCqrUa/BXyd4XM47dzLVs5Q==
 
 lz-string@^1.5.0:
   version "1.5.0"
