@@ -271,12 +271,6 @@ function getPrintBounds(model: ModelJSON, sheetId: string, pageSetup?: PageSetup
   return usedBounds(model, sheetId);
 }
 
-function pageImageBytes(canvas: HTMLCanvasElement): Uint8Array {
-  const encoded = canvas.toDataURL('image/png').split(',')[1];
-  if (!encoded) throw new Error('Unable to encode PDF page image');
-  return Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-}
-
 type PagePlan = {
   sheet: WorksheetType;
   bounds: Bounds;
@@ -331,36 +325,35 @@ function headerFooterSections(value: string, sheetName: string, page: number, to
 }
 
 function drawHeaderFooter(
-  page: import('pdf-lib').PDFPage,
-  font: import('pdf-lib').PDFFont,
+  pdf: import('jspdf').jsPDF,
   value: string | undefined,
   sheetName: string,
   pageNumber: number,
   totalPages: number,
   pageWidth: number,
   y: number,
+  pageHeight: number,
   leftMargin: number,
   rightMargin: number,
 ) {
   if (!value) return;
   const sections = headerFooterSections(value, sheetName, pageNumber, totalPages);
+  pdf.setFontSize(9);
   for (const [alignment, text] of Object.entries(sections)) {
     if (!text) continue;
-    const width = font.widthOfTextAtSize(text, 9);
+    const width = pdf.getTextWidth(text);
     const x =
       alignment === 'center'
         ? (pageWidth - width) / 2
         : alignment === 'right'
           ? pageWidth - rightMargin - width
           : leftMargin;
-    page.drawText(text, { x, y, size: 9, font });
+    pdf.text(text, x, pageHeight - y);
   }
 }
 
 export async function convertToPDFData(controller: IController): Promise<Uint8Array> {
-  const { PDFDocument, StandardFonts } = await import('pdf-lib');
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const { jsPDF } = await import('jspdf');
   const model = controller.toJSON();
   const sheets = Object.values(model.workbook)
     .filter((sheet) => !sheet.isHide)
@@ -491,6 +484,17 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
     });
   }
 
+  const firstPlan = plans[0];
+  if (!firstPlan) throw new Error('A workbook must contain at least one visible worksheet');
+  const pdf = new jsPDF({
+    unit: 'pt',
+    orientation: firstPlan.pageWidth > firstPlan.pageHeight ? 'landscape' : 'portrait',
+    format: [firstPlan.pageWidth, firstPlan.pageHeight],
+    compress: true,
+    putOnlyUsedFonts: true,
+  });
+  let firstPage = true;
+
   for (const plan of plans) {
     const {
       sheet,
@@ -511,6 +515,10 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
     for (const colIndices of colPages) {
       for (const rowIndices of rowPages) {
         sheetPageNumber++;
+        if (!firstPage) {
+          pdf.addPage([pageWidth, pageHeight], pageWidth > pageHeight ? 'landscape' : 'portrait');
+        }
+        firstPage = false;
         const canvas = drawPage(
           model,
           sheet.sheetId,
@@ -521,18 +529,11 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
           colIndices,
           scale,
         );
-        const image = await pdf.embedPng(pageImageBytes(canvas));
-        const page = pdf.addPage([pageWidth, pageHeight]);
         const imageWidth =
           colIndices.reduce((sum, col) => sum + colWidths[col], 0) * scale * POINTS_PER_PIXEL;
         const imageHeight =
           rowIndices.reduce((sum, row) => sum + rowHeights[row], 0) * scale * POINTS_PER_PIXEL;
-        page.drawImage(image, {
-          x: leftMargin,
-          y: pageHeight - topMargin - imageHeight,
-          width: imageWidth,
-          height: imageHeight,
-        });
+        pdf.addImage(canvas, 'PNG', leftMargin, topMargin, imageWidth, imageHeight);
         const footer = pageSetup?.headerFooter;
         const header =
           footer?.differentFirst && sheetPageNumber === 1
@@ -547,33 +548,33 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
               ? (footer.evenFooter ?? footer.oddFooter)
               : footer?.oddFooter;
         drawHeaderFooter(
-          page,
-          font,
+          pdf,
           header,
           sheet.name,
           sheetPageNumber,
           rowPages.length * colPages.length,
           pageWidth,
           pageHeight - (pageSetup?.margins?.header ?? 0.3) * 72 - 10,
+          pageHeight,
           leftMargin,
           rightMargin,
         );
         drawHeaderFooter(
-          page,
-          font,
+          pdf,
           pageFooter,
           sheet.name,
           sheetPageNumber,
           rowPages.length * colPages.length,
           pageWidth,
           (pageSetup?.margins?.footer ?? 0.3) * 72,
+          pageHeight,
           leftMargin,
           rightMargin,
         );
       }
     }
   }
-  return pdf.save();
+  return new Uint8Array(pdf.output('arraybuffer'));
 }
 
 export async function exportPDF(fileName: string, controller: IController): Promise<void> {

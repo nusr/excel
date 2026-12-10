@@ -168,10 +168,18 @@ describe('offline mentions', () => {
 
   test('a generated user name is remembered; a provided one wins', () => {
     localStorage.removeItem('excel-collab-user-name');
-    const first = resolveUserName(undefined, 'User');
-    expect(first).toMatch(/^User \d{4}$/);
-    expect(resolveUserName(undefined, 'User')).toBe(first);
-    expect(resolveUserName('Alice', 'User')).toBe('Alice');
+    const random = vi.spyOn(crypto, 'getRandomValues');
+    try {
+      const first = resolveUserName(undefined, 'User');
+      expect(first).toMatch(/^User [1-9]\d{3}$/);
+      expect(random).toHaveBeenCalledOnce();
+      expect(resolveUserName(undefined, 'User')).toBe(first);
+      expect(resolveUserName(' Alice ', 'User')).toBe('Alice');
+      expect(random).toHaveBeenCalledOnce();
+    } finally {
+      random.mockRestore();
+      localStorage.removeItem('excel-collab-user-name');
+    }
   });
 });
 

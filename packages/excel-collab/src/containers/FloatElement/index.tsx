@@ -1,4 +1,13 @@
-import React, { Fragment, memo, useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, {
+  Fragment,
+  memo,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from 'react';
 import { IWindowSize } from '../../types';
 import { useCoreStore, FloatElementItem, useExcel } from '../../containers/store';
 import { FloatElement } from './FloatElement';
@@ -26,8 +35,10 @@ const FloatElementContainer: React.FunctionComponent<Props> = memo(
       top: -1,
       left: -1,
     });
-    state.current.activeUuid = activeUuid;
-    state.current.position = { ...position };
+    useLayoutEffect(() => {
+      state.current.activeUuid = activeUuid;
+      state.current.position = { ...position };
+    }, [activeUuid, position]);
 
     const [toggleEvents] = useMemo(() => {
       const updateSize = (e: PointerEvent) => {

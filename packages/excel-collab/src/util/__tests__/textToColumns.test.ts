@@ -24,4 +24,22 @@ describe('splitTextToColumns', () => {
       'ef',
     ]);
   });
+
+  test.each([
+    ['', [','], '"', ['']],
+    ['\uFEFFa,b', [','], '"', ['\uFEFFa', 'b']],
+    ['a"b"c,1', [','], '"', ['abc', '1']],
+    ['"unclosed,field', [','], '"', ['unclosed,field']],
+    ['a\nb,c', [','], '"', ['a\nb', 'c']],
+    ["'a;b';c", [';'], "'", ['a;b', 'c']],
+    ['a,b;c', [',', ';'], '"', ['a', 'b', 'c']],
+  ])('preserves delimiter and quoting behavior for %j', (text, delimiters, qualifier, expected) => {
+    expect(
+      splitTextToColumns(text, {
+        type: 'delimited',
+        delimiters,
+        textQualifier: qualifier,
+      }),
+    ).toEqual(expected);
+  });
 });

@@ -67,11 +67,12 @@ git clone https://github.com/nusr/excel.git
 cd excel
 
 yarn install
-npm run build # builds packages/excel-collab/lib, which the demo backend imports
-npm run start
+yarn start
 ```
 
-The root `start` script starts the demo frontend and backend together.
+The root `start` script builds the packages, then starts the demo frontend and
+backend together. See the [backend README](./packages/demo/backend/README.md)
+for configuration and collaboration persistence.
 
 ## Overview
 
@@ -85,6 +86,9 @@ Excel-collab is a web-based spreadsheet application that supports real-time coll
 - **High Performance**: OffScreenCanvas rendering and Web Worker formula computation
 - **File Compatibility**: Import/export XLSX, XLSM, XLAM, XLTM, XLTX, and CSV
 
+Macro-enabled file extensions are supported as workbook formats, but VBA macros
+are neither executed nor preserved on export.
+
 ## Architecture
 
 The application follows a modular architecture with clear separation of concerns:
@@ -96,7 +100,7 @@ excel/
 │   │   ├── canvas/          # Canvas rendering engine
 │   │   │   ├── MainCanvas.ts      # Main canvas controller
 │   │   │   ├── offScreenWorker.ts # Offscreen canvas worker
-│   │   │   └── worker.ts          # Web Worker for heavy computations
+│   │   │   └── worker.ts          # Worker methods for rendering and formulas
 │   │   ├── component/       # Reusable UI components
 │   │   ├── containers/      # Editor UI and application composition
 │   │   │   ├── Excel/             # Import/export and editor integration
@@ -115,7 +119,8 @@ excel/
 │   │   ├── types/           # TypeScript type definitions
 │   │   ├── util/            # Utility functions
 │   │   ├── theme/           # Theme and color mode
-│   │   └── i18n/            # Internationalization
+│   │   ├── i18n/            # Internationalization
+│   │   └── worker.ts        # Comlink worker entry
 ```
 
 ### Core Components
@@ -334,6 +339,7 @@ import 'excel-collab/style.css';
 ### Controller API
 
 Access the controller for programmatic operations:
+`useExcel` must be called by a component inside `StateContext.Provider`.
 
 ```tsx
 import { useExcel } from 'excel-collab';
@@ -413,10 +419,13 @@ const controller = initController({
 });
 controller.addFirstSheet();
 
-<StateContext value={{ controller }}>
+<StateContext.Provider value={{ controller }}>
   <ExcelEditor />
-</StateContext>;
+</StateContext.Provider>;
 ```
+
+When managing these objects yourself, destroy the controller, Worker, and Doc
+when they are no longer needed.
 
 ## Acknowledgments
 

@@ -6,11 +6,19 @@ import path from 'node:path';
 import koaBody from 'koa-body';
 import fs from 'node:fs';
 import stream from 'node:stream';
+import { z } from 'zod';
 import { writeJsonContent } from './documentAccess';
 
 const app = new Koa();
 const router = new Router();
 const UPLOAD_PREFIX = '/upload/';
+const stringSchema = z.string();
+const numberSchema = z.custom<number>((value) => typeof value === 'number' && !Number.isNaN(value));
+const createDocumentSchema = z.object({ id: stringSchema, name: stringSchema });
+const updateDocumentSchema = z
+  .object({ name: stringSchema.optional(), content: stringSchema.optional() })
+  .refine((value) => value.name !== undefined || value.content !== undefined);
+const orderBySchema = z.enum(['asc', 'desc']);
 
 app.use(cors());
 
@@ -44,7 +52,7 @@ export async function errorHandler(ctx: Koa.Context, next: () => Promise<void>) 
 app.use(errorHandler);
 app.use(koaBody({ multipart: true, json: true }));
 
-export function assertParam(ctx: Koa.Context, param: any, message: string): asserts param {
+export function assertParam(ctx: Koa.Context, param: unknown, message: string): asserts param {
   if (!param) {
     ctx.throw(400, message);
   }
@@ -52,20 +60,20 @@ export function assertParam(ctx: Koa.Context, param: any, message: string): asse
 
 export function assertString(
   ctx: Koa.Context,
-  param: any,
+  param: unknown,
   message: string,
 ): asserts param is string {
-  if (typeof param !== 'string') {
+  if (!stringSchema.safeParse(param).success) {
     ctx.throw(400, message);
   }
 }
 
 export function assertNumber(
   ctx: Koa.Context,
-  param: any,
+  param: unknown,
   message: string,
 ): asserts param is number {
-  if (typeof param !== 'number' || isNaN(param)) {
+  if (!numberSchema.safeParse(param).success) {
     ctx.throw(400, message);
   }
 }
@@ -162,9 +170,18 @@ router.head(`${UPLOAD_PREFIX}:fileId`, async (ctx: Koa.Context) => {
 
 // POST create document
 export const createDocument = async (ctx: Koa.Context) => {
-  const { id, name } = (ctx.request as any).body ?? {};
-  assertString(ctx, id, 'Document ID must be a string');
-  assertString(ctx, name, 'Document name must be a string');
+  const parsed = createDocumentSchema.safeParse(
+    ('body' in ctx.request ? ctx.request.body : undefined) ?? {},
+  );
+  if (!parsed.success) {
+    ctx.throw(
+      400,
+      parsed.error.issues[0]?.path[0] === 'name'
+        ? 'Document name must be a string'
+        : 'Document ID must be a string',
+    );
+  }
+  const { id, name } = parsed.data;
 
   const result = await db.createDocument({ name, id });
   ctx.status = 201;
@@ -182,21 +199,24 @@ export const deleteDocument = async (ctx: Koa.Context) => {
 
 // PUT update document
 export const updateDocument = async (ctx: Koa.Context) => {
-  const { name, content } = (ctx.request as any).body ?? {};
   const id = ctx.params.id;
 
   assertString(ctx, id, 'Document ID must be a string');
-  assertParam(
-    ctx,
-    name !== undefined || content !== undefined,
-    'Either name or content must be provided',
+  const parsed = updateDocumentSchema.safeParse(
+    ('body' in ctx.request ? ctx.request.body : undefined) ?? {},
   );
-  if (name !== undefined) {
-    assertString(ctx, name, 'Document name must be a string');
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    ctx.throw(
+      400,
+      field === 'name'
+        ? 'Document name must be a string'
+        : field === 'content'
+          ? 'Document content must be a string'
+          : 'Either name or content must be provided',
+    );
   }
-  if (content !== undefined) {
-    assertString(ctx, content, 'Document content must be a string');
-  }
+  const { name, content } = parsed.data;
 
   const write = () => db.updateDocument(id, { name, content });
   const result = await (content === undefined ? write() : writeJsonContent(id, write));
@@ -217,13 +237,12 @@ export const findDocument = async (ctx: Koa.Context) => {
 
 // GET all documents
 export const listDocuments = async (ctx: Koa.Context) => {
-  const orderBy = (ctx.query.orderBy as 'asc' | 'desc') || 'desc';
-
-  if (orderBy !== 'asc' && orderBy !== 'desc') {
+  const parsed = orderBySchema.safeParse(ctx.query.orderBy || 'desc');
+  if (!parsed.success) {
     ctx.throw(400, 'orderBy must be either "asc" or "desc"');
   }
 
-  const result = await db.findAllDocuments(orderBy);
+  const result = await db.findAllDocuments(parsed.data);
   ctx.body = result;
 };
 

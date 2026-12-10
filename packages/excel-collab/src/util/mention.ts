@@ -91,7 +91,8 @@ export function resolveUserName(provided: string | undefined, fallbackPrefix: st
   const store = storage();
   const saved = store?.getItem(USER_NAME_KEY);
   if (saved) return saved;
-  const generated = `${fallbackPrefix} ${1000 + Math.floor(Math.random() * 9000)}`;
+  const random = crypto.getRandomValues(new Uint32Array(1))[0];
+  const generated = `${fallbackPrefix} ${1000 + Math.floor((random / 2 ** 32) * 9000)}`;
   store?.setItem(USER_NAME_KEY, generated);
   return generated;
 }

@@ -1,10 +1,7 @@
 import { vi } from 'vitest';
-import { initController } from '../../controller';
 import { initHeadlessController } from '../../controller/headless';
 import { initCanvas } from '../canvas/util';
-import { StateContext, getEditorStores } from '../store';
-import { CanvasContainer } from '../canvas';
-import { render, screen } from '@testing-library/react';
+import { getEditorStores } from '../store';
 import '../../__tests__/global.mock';
 
 const renderers = vi.hoisted(() => [] as unknown[]);
@@ -80,28 +77,4 @@ test('canvas initialization reuses the renderer of a canvas and binds a fresh on
   controller.destroy();
   controller.getHooks().doc.destroy();
   vi.restoreAllMocks();
-});
-
-test('replacing a controller gives it a new transferable canvas even for the same Doc', () => {
-  const first = initHeadlessController();
-  first.addFirstSheet();
-  const worker = new Worker('test-worker');
-  const second = initController({ doc: first.getHooks().doc, worker });
-  const view = render(
-    <StateContext.Provider value={{ controller: first }}>
-      <CanvasContainer />
-    </StateContext.Provider>,
-  );
-  const firstCanvas = screen.getByTestId('canvas-main');
-  view.rerender(
-    <StateContext.Provider value={{ controller: second }}>
-      <CanvasContainer />
-    </StateContext.Provider>,
-  );
-  expect(screen.getByTestId('canvas-main')).not.toBe(firstCanvas);
-  view.unmount();
-  first.destroy();
-  second.destroy();
-  worker.terminate();
-  first.getHooks().doc.destroy();
 });

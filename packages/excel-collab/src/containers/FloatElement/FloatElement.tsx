@@ -1,13 +1,14 @@
-import React, { memo, Suspense, useState, useCallback, Fragment } from 'react';
+import React, { memo, Suspense } from 'react';
 import styles from './FloatElement.module.css';
 import type { FloatElementItem } from '../../containers/store';
 import { FloatElementContextMenu } from './ContextMenu';
-import { classnames, DEFAULT_POSITION } from '../../util';
+import { classnames } from '../../util';
 import { ResizePosition } from './util';
 import { IWindowSize } from '../../types';
 import { Image } from './Image';
 import { ProgressCircle } from '../../component/ProgressCircle';
 import { RotateCw } from 'lucide-react';
+import i18n from '../../i18n';
 
 const Chart = React.lazy(() => import('./Chart'));
 
@@ -32,23 +33,6 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
     resizeDown,
   } = props;
 
-  const [contextMenuPosition, setContextMenuPosition] = useState({
-    top: DEFAULT_POSITION,
-    left: DEFAULT_POSITION,
-  });
-
-  const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setContextMenuPosition({ top: event.clientY, left: event.clientX });
-  }, []);
-  const hideContextMenu = useCallback(() => {
-    setContextMenuPosition({
-      top: DEFAULT_POSITION,
-      left: DEFAULT_POSITION,
-    });
-  }, []);
-
   let children: React.ReactNode = undefined;
   if (type === 'floating-picture') {
     children = <Image title={props.title} imageSrc={props.imageSrc!} uuid={props.uuid} />;
@@ -67,9 +51,11 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
     return children;
   }
   return (
-    <Fragment>
+    <FloatElementContextMenu {...props} resetResize={resetResize}>
       <div
         onPointerDown={pointerDown}
+        role="button"
+        aria-label={props.title || i18n.t(type === 'chart' ? 'chart' : 'floating-picture')}
         className={classnames(styles['float-element'], {
           [styles['active']]: active,
         })}
@@ -81,7 +67,6 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
           height,
         }}
         data-testid="float-element"
-        onContextMenu={handleContextMenu}
       >
         {children}
         {active && (
@@ -165,15 +150,6 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
           </React.Fragment>
         )}
       </div>
-      {contextMenuPosition.top >= 0 && contextMenuPosition.left >= 0 && (
-        <FloatElementContextMenu
-          {...props}
-          menuLeft={contextMenuPosition.left}
-          menuTop={contextMenuPosition.top}
-          resetResize={resetResize}
-          hideContextMenu={hideContextMenu}
-        />
-      )}
-    </Fragment>
+    </FloatElementContextMenu>
   );
 });

@@ -1,5 +1,158 @@
 import { sleep, MAIN_CANVAS, test, expect } from './util';
 
+test('context menu supports keyboard opening and Escape dismissal', async ({
+  page,
+  browserName,
+}) => {
+  const canvas = page.getByTestId(MAIN_CANVAS);
+  await canvas.focus();
+  await page.keyboard.press(browserName === 'webkit' ? 'Control+Enter' : 'ContextMenu');
+  const contextMenu = page.getByTestId('context-menu');
+  await expect(contextMenu).toBeVisible();
+  await expect(contextMenu).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('context-menu')).not.toBeVisible();
+  await expect(canvas).toBeFocused();
+});
+
+test('canvas dialog stays open until confirmed or cancelled', async ({ page }) => {
+  const canvas = page.getByTestId(MAIN_CANVAS);
+  for (const action of ['cancel', 'confirm']) {
+    await canvas.click({ button: 'right', position: { x: 90, y: 57 } });
+    await page.getByTestId('context-menu-hyperlink').click();
+    const input = page.getByTestId('context-menu-meta-input');
+    await expect(input).toBeVisible();
+    await input.fill('https://example.com');
+    await page.getByTestId(`dialog-${action}-button`).click();
+    await expect(input).not.toBeVisible();
+    await expect(page.getByTestId('context-menu')).not.toBeVisible();
+  }
+});
+
+test('right clicking an inactive sheet targets it and opens its color picker', async ({ page }) => {
+  await page.getByTestId('sheet-bar-add-sheet').click();
+  await page.getByRole('button', { name: 'Sheet1' }).click({ button: 'right' });
+  await expect(page.getByTestId('sheet-bar-active-item')).toHaveText('Sheet1');
+  await page.getByTestId('sheet-bar-context-menu-tab-color-trigger').click();
+  await expect(page.getByLabel('red', { exact: true })).toBeVisible();
+  await page.getByLabel('red', { exact: true }).focus();
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('red', { exact: true })).not.toBeVisible();
+  await expect(
+    page
+      .getByTestId('sheet-bar-context-menu')
+      .locator('[role="menuitem"][data-testid="sheet-bar-context-menu-tab-color"]'),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('sheet-bar-context-menu')).not.toBeVisible();
+  await page.getByRole('button', { name: 'Sheet1' }).click({ button: 'right' });
+  await page.getByTestId('sheet-bar-context-menu-tab-color-trigger').click();
+  await page.getByLabel('red', { exact: true }).fill('255');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('sheet-bar-context-menu')).not.toBeVisible();
+  await expect(page.getByTestId('sheet-bar-tab-color-item')).toBeVisible();
+});
+
+test('sheet context menu can hide and unhide a sheet', async ({ page }) => {
+  await page.getByTestId('sheet-bar-add-sheet').click();
+  await page.getByRole('button', { name: 'Sheet1' }).click({ button: 'right' });
+  await page.getByTestId('sheet-bar-context-menu-hide').click();
+  await expect(page.getByRole('button', { name: 'Sheet1' })).not.toBeVisible();
+  await page.getByRole('button', { name: 'Sheet2' }).click({ button: 'right' });
+  await page.getByTestId('sheet-bar-context-menu-unhide').click();
+  await expect(page.getByTestId('sheet-bar-context-menu-unhide-dialog-select')).toBeVisible();
+  await page.getByTestId('dialog-confirm-button').click();
+  await expect(page.getByRole('button', { name: 'Sheet1' })).toBeVisible();
+});
+
+test('sheet context menu supports renaming and protection dialogs', async ({ page }) => {
+  await page.getByRole('button', { name: 'Sheet1' }).click({ button: 'right' });
+  await page.getByTestId('sheet-bar-context-menu-rename').click();
+  await expect(page.getByTestId('sheet-bar-context-menu')).not.toBeVisible();
+  const rename = page.getByRole('textbox', { name: 'Rename sheet' });
+  await rename.fill('Renamed');
+  await rename.press('Enter');
+  await page.getByRole('button', { name: 'Renamed' }).click({ button: 'right' });
+  await page.getByTestId('sheet-bar-context-menu-protect').click();
+  await expect(page.getByTestId('sheet-bar-context-menu')).not.toBeVisible();
+  await expect(page.getByTestId('sheet-protect-password')).toBeVisible();
+  await page.getByTestId('dialog-confirm-button').click();
+  await expect(page.getByTestId('sheet-protect-password')).not.toBeVisible();
+  await page.getByRole('button', { name: 'Renamed' }).click({ button: 'right' });
+  await expect(page.getByTestId('sheet-bar-context-menu-protect')).toHaveText('Unprotect Sheet');
+  await page.getByTestId('sheet-bar-context-menu-protect').click();
+  await expect(page.getByTestId('sheet-bar-context-menu')).not.toBeVisible();
+});
+
+test('drawing context menu opens a dialog and closes it independently', async ({ page }) => {
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await page.getByTestId('toolbar-chart').click();
+  const drawing = page.getByTestId('float-element');
+  await expect(drawing).toBeVisible();
+  await drawing.click({ button: 'right' });
+  await page.getByTestId('float-element-context-menu-select-data').click();
+  await expect(page.getByTestId('dialog-select-data-input')).toBeVisible();
+  await expect(page.getByTestId('float-element-context-menu')).not.toBeVisible();
+  await page.getByTestId('dialog-cancel-button').click();
+  await expect(page.getByTestId('dialog-select-data-input')).not.toBeVisible();
+  await drawing.click({ button: 'right' });
+  await page.getByTestId('float-element-context-menu-copy').click();
+  await expect(page.getByTestId('float-element-context-menu')).not.toBeVisible();
+});
+
+test('drawing resize persists after pointer release', async ({ page }) => {
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await page.getByTestId('toolbar-chart').click();
+  const drawing = page.getByTestId('float-element');
+  await drawing.click();
+  const before = await drawing.boundingBox();
+  expect(before).not.toBeNull();
+  const viewport = page.viewportSize();
+  expect(viewport).not.toBeNull();
+  const rightHandle = await page.getByTestId('float-element-resize-right').boundingBox();
+  const rightHandleCenter = rightHandle && rightHandle.x + rightHandle.width / 2;
+  const resizeFromRight =
+    rightHandleCenter !== null && rightHandleCenter >= 40 && rightHandleCenter < viewport!.width;
+  const handle = await page
+    .getByTestId(`float-element-resize-${resizeFromRight ? 'right' : 'left'}`)
+    .boundingBox();
+  expect(handle).not.toBeNull();
+  const x = handle!.x + handle!.width / 2;
+  const y = handle!.y + handle!.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + (resizeFromRight ? -40 : 40), y, { steps: 4 });
+  await page.mouse.up();
+  await drawing.click();
+  await expect
+    .poll(async () => (await drawing.boundingBox())?.width)
+    .toBeCloseTo(before!.width - 40, 0);
+});
+
+test('context menu stays inside the viewport near the canvas edge', async ({ page }) => {
+  const canvas = page.getByTestId(MAIN_CANVAS);
+  const canvasBox = await canvas.boundingBox();
+  expect(canvasBox).not.toBeNull();
+  await canvas.click({
+    button: 'right',
+    position: { x: canvasBox!.width - 30, y: canvasBox!.height - 30 },
+  });
+  const menu = page.getByTestId('context-menu');
+  await expect(menu).toBeVisible();
+  const box = await menu.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.height);
+});
+
 test('open context menu with right click', async ({ page }) => {
   await page.keyboard.press('Escape');
 
@@ -40,6 +193,7 @@ test('context menu copy option', async ({ page }) => {
   const copyButton = page.getByTestId('context-menu-copy');
   await expect(copyButton).toBeVisible();
   await copyButton.click();
+  await expect(page.getByTestId('context-menu')).not.toBeVisible();
   await sleep(50);
 
   // Move to next cell and paste

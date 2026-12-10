@@ -194,23 +194,25 @@ test('an open drawing menu updates reset-size availability after resizing', () =
     sheetId: value.getCurrentSheetId(),
     labels: [],
     datasets: [],
-    menuLeft: 0,
-    menuTop: 0,
-    hideContextMenu: vi.fn(),
     resetResize: vi.fn(),
   };
   const view = render(
     <StateContext.Provider value={{ controller: value }}>
-      <FloatElementContextMenu {...props} />
+      <FloatElementContextMenu {...props}>
+        <button>Drawing</button>
+      </FloatElementContextMenu>
     </StateContext.Provider>,
   );
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Drawing' }));
   expect(screen.getByTestId('float-element-context-menu-reset-size')).toHaveAttribute(
     'aria-disabled',
     'true',
   );
   view.rerender(
     <StateContext.Provider value={{ controller: value }}>
-      <FloatElementContextMenu {...props} width={120} />
+      <FloatElementContextMenu {...props} width={120}>
+        <button>Drawing</button>
+      </FloatElementContextMenu>
     </StateContext.Provider>,
   );
   expect(screen.getByTestId('float-element-context-menu-reset-size')).not.toHaveAttribute(

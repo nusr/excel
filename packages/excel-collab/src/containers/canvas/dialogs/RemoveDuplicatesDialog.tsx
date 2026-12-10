@@ -47,8 +47,8 @@ export function RemoveDuplicatesDialog({ onClose }: { onClose: () => void }) {
       label={i18n.t('remove-duplicates-scope')}
       description={i18n.t('remove-duplicates-scope-hint')}
       data-testid="remove-duplicates-scope"
-      selectedKey={scope}
-      onSelectionChange={(key) => setScope(key as Scope)}
+      value={scope}
+      onChange={(key) => setScope(key as Scope)}
     >
       <SelectItem id="expand" aria-label={i18n.t('remove-duplicates-expand')}>
         {i18n.t('remove-duplicates-expand')}

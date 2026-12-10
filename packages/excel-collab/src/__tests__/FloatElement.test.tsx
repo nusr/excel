@@ -398,6 +398,29 @@ describe('FloatElement.test.ts', () => {
     });
   });
   describe('resize float element', () => {
+    test('commits the latest resize position to the selected drawing', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-chart'));
+      const drawing = controller.getDrawingList()[0];
+      fireEvent.pointerDown(await screen.findByTestId('float-element'), {
+        buttons: 1,
+        clientX: 0,
+        clientY: 0,
+      });
+      fireEvent.pointerDown(screen.getByTestId('float-element-resize-right'), {
+        buttons: 1,
+        clientX: 0,
+        clientY: 0,
+      });
+      fireEvent.pointerMove(document, { buttons: 1, clientX: 10, clientY: 0 });
+      fireEvent.pointerMove(document, { buttons: 1, clientX: 25, clientY: 0 });
+      fireEvent.pointerUp(document, { buttons: 0, clientX: 25, clientY: 0 });
+      expect(controller.getDrawingList()[0]).toMatchObject({
+        uuid: drawing.uuid,
+        width: drawing.width + 25,
+      });
+    });
+
     for (const item of ['top', 'top-right', 'top-left']) {
       test(item, async () => {
         type('1');

@@ -1,5 +1,4 @@
-import { PNG } from 'pngjs';
-import { MAIN_CANVAS, test, expect } from './util';
+import { MAIN_CANVAS, test, expect, decodeImageData } from './util';
 
 test('formula reference outlines follow the active argument and disappear on cancel', async ({
   page,
@@ -11,11 +10,11 @@ test('formula reference outlines follow the active argument and disappear on can
   await editor.press('ArrowLeft');
 
   const colors = async () => {
-    const png = PNG.sync.read(await page.getByTestId(MAIN_CANVAS).screenshot());
+    const image = await decodeImageData(await page.getByTestId(MAIN_CANVAS).screenshot());
     let red = 0;
     let blue = 0;
-    for (let i = 0; i < png.data.length; i += 4) {
-      const [r, g, b] = png.data.subarray(i, i + 3);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const [r, g, b] = image.data.subarray(i, i + 3);
       if (r > g + 30 && r > b + 30) red += r - g;
       if (b > r + 30 && b > g + 10) blue += b - r;
     }

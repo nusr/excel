@@ -73,8 +73,8 @@ export function PasteSpecialDialog({ onClose }: { onClose: () => void }) {
         <Select
           label={i18n.t('paste-content')}
           data-testid="paste-special-mode"
-          selectedKey={content}
-          onSelectionChange={(key) => setContent(key as ContentMode)}
+          value={content}
+          onChange={(key) => setContent(key as ContentMode)}
         >
           {CONTENTS.map((item) => (
             <SelectItem key={item} id={item} aria-label={i18n.t(`paste-${item}`)}>
@@ -85,9 +85,9 @@ export function PasteSpecialDialog({ onClose }: { onClose: () => void }) {
         <Select
           label={i18n.t('paste-operation')}
           data-testid="paste-special-operation"
-          selectedKey={operation}
+          value={operation}
           isDisabled={!canOperate}
-          onSelectionChange={(key) => setOperation(key as PasteOperation | 'none')}
+          onChange={(key) => setOperation(key as PasteOperation | 'none')}
         >
           {OPERATIONS.map((item) => (
             <SelectItem key={item} id={item} aria-label={i18n.t(`paste-${item}`)}>

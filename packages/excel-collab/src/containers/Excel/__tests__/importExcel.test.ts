@@ -59,6 +59,24 @@ describe('importExcel', () => {
     await expect(importExcel(new File(['old'], 'data.xls'))).rejects.toThrow('Unsupported');
   });
 
+  test.each([
+    ['a"b"c,1\r\nsecond,2\r\nthird,3', 'abc'],
+    ['first,1\r\nsecond,2\nthird,3', 'first'],
+  ])('preserves legacy quotes and mixed line endings', async (text, first) => {
+    const model = await importExcel(new File([text], 'data.csv'));
+    expect(model.worksheets[getWorksheetKey('1', 0, 0)].value).toBe(first);
+    expect(model.worksheets[getWorksheetKey('1', 1, 0)].value).toBe('second');
+    expect(model.worksheets[getWorksheetKey('1', 2, 0)].value).toBe('third');
+  });
+
+  test('does not append an empty record after a final separator or empty quoted field', async () => {
+    for (const suffix of ['\n', '\n""']) {
+      const text = Array.from({ length: 201 }, () => 'value').join('\n') + suffix;
+      const model = await importExcel(new File([text], 'data.csv'));
+      expect(model.workbook['1'].rowCount).toBe(201);
+    }
+  });
+
   test('rejects invalid workbook bytes', async () => {
     await expect(importExcel(new Uint8Array([1, 2, 3]))).rejects.toThrow();
   });

@@ -1,7 +1,6 @@
 import type {
   CellMeta,
   ClipboardSnapshot,
-  CommentItem,
   ConditionalFormatRule,
   DataValidationItem,
   IRange,
@@ -10,12 +9,16 @@ import type {
   PasteOptions,
   PlacedSnapshot,
 } from '../types';
+import { z } from 'zod';
 import { CELL_META_KEYS } from './constant';
 
 // Pasted from another page, so every field is bounded and type-checked before use.
 const MAX_TEXT = 32767;
 const MAX_ITEMS = 10000;
-const VALIDATION_OPERATORS = new Set([
+const integerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const textSchema = z.string().max(MAX_TEXT);
+const colorSchema = z.string().regex(/^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%]+\)$/i);
+const validationOperatorSchema = z.enum([
   'between',
   'notBetween',
   'equal',
@@ -25,7 +28,36 @@ const VALIDATION_OPERATORS = new Set([
   'greaterThanOrEqual',
   'lessThanOrEqual',
 ]);
-
+const validationSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('list'), source: textSchema }),
+  z.object({ type: z.literal('custom'), formula: textSchema }),
+  z.object({
+    type: z.enum(['whole', 'decimal', 'date', 'textLength']),
+    operator: validationOperatorSchema,
+    value1: textSchema,
+    value2: textSchema.optional(),
+  }),
+]);
+const snapshotSchema = z.object({
+  rowCount: integerSchema.min(1),
+  colCount: integerSchema.min(1),
+  meta: z.unknown().optional(),
+  rules: z.unknown().optional(),
+});
+const commentSchema = z.object({
+  id: textSchema,
+  author: textSchema,
+  text: textSchema,
+  time: z.number(),
+  resolved: z.unknown().optional(),
+  mentions: z.unknown().optional(),
+});
+const rangeSchema = z.object({
+  row: integerSchema,
+  col: integerSchema,
+  rowCount: integerSchema.min(1),
+  colCount: integerSchema.min(1),
+});
 /** Content modes whose pasted cells carry the source's whole metadata, like a same-editor paste. */
 const FULL_META_MODES = new Set<PasteMode>([
   'all',
@@ -72,82 +104,56 @@ export function buildClipboardSnapshot(
 }
 
 function isInt(value: unknown, max = Number.MAX_SAFE_INTEGER): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
+  return integerSchema.safeParse(value).success && typeof value === 'number' && value <= max;
 }
 function isText(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= MAX_TEXT;
+  return textSchema.safeParse(value).success;
 }
 function isColor(value: unknown): value is string {
-  return typeof value === 'string' && /^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%]+\)$/i.test(value);
+  return colorSchema.safeParse(value).success;
 }
 
 function parseComment(value: unknown): CellMeta['comment'] {
   if (isText(value)) return value;
   if (!Array.isArray(value) || value.length > MAX_ITEMS) return undefined;
-  const items: CommentItem[] = [];
-  for (const item of value) {
-    if (!item || !isText(item.id) || !isText(item.author) || !isText(item.text)) return undefined;
-    if (typeof item.time !== 'number' || !Number.isFinite(item.time)) return undefined;
+  const result = z.array(commentSchema).max(MAX_ITEMS).safeParse(value);
+  if (!result.success) return undefined;
+  const items = result.data.map((item) => {
     const mentions = Array.isArray(item.mentions) ? item.mentions.filter(isText) : undefined;
-    items.push({
+    return {
       id: item.id,
       author: item.author,
       text: item.text,
       time: item.time,
       ...(item.resolved === true ? { resolved: true } : {}),
       ...(mentions?.length ? { mentions } : {}),
-    });
-  }
+    };
+  });
   return items.length ? items : undefined;
 }
 
 function parseValidation(value: unknown): DataValidationItem | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const item = value as Record<string, unknown>;
-  if (item.type === 'list')
-    return isText(item.source) ? { type: 'list', source: item.source } : undefined;
-  if (item.type === 'custom') {
-    return isText(item.formula) ? { type: 'custom', formula: item.formula } : undefined;
+  const result = validationSchema.safeParse(value);
+  if (!result.success) return undefined;
+  if ('value2' in result.data && result.data.value2 === undefined) {
+    const { value2: _value2, ...validation } = result.data;
+    return validation;
   }
-  if (
-    (item.type === 'whole' ||
-      item.type === 'decimal' ||
-      item.type === 'date' ||
-      item.type === 'textLength') &&
-    VALIDATION_OPERATORS.has(item.operator as string) &&
-    isText(item.value1) &&
-    (item.value2 === undefined || isText(item.value2))
-  ) {
-    return {
-      type: item.type,
-      operator: item.operator as Extract<DataValidationItem, { operator: unknown }>['operator'],
-      value1: item.value1,
-      ...(item.value2 === undefined ? {} : { value2: item.value2 }),
-    };
-  }
-  return undefined;
+  return result.data;
 }
 
 function parseRule(value: unknown, rows: number, cols: number) {
   if (!value || typeof value !== 'object') return undefined;
   const rule = value as Record<string, unknown>;
-  const range = rule.range as Record<string, unknown> | undefined;
-  if (
-    !range ||
-    !isInt(range.row, rows - 1) ||
-    !isInt(range.col, cols - 1) ||
-    !isInt(range.rowCount) ||
-    !isInt(range.colCount) ||
-    (range.rowCount as number) < 1 ||
-    (range.colCount as number) < 1
-  ) {
-    return undefined;
-  }
+  const parsedRange = rangeSchema.safeParse(rule.range);
+  if (!parsedRange.success) return undefined;
+  const range = parsedRange.data;
+  if (range.row >= rows || range.col >= cols) return undefined;
   const box = {
-    row: range.row as number,
-    col: range.col as number,
-    rowCount: Math.min(range.rowCount as number, rows - (range.row as number)),
-    colCount: Math.min(range.colCount as number, cols - (range.col as number)),
+    row: range.row,
+    col: range.col,
+    rowCount: Math.min(range.rowCount, rows - range.row),
+    colCount: Math.min(range.colCount, cols - range.col),
   };
   const stopIfTrue = rule.stopIfTrue === true ? { stopIfTrue: true } : {};
   const cleanStyle = (value: unknown) => {
@@ -178,7 +184,7 @@ function parseRule(value: unknown, rows: number, cols: number) {
   }
   if (
     rule.type === 'cellValue' &&
-    VALIDATION_OPERATORS.has(rule.operator as string) &&
+    validationOperatorSchema.safeParse(rule.operator).success &&
     isText(rule.value1) &&
     (rule.value2 === undefined || isText(rule.value2)) &&
     cleanStyle(rule.style)
@@ -268,11 +274,11 @@ function parseRule(value: unknown, rows: number, cols: number) {
 
 /** Validates an untrusted snapshot, dropping entries that are malformed or out of range. */
 export function parseClipboardSnapshot(value: unknown): ClipboardSnapshot | undefined {
-  if (!value || typeof value !== 'object') return undefined;
-  const data = value as Record<string, unknown>;
+  const result = snapshotSchema.safeParse(value);
+  if (!result.success) return undefined;
+  const data = result.data;
   const rows = data.rowCount;
   const cols = data.colCount;
-  if (!isInt(rows) || !isInt(cols) || rows < 1 || cols < 1) return undefined;
   const meta: ClipboardSnapshot['meta'] = [];
   for (const entry of Array.isArray(data.meta) ? data.meta.slice(0, MAX_ITEMS) : []) {
     if (!entry || !isInt(entry.row, rows - 1) || !isInt(entry.col, cols - 1)) continue;

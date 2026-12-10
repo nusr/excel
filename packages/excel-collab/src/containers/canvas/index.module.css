@@ -54,16 +54,6 @@
   background-color: var(--gray-400);
 }
 
-.context-menu {
-  position: fixed;
-  background-color: var(--background-color);
-  border-radius: 4px;
-  min-width: 150px;
-  max-height: calc(100dvh - 16px);
-  overflow-y: auto;
-  z-index: 4;
-}
-
 .bottom-bar {
   position: absolute;
   display: none;

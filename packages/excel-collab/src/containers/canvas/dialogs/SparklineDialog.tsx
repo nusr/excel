@@ -88,8 +88,8 @@ export function SparklineDialog({
         <Select
           label={i18n.t('sparkline-type')}
           data-testid="sparkline-type"
-          selectedKey={type}
-          onSelectionChange={(key) => setType(key as SparklineType)}
+          value={type}
+          onChange={(key) => setType(key as SparklineType)}
         >
           {TYPES.map((item) => (
             <SelectItem key={item} id={item} aria-label={i18n.t(`sparkline-${item}`)}>

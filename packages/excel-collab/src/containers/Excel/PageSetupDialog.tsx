@@ -189,8 +189,8 @@ export function PageSetupDialog({ controller, isOpen, onOpenChange }: Props) {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, minWidth: 420 }}>
         <Select
           label={i18n.t('page-paper-size')}
-          selectedKey={paperSize}
-          onSelectionChange={(key) => key && setPaperSize(String(key))}
+          value={paperSize}
+          onChange={(key) => key && setPaperSize(String(key))}
         >
           {PAPER_SIZES.map((item) => (
             <SelectItem key={item.id} id={String(item.id)}>
@@ -200,8 +200,8 @@ export function PageSetupDialog({ controller, isOpen, onOpenChange }: Props) {
         </Select>
         <Select
           label={i18n.t('page-orientation')}
-          selectedKey={orientation}
-          onSelectionChange={(key) => key && setOrientation(key as 'portrait' | 'landscape')}
+          value={orientation}
+          onChange={(key) => key && setOrientation(key as 'portrait' | 'landscape')}
         >
           <SelectItem id="portrait">{i18n.t('page-portrait')}</SelectItem>
           <SelectItem id="landscape">{i18n.t('page-landscape')}</SelectItem>

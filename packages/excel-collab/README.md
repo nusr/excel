@@ -16,6 +16,8 @@ XLSM, XLAM, XLTM, XLTX and CSV; downloads support XLSX, XLSM, XLAM, XLTM,
 XLTX, CSV, JSON and PDF.
 CSV/JSON operations do not load WASM. Legacy SheetJS-only formats such as XLS,
 XLSB, ODS and DBF are not supported.
+Macro-enabled extensions are accepted as workbook formats, but VBA macros are
+not executed or preserved when exporting a newly generated workbook.
 CSV downloads use UTF-8 with a BOM and CRLF record separators. Formula-like text
 is prefixed to reduce the risk of spreadsheet formula injection.
 Flash Fill (Ctrl/Cmd+E) infers word-token ordering, prefixes or suffixes, case
@@ -138,11 +140,19 @@ sync. Pass an externally owned Yjs `Doc`, optional Awareness, and a stable
 `whenSynced: Promise<void>` that resolves on the provider's first successful
 sync. For `y-websocket`:
 
+Install `yjs` and `y-websocket` in the host application, then create the
+document and provider once:
+
 ```tsx
+import { Doc, Excel } from 'excel-collab';
+import { PROTOCOL_VERSION } from 'excel-collab/protocol';
 import { WebsocketProvider } from 'y-websocket';
 
+const url = 'ws://localhost:4000';
+const roomId = 'my-document';
+const doc = new Doc({ guid: roomId });
 const websocketProvider = new WebsocketProvider(url, roomId, doc, {
-  params: { protocol: '3' },
+  params: { protocol: String(PROTOCOL_VERSION) },
 });
 
 const whenSynced = new Promise<void>((resolve) => {
@@ -158,12 +168,7 @@ const whenSynced = new Promise<void>((resolve) => {
   websocketProvider.on('sync', onSync);
 });
 
-<Excel
-  doc={doc}
-  awareness={websocketProvider.awareness}
-  whenSynced={whenSynced}
-  provider={httpProvider}
-/>;
+<Excel doc={doc} awareness={websocketProvider.awareness} whenSynced={whenSynced} />;
 ```
 
 Create these objects outside render or memoize them. HTTP document content is
@@ -179,8 +184,8 @@ The Node-safe `excel-collab/protocol` entry exports shared schema helpers.
 Initialize a new server room once with `initializeEmptyDocument(doc)`, or migrate
 legacy coordinate JSON with `hydrateDocument(doc, json)`. Persist
 `Y.encodeStateAsUpdate(doc)` and restore with `Y.applyUpdate`; JSON snapshots
-alone do not preserve CRDT identities across reconnects. After restoring a v2
-binary document, call `upgradeDocument(doc)` before initializing/syncing it;
+alone do not preserve CRDT identities across reconnects. After restoring a v2 or
+v3 binary document, call `upgradeDocument(doc)` before initializing/syncing it;
 the demo backend does this automatically and persists the migrated state.
 Pre-v2 live Yjs graphs still require JSON export with the old client.
 

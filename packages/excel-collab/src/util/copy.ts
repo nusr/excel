@@ -221,7 +221,9 @@ export function generateHTML(style: string, content: string, customData: string 
   // Style text is serialized verbatim, so escape HTML delimiters before serialization.
   styleElement.textContent = style.replaceAll('<', '\\3c ');
   htmlDocument.head.appendChild(styleElement);
-  htmlDocument.body.appendChild(safeTable);
+  if (safeTable) {
+    htmlDocument.body.appendChild(safeTable);
+  }
 
   return htmlDocument.documentElement.outerHTML;
 }
@@ -242,7 +244,7 @@ export function extractCustomData(html: string): CustomClipboardData | null {
     ALLOWED_ATTR: [],
     RETURN_DOM_FRAGMENT: true,
   });
-  const caption = fragment.querySelector('caption');
+  const caption = fragment?.querySelector('caption');
   if (!caption) return null;
   const text = caption.textContent?.trim() || '';
   if (!text || text[0] !== '{' || text[text.length - 1] !== '}') return null;

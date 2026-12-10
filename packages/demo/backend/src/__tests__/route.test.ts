@@ -585,15 +585,33 @@ describe('Route Tests', () => {
       mockDb.createDocument.mockResolvedValue(mockDocument);
 
       const ctx = {
-        request: { body: { name: 'New Document' } },
+        request: { body: { id: 'new-doc', name: 'New Document' } },
         body: '',
         throw: vi.fn(),
       };
 
       await createDocument(ctx as any);
 
-      expect(mockDb.createDocument).toHaveBeenCalled();
+      expect(mockDb.createDocument).toHaveBeenCalledWith({ id: 'new-doc', name: 'New Document' });
       expect(ctx.body).toEqual(mockDocument);
+    });
+
+    it.each([
+      [{ name: 'name' }, 'Document ID must be a string'],
+      [{ id: 'id', name: null }, 'Document name must be a string'],
+      [{}, 'Document ID must be a string'],
+    ])('rejects invalid document creation %j', async (body, message) => {
+      const ctx = {
+        request: { body },
+        throw(status: number, error: string): never {
+          throw Object.assign(new Error(error), { status });
+        },
+      };
+      await expect(createDocument(ctx as unknown as Context)).rejects.toMatchObject({
+        status: 400,
+        message,
+      });
+      expect(mockDb.createDocument).not.toHaveBeenCalled();
     });
 
     it('should handle document updating with valid data', async () => {
@@ -648,6 +666,25 @@ describe('Route Tests', () => {
         expect(mockDb.updateDocument).not.toHaveBeenCalled();
       },
     );
+
+    it.each([
+      [{}, 'Either name or content must be provided'],
+      [{ name: 1, content: {} }, 'Document name must be a string'],
+      [{ content: null }, 'Document content must be a string'],
+    ])('preserves update validation errors for %j', async (body, message) => {
+      const ctx = {
+        params: { id: 'update-doc' },
+        request: { body },
+        throw(status: number, error: string): never {
+          throw Object.assign(new Error(error), { status });
+        },
+      };
+      await expect(updateDocument(ctx as unknown as Context)).rejects.toMatchObject({
+        status: 400,
+        message,
+      });
+      expect(mockDb.updateDocument).not.toHaveBeenCalled();
+    });
 
     it('should handle document deletion with valid ID', async () => {
       mockDb.deleteDocument.mockResolvedValue(1);

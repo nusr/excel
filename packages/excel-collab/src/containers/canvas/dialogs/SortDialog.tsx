@@ -66,8 +66,8 @@ export function SortDialog({ onClose }: Props) {
             <Select
               label={index === 0 ? i18n.t('sort-by') : i18n.t('sort-then-by')}
               data-testid={`sort-key-col-${index}`}
-              selectedKey={String(key.col)}
-              onSelectionChange={(value) => update(index, { col: Number(value) })}
+              value={String(key.col)}
+              onChange={(value) => update(index, { col: Number(value) })}
             >
               {columns.map((col) => (
                 <SelectItem key={col} id={String(col)} aria-label={label(col)}>
@@ -78,8 +78,8 @@ export function SortDialog({ onClose }: Props) {
             <Select
               label={i18n.t('sort-order')}
               data-testid={`sort-key-order-${index}`}
-              selectedKey={key.order}
-              onSelectionChange={(value) => update(index, { order: value as SortOrder })}
+              value={key.order}
+              onChange={(value) => update(index, { order: value as SortOrder })}
             >
               <SelectItem id="ascending" aria-label={i18n.t('sort-ascending')}>
                 {i18n.t('sort-ascending')}

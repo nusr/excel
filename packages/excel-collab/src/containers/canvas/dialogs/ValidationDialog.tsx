@@ -78,8 +78,8 @@ export function ValidationDialog({ range, initial, onClose }: Props) {
         <Select
           label={i18n.t('validation-allow')}
           data-testid="validation-kind"
-          selectedKey={kind}
-          onSelectionChange={(key) => setKind(key as Kind)}
+          value={kind}
+          onChange={(key) => setKind(key as Kind)}
         >
           {KINDS.map((item) => (
             <SelectItem key={item} id={item} aria-label={i18n.t(`validation-${item}`)}>
@@ -91,8 +91,8 @@ export function ValidationDialog({ range, initial, onClose }: Props) {
           <Select
             label={i18n.t('filter-operator')}
             data-testid="validation-operator"
-            selectedKey={operator}
-            onSelectionChange={(key) => setOperator(key as ValidationOperator)}
+            value={operator}
+            onChange={(key) => setOperator(key as ValidationOperator)}
           >
             {VALIDATION_OPERATORS.map((item) => (
               <SelectItem key={item} id={item} aria-label={i18n.t(operatorKey(item))}>

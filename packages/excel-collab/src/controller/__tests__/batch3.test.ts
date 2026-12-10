@@ -92,6 +92,28 @@ describe('data validation kinds', () => {
 });
 
 describe('fill series', () => {
+  test('continues trailing numbers and repeats values that do not form a series', () => {
+    const fill = (values: string[], backward = false) =>
+      buildFillSeries(
+        values.map((value) => ({ value })),
+        2,
+        backward,
+      ).map((item) => item.cell.value);
+
+    expect(fill(['item2-009'])).toEqual(['item2-010', 'item2-011']);
+    expect(fill(['item2-009'], true)).toEqual(['item2-008', 'item2-007']);
+    expect(fill(['item2-001', 'item2-003'])).toEqual(['item2-005', 'item2-007']);
+    expect(fill(['009'])).toEqual(['010', '011']);
+    expect(fill(['a1', 'b2'])).toEqual(['a1', 'b2']);
+    expect(fill(['a\n1'])).toEqual(['a\n1', 'a\n1']);
+    expect(fill(['a1\n'])).toEqual(['a1\n', 'a1\n']);
+  });
+
+  test('repeats long strings with no trailing number without excessive backtracking', () => {
+    const value = `${'0'.repeat(200_000)}x`;
+    expect(buildFillSeries([{ value }], 1)[0].cell.value).toBe(value);
+  });
+
   test('dates step by day, month or year and lists cycle', () => {
     const date = (serial: number) => ({ value: serial, numberFormat: 'yyyy-mm-dd' });
     // 2024-01-31 (45322) alone steps one day.

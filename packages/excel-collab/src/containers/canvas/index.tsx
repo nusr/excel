@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, Fragment, useState, memo, useCallback } from 'react';
 import type { IController, EventData, ModalValue } from '../../types';
-import { getHitInfo, DEFAULT_POSITION, commentText } from '../../util';
+import { getHitInfo, commentText } from '../../util';
 import styles from './index.module.css';
 import { useCoreStore, useEditorStores, useExcel } from '../../containers/store';
 import { useEditorRoot } from '../hooks';
@@ -13,6 +13,8 @@ import { createHandlers } from './event';
 import Modal from './modal';
 import { Collaboration } from './Collaboration';
 import { MyToastRegion } from '../../component/Toast';
+import { MenuTrigger, Pressable } from 'react-aria-components/Menu';
+import { Popover } from '../../component/Popover';
 
 function getEventData(
   event: React.PointerEvent<HTMLCanvasElement>,
@@ -38,20 +40,11 @@ export const CanvasContainer = memo(() => {
   const { controller } = useExcel();
   const { toast } = useEditorStores();
   const rootRef = useEditorRoot<HTMLDivElement>();
-  const canvasIdentity = useRef({ controller, key: 0 });
-  if (canvasIdentity.current.controller !== controller) {
-    canvasIdentity.current = { controller, key: canvasIdentity.current.key + 1 };
-  }
   const [handlerList] = useState(createHandlers);
   const [modalState, setModalState] = useState<ModalValue | null>(null);
   const [tooltip, setTooltip] = useState<{ text: string; top: number; left: number } | null>(null);
   const activeUuid = useCoreStore((s) => s.activeUuid);
   const floatElementList = useCoreStore((s) => s.drawings);
-  const [menuPosition, setMenuPosition] = useState({
-    top: DEFAULT_POSITION,
-    left: DEFAULT_POSITION,
-  });
-
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!ref.current) {
@@ -59,21 +52,8 @@ export const CanvasContainer = memo(() => {
     }
     return initCanvas(controller, ref.current);
   }, [controller]);
-  const handleContextMenu = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    setMenuPosition({
-      top: event.clientY,
-      left: event.clientX,
-    });
-  }, []);
   // Stable identity: the filter modal subscribes to the controller in an effect that depends on it.
   const hideModal = useCallback(() => setModalState(null), []);
-  const hideContextMenu = () => {
-    setMenuPosition({
-      top: DEFAULT_POSITION,
-      left: DEFAULT_POSITION,
-    });
-  };
   const handlePointerMove = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       /* jscpd:ignore-start */
@@ -143,17 +123,24 @@ export const CanvasContainer = memo(() => {
     <Fragment>
       <MyToastRegion queue={toast} />
       <div className={styles['canvas-container']} data-testid="canvas-container" ref={rootRef}>
-        <canvas
-          key={canvasIdentity.current.key}
-          className={styles['canvas-content']}
-          onContextMenu={handleContextMenu}
-          onPointerMove={handlePointerMove}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onPointerLeave={() => setTooltip(null)}
-          ref={ref}
-          data-testid="canvas-main"
-        />
+        <MenuTrigger trigger="contextMenu">
+          <Pressable>
+            <canvas
+              className={styles['canvas-content']}
+              role="application"
+              aria-label="Spreadsheet"
+              onPointerMove={handlePointerMove}
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onPointerLeave={() => setTooltip(null)}
+              ref={ref}
+              data-testid="canvas-main"
+            />
+          </Pressable>
+          <Popover hideArrow shouldSkipAnimation restoreFocus={ref}>
+            <ContextMenu />
+          </Popover>
+        </MenuTrigger>
         <ScrollBar />
         <BottomBar />
         {floatElementList.length > 0 && (
@@ -169,9 +156,6 @@ export const CanvasContainer = memo(() => {
         >
           {tooltip.text}
         </div>
-      )}
-      {menuPosition.top >= 0 && menuPosition.left >= 0 && (
-        <ContextMenu {...menuPosition} hideContextMenu={hideContextMenu} />
       )}
       {modalState && <Modal {...modalState} hide={hideModal} />}
     </Fragment>

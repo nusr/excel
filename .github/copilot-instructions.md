@@ -14,7 +14,7 @@
 - Use `react-aria-components` as the component library throughout `packages/excel-collab`; follow its existing usage patterns rather than introducing another component library.
 - Keep workbook operations in the controller/model layers rather than duplicating business logic in UI components. Preserve transaction, undo/redo, and event behavior when changing operations.
 - The editor uses Yjs for collaborative state and workers for formula computation and canvas rendering. Check the relevant lifecycle and cleanup paths when changing workers, providers, or editor mounting.
-- For collaboration or persisted-document changes, keep the library and demo backend compatible. Consult `packages/excel-collab/README.md` and the protocol/model tests; protocol v3 clients and server must be upgraded together. Do not assume sheet IDs are sequential.
+- For collaboration or persisted-document changes, keep the library and demo backend compatible. Consult `packages/excel-collab/README.md` and the protocol/model tests; protocol v4 clients and server must be upgraded together. Do not assume sheet IDs are sequential.
 - Keep public API behavior and types aligned with `packages/excel-collab/README.md`. Update the English and Chinese project documentation when user-visible features or limitations change.
 - Add focused tests in the nearest existing `__tests__/` directory. Add or update `e2e/` tests when behavior depends on a real browser, canvas, clipboard, or end-to-end collaboration.
 

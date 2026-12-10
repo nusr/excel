@@ -21,7 +21,7 @@ export const ConfirmDialog: FunctionComponent<ConfirmDialogProps> = memo((props)
     <Modal isDismissable={isDismissable} isOpen={isOpen} onOpenChange={onOpenChange}>
       <AriaDialog>
         <Heading slot="title">{title}</Heading>
-        {children}
+        <div style={{ padding: '8px 0' }}>{children}</div>
         <div style={{ display: 'flex', gap: 8, alignSelf: 'end' }}>
           <Button
             slot="close"

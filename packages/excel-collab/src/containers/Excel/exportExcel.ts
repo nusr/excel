@@ -1,5 +1,6 @@
 import type { NewFile } from 'excelize-wasm';
 import { unzipSync, zipSync } from 'fflate';
+import Papa from 'papaparse';
 import type { IController, ModelCellType } from '../../types';
 import {
   saveAs,
@@ -861,15 +862,11 @@ export function exportToCsv(controller: IController): string {
     rows.push(values);
   }
   while (rows.length && rows.at(-1)!.length === 0) rows.pop();
-  return rows
-    .map((row) =>
-      row
-        .map((value) =>
-          /[",\r\n]|^\s|\s$/.test(value) ? `"${value.replaceAll('"', '""')}"` : value,
-        )
-        .join(CSV_SPLITTER),
-    )
-    .join('\r\n');
+  return Papa.unparse(rows, {
+    delimiter: CSV_SPLITTER,
+    newline: '\r\n',
+    quotes: (value) => /[",\r\n]|^\s|\s$/.test(value),
+  });
 }
 
 export async function exportExcel(

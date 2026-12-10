@@ -1,10 +1,5 @@
 import React, { useState, useMemo, memo, useCallback } from 'react';
-import {
-  classnames,
-  DEFAULT_POSITION,
-  MAX_NAME_LENGTH,
-  SHEET_ITEM_TEST_ID_PREFIX,
-} from '../../util';
+import { classnames, MAX_NAME_LENGTH, SHEET_ITEM_TEST_ID_PREFIX } from '../../util';
 import { SheetBarContextMenu } from './SheetBarContextMenu';
 import styles from './index.module.css';
 import { useCoreStore, useExcel } from '../../containers/store';
@@ -27,16 +22,9 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
     }, [sheetList]);
 
     const currentSheetId = useCoreStore((s) => s.currentSheetId);
-    const [menuPosition, setMenuPosition] = useState(DEFAULT_POSITION);
     const [editing, setEditing] = useState(false);
     const renameInputRef = React.useRef<HTMLInputElement>(null);
 
-    const handleContextMenu = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-      event.preventDefault();
-      const pos = event.clientX - 30;
-      setMenuPosition(pos);
-      return false;
-    }, []);
     const handleKeyDown = useCallback(
       (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Enter') {
@@ -53,9 +41,6 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
     const addSheet = useCallback(() => {
       controller.addSheet();
     }, [controller]);
-    const hideMenu = useCallback(() => {
-      setMenuPosition(DEFAULT_POSITION);
-    }, []);
     const editSheetName = useCallback(() => {
       setEditing(true);
     }, []);
@@ -119,67 +104,74 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
             }
             const testId = isActive ? 'sheet-bar-active-item' : undefined;
             return (
-              <div
-                data-testid={`${SHEET_ITEM_TEST_ID_PREFIX}${item.sheetId}`}
+              <SheetBarContextMenu
                 key={item.sheetId}
-                className={cls}
-                style={style}
-                draggable={!showInput}
-                onDragStart={(event) => {
-                  dragSheetId.current = item.sheetId;
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', item.name);
-                }}
-                onDragOver={(event) => {
-                  if (dragSheetId.current) event.preventDefault();
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  handleDrop(item.sheetId);
-                }}
-                onDragEnd={() => {
-                  dragSheetId.current = '';
-                }}
-                onContextMenu={(event) => {
-                  setEditing(false);
-                  controller.setCurrentSheetId(item.sheetId);
-                  handleContextMenu(event);
-                }}
-                onClick={() => {
-                  if (currentSheetId === item.sheetId) {
-                    return;
-                  }
+                sheetList={sheetList}
+                currentSheetId={item.sheetId}
+                onMenuOpen={() => {
                   setEditing(false);
                   controller.setCurrentSheetId(item.sheetId);
                 }}
+                editSheetName={editSheetName}
               >
-                {showInput ? (
-                  <TextField
-                    className={styles['sheet-bar-input']}
-                    defaultValue={item.name}
-                    onKeyDown={handleKeyDown}
-                    type="text"
-                    spellCheck="true"
-                    maxLength={MAX_NAME_LENGTH}
-                    data-testid="sheet-bar-rename-input"
-                    aria-label="Rename sheet"
-                    inputRef={renameInputRef}
-                  />
-                ) : (
-                  <React.Fragment>
-                    {isActive && tabColor && (
-                      <span
-                        className={styles['sheet-bar-item-color']}
-                        style={{ backgroundColor: tabColor }}
-                        data-testid="sheet-bar-tab-color-item"
-                      />
-                    )}
-                    <span className={styles['sheet-bar-item-text']} data-testid={testId}>
-                      {item.name}
-                    </span>
-                  </React.Fragment>
-                )}
-              </div>
+                <div
+                  data-testid={`${SHEET_ITEM_TEST_ID_PREFIX}${item.sheetId}`}
+                  className={cls}
+                  style={style}
+                  role="button"
+                  aria-label={item.name}
+                  draggable={!showInput}
+                  onDragStart={(event) => {
+                    dragSheetId.current = item.sheetId;
+                    event.dataTransfer.effectAllowed = 'move';
+                    event.dataTransfer.setData('text/plain', item.name);
+                  }}
+                  onDragOver={(event) => {
+                    if (dragSheetId.current) event.preventDefault();
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    handleDrop(item.sheetId);
+                  }}
+                  onDragEnd={() => {
+                    dragSheetId.current = '';
+                  }}
+                  onClick={() => {
+                    if (currentSheetId === item.sheetId) {
+                      return;
+                    }
+                    setEditing(false);
+                    controller.setCurrentSheetId(item.sheetId);
+                  }}
+                >
+                  {showInput ? (
+                    <TextField
+                      className={styles['sheet-bar-input']}
+                      defaultValue={item.name}
+                      onKeyDown={handleKeyDown}
+                      type="text"
+                      spellCheck="true"
+                      maxLength={MAX_NAME_LENGTH}
+                      data-testid="sheet-bar-rename-input"
+                      aria-label="Rename sheet"
+                      inputRef={renameInputRef}
+                    />
+                  ) : (
+                    <React.Fragment>
+                      {isActive && tabColor && (
+                        <span
+                          className={styles['sheet-bar-item-color']}
+                          style={{ backgroundColor: tabColor }}
+                          data-testid="sheet-bar-tab-color-item"
+                        />
+                      )}
+                      <span className={styles['sheet-bar-item-text']} data-testid={testId}>
+                        {item.name}
+                      </span>
+                    </React.Fragment>
+                  )}
+                </div>
+              </SheetBarContextMenu>
             );
           })}
         </div>
@@ -191,15 +183,6 @@ export const SheetBarContainer: React.FunctionComponent<React.PropsWithChildren>
         >
           <Plus />
         </Button>
-        {menuPosition >= 0 && (
-          <SheetBarContextMenu
-            position={menuPosition}
-            sheetList={sheetList}
-            currentSheetId={currentSheetId}
-            hideMenu={hideMenu}
-            editSheetName={editSheetName}
-          />
-        )}
         {children}
       </div>
     );

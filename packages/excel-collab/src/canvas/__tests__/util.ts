@@ -1,11 +1,11 @@
 import OffScreenWorker from '../offScreenWorker';
 import { createCanvas } from 'canvas';
+import { createCanvas as createImageCanvas, loadImage } from '@napi-rs/canvas';
 import { IController, ChangeEventType, ThemeType, RequestRender } from '../../types';
 import fs from 'fs';
 import { setDpr } from '../../util';
 import path from 'path';
 import pixelMatch from './pixelMatch';
-import PNG from 'pngjs';
 
 const defaultWidth = 200;
 const defaultHeight = 100;
@@ -51,19 +51,35 @@ async function compareImage(
   newImageBuffer: Buffer,
   maxThreshold: number,
 ) {
-  const baseImage = PNG.PNG.sync.read(baseBuffer);
-  const newImage = PNG.PNG.sync.read(newImageBuffer);
+  const [baseImage, newImage] = await Promise.all([
+    loadImage(baseBuffer),
+    loadImage(newImageBuffer),
+  ]);
   const { width, height } = baseImage;
-  const diff = new PNG.PNG({ width, height });
-  const result = pixelMatch(baseImage.data, newImage.data, diff.data, width, height, {
+  if (newImage.width !== width || newImage.height !== height) {
+    throw new Error('Screenshot dimensions do not match');
+  }
+  const baseCanvas = createImageCanvas(width, height);
+  const baseContext = baseCanvas.getContext('2d');
+  baseContext.drawImage(baseImage, 0, 0);
+  const baseData = baseContext.getImageData(0, 0, width, height).data;
+  const newCanvas = createImageCanvas(width, height);
+  const newContext = newCanvas.getContext('2d');
+  newContext.drawImage(newImage, 0, 0);
+  const newData = newContext.getImageData(0, 0, width, height).data;
+  const diffCanvas = createImageCanvas(width, height);
+  const diffContext = diffCanvas.getContext('2d');
+  const diff = diffContext.createImageData(width, height);
+  const result = pixelMatch(baseData, newData, diff.data, width, height, {
     threshold: 0,
   });
   const threshold = Math.sqrt(result / (width * height));
   if (threshold > maxThreshold) {
     console.log(`threshold: ${threshold},maxThreshold: ${maxThreshold}`);
+    diffContext.putImageData(diff, 0, 0);
     await fs.promises.writeFile(
       basePath.replace('.png', '.diff.png'),
-      PNG.PNG.sync.write(diff) as any,
+      diffCanvas.toBuffer('image/png'),
     );
     await fs.promises.writeFile(basePath.replace('.png', '.actual.png'), newImageBuffer);
     return 1;

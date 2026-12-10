@@ -258,7 +258,11 @@ export interface CellMeta {
   sparkline?: Sparkline;
 }
 
-export type ConditionalFormatRule = { id: string; range: IRange; stopIfTrue?: boolean } & (
+export type ConditionalFormatRule = {
+  id: string;
+  range: IRange;
+  stopIfTrue?: boolean;
+} & (
   | {
       type: 'cellValue';
       operator: ValidationOperator;
@@ -266,9 +270,20 @@ export type ConditionalFormatRule = { id: string; range: IRange; stopIfTrue?: bo
       value2?: string;
       style: Partial<StyleType>;
     }
-  | { type: 'colorScale'; minColor: string; maxColor: string; midColor?: string }
+  | {
+      type: 'colorScale';
+      minColor: string;
+      maxColor: string;
+      midColor?: string;
+    }
   | { type: 'dataBar'; color: string }
-  | { type: 'top10'; rank: number; percent?: boolean; bottom?: boolean; style: Partial<StyleType> }
+  | {
+      type: 'top10';
+      rank: number;
+      percent?: boolean;
+      bottom?: boolean;
+      style: Partial<StyleType>;
+    }
   | {
       type: 'aboveAverage';
       below?: boolean;
@@ -1205,7 +1220,6 @@ export interface IEventEmitter<
   on<T extends keyof EventType>(name: T, callback: (data: EventType[T]) => void): VoidFunction;
   emit<T extends keyof EventType>(name: T, data: EventType[T]): void;
   off<T extends keyof EventType>(name: T, callback?: (data: EventType[T]) => void): void;
-  once<T extends keyof EventType>(name: T, callback: (data: EventType[T]) => void): VoidFunction;
 }
 
 export type ModelEventEmitterType = {

@@ -57,8 +57,8 @@ export function SeriesDialog({ range, onClose }: { range: IRange; onClose: () =>
           <Select
             label={i18n.t('series-in')}
             data-testid="series-direction"
-            selectedKey={direction}
-            onSelectionChange={(key) => setDirection(key as SeriesDirection)}
+            value={direction}
+            onChange={(key) => setDirection(key as SeriesDirection)}
           >
             {DIRECTIONS.map((item) => (
               <SelectItem key={item} id={item} aria-label={i18n.t(`series-${item}`)}>
@@ -69,8 +69,8 @@ export function SeriesDialog({ range, onClose }: { range: IRange; onClose: () =>
           <Select
             label={i18n.t('series-type')}
             data-testid="series-type"
-            selectedKey={type}
-            onSelectionChange={(key) => setType(key as SeriesType)}
+            value={type}
+            onChange={(key) => setType(key as SeriesType)}
           >
             {TYPES.map((item) => (
               <SelectItem key={item} id={item} aria-label={i18n.t(`series-${item}`)}>
@@ -83,8 +83,8 @@ export function SeriesDialog({ range, onClose }: { range: IRange; onClose: () =>
           <Select
             label={i18n.t('series-date-unit')}
             data-testid="series-date-unit"
-            selectedKey={unit}
-            onSelectionChange={(key) => setUnit(key as SeriesDateUnit)}
+            value={unit}
+            onChange={(key) => setUnit(key as SeriesDateUnit)}
           >
             {UNITS.map((item) => (
               <SelectItem key={item} id={item} aria-label={i18n.t(`series-${item}`)}>

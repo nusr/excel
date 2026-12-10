@@ -1,6 +1,19 @@
 import { Page, expect, test as base } from '@playwright/test';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 export const MAIN_CANVAS = 'canvas-main';
+
+export async function decodeImageData(data: Uint8Array) {
+  const image = await loadImage(data);
+  const canvas = createCanvas(image.width, image.height);
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  return {
+    width: image.width,
+    height: image.height,
+    data: context.getImageData(0, 0, image.width, image.height).data,
+  };
+}
 
 const baseURL = process.env.BASE_URL ?? '';
 

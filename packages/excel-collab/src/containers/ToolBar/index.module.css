@@ -7,10 +7,6 @@
   gap: var(--spacing-2);
 }
 
-.fontFamily {
-  max-width: 200px;
-}
-
 @media (max-width: 600px) {
   .toolbar-wrapper {
     flex-wrap: nowrap;

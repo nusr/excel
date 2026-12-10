@@ -13,25 +13,22 @@ import { useExcel, type FloatElementItem, useEditorStores } from '../../containe
 import type { ChartDisplayOptions, ChartType, IWindowSize } from '../../types';
 import i18n, { type TranslationKeys } from '../../i18n';
 import { Menu, MenuItem } from '../../component/Menu';
+import { MenuTrigger, Pressable } from 'react-aria-components/Menu';
+import { Popover } from '../../component/Popover';
 import { Select, SelectItem } from '../../component/Select';
-import { useClickOutside } from '../hooks';
-import styles from './FloatElement.module.css';
 import { TextField } from '../../component/TextField';
 import { Checkbox } from '../../component/Checkbox';
 
 type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType' | 'chartSettings';
 
 type Props = FloatElementItem & {
-  menuLeft: number;
-  menuTop: number;
-  hideContextMenu: () => void;
+  children: React.ComponentProps<typeof Pressable>['children'];
   resetResize: (size: IWindowSize) => void;
 };
 
 export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((props) => {
   const {
-    menuTop,
-    menuLeft,
+    children,
     uuid,
     type,
     chartType,
@@ -42,13 +39,11 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     originWidth,
     width,
     height,
-    hideContextMenu,
   } = props;
   const { controller } = useExcel();
   const { toast: queue } = useEditorStores();
   const [dataSource, setDataSource] = useState('');
   const [isOpen, onOpenChange] = useState(false);
-  const ref = useClickOutside(!isOpen, hideContextMenu);
   const [modalType, setModalType] = useState<ModalType>('selectData');
   const [chartOptionsDraft, setChartOptionsDraft] = useState<ChartDisplayOptions>({});
 
@@ -204,37 +199,25 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
 
   return (
     <Fragment>
-      <div
-        className={styles['context-menu']}
-        data-testid="float-element-context-menu"
-        ref={ref}
-        style={{ top: menuTop, left: menuLeft }}
-      >
-        <Menu aria-label="Float Element Context Menu">
-          {actionList.map((item) => (
-            <MenuItem
-              data-testid={`float-element-context-menu-${item.type}`}
-              onAction={() => {
-                item.action();
-                if (
-                  item.type !== 'select-data' &&
-                  item.type !== 'change-chart-title' &&
-                  item.type !== 'change-chart-type' &&
-                  item.type !== 'chart-settings'
-                ) {
-                  hideContextMenu();
-                }
-              }}
-              id={item.type}
-              isDisabled={item.disabled}
-              key={item.type}
-              textValue={i18n.t(item.type)}
-            >
-              {i18n.t(item.type)}
-            </MenuItem>
-          ))}
-        </Menu>
-      </div>
+      <MenuTrigger trigger="contextMenu">
+        <Pressable>{children}</Pressable>
+        <Popover hideArrow shouldSkipAnimation>
+          <Menu aria-label="Float Element Context Menu" data-testid="float-element-context-menu">
+            {actionList.map((item) => (
+              <MenuItem
+                data-testid={`float-element-context-menu-${item.type}`}
+                onAction={item.action}
+                id={item.type}
+                isDisabled={item.disabled}
+                key={item.type}
+                textValue={i18n.t(item.type)}
+              >
+                {i18n.t(item.type)}
+              </MenuItem>
+            ))}
+          </Menu>
+        </Popover>
+      </MenuTrigger>
       <ConfirmDialog
         title={modalTitle[modalType]}
         isOpen={isOpen}
@@ -247,7 +230,9 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
             return;
           }
           if (modalType === 'chartSettings') {
-            controller.updateDrawing(uuid, { chartOptions: chartOptionsDraft });
+            controller.updateDrawing(uuid, {
+              chartOptions: chartOptionsDraft,
+            });
             return true;
           }
           if (modalType === 'changeChartTitle') {
@@ -331,7 +316,10 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
             <Checkbox
               isSelected={chartOptionsDraft.showLegend ?? true}
               onChange={(showLegend) =>
-                setChartOptionsDraft((options) => ({ ...options, showLegend }))
+                setChartOptionsDraft((options) => ({
+                  ...options,
+                  showLegend,
+                }))
               }
             >
               {i18n.t('chart-show-legend')}
@@ -370,7 +358,10 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
               label={i18n.t('chart-x-axis-title')}
               value={chartOptionsDraft.xAxisTitle ?? ''}
               onChange={(value) =>
-                setChartOptionsDraft((options) => ({ ...options, xAxisTitle: String(value) }))
+                setChartOptionsDraft((options) => ({
+                  ...options,
+                  xAxisTitle: String(value),
+                }))
               }
               aria-label={i18n.t('chart-x-axis-title')}
             />
@@ -386,14 +377,20 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
               label={i18n.t('chart-y-axis-title')}
               value={chartOptionsDraft.yAxisTitle ?? ''}
               onChange={(value) =>
-                setChartOptionsDraft((options) => ({ ...options, yAxisTitle: String(value) }))
+                setChartOptionsDraft((options) => ({
+                  ...options,
+                  yAxisTitle: String(value),
+                }))
               }
               aria-label={i18n.t('chart-y-axis-title')}
             />
             <Checkbox
               isSelected={chartOptionsDraft.showDataLabels ?? false}
               onChange={(showDataLabels) =>
-                setChartOptionsDraft((options) => ({ ...options, showDataLabels }))
+                setChartOptionsDraft((options) => ({
+                  ...options,
+                  showDataLabels,
+                }))
               }
             >
               {i18n.t('chart-show-data-labels')}

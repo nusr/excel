@@ -15,7 +15,7 @@ import './Select.css';
 
 export interface SelectProps<T, M extends 'single' | 'multiple'> extends Omit<
   AriaSelectProps<T, M>,
-  'children'
+  'children' | 'selectedKey' | 'defaultSelectedKey' | 'onSelectionChange'
 > {
   label?: string;
   description?: string;

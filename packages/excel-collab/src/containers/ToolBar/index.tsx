@@ -682,8 +682,8 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
         <Select
           aria-label={i18n.t('zoom')}
           data-testid="toolbar-zoom"
-          selectedKey={String(zoom)}
-          onSelectionChange={(key) => controller.setZoom(Number(key))}
+          value={String(zoom)}
+          onChange={(key) => controller.setZoom(Number(key))}
         >
           {(ZOOM_LEVELS.includes(zoom) ? ZOOM_LEVELS : [...ZOOM_LEVELS, zoom])
             .slice()

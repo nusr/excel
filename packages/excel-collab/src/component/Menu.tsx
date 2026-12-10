@@ -22,7 +22,10 @@ import { Text } from './Content';
 import React from 'react';
 import './Menu.css';
 
-export function MenuTrigger(props: MenuTriggerProps) {
+export function MenuTrigger({
+  shouldSkipAnimation,
+  ...props
+}: MenuTriggerProps & { shouldSkipAnimation?: boolean }) {
   let [trigger, menu] = React.Children.toArray(props.children) as [
     React.ReactElement,
     React.ReactElement,
@@ -30,7 +33,7 @@ export function MenuTrigger(props: MenuTriggerProps) {
   return (
     <AriaMenuTrigger {...props}>
       {trigger}
-      <Popover>{menu}</Popover>
+      <Popover shouldSkipAnimation={shouldSkipAnimation}>{menu}</Popover>
     </AriaMenuTrigger>
   );
 }

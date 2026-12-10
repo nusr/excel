@@ -1,29 +1,46 @@
-import React, { memo, Fragment, useMemo, useState } from 'react';
+import React, { memo, Fragment, useContext, useMemo, useState } from 'react';
 import { ConfirmDialog } from '../../component/ConfirmDialog';
-import styles from './index.module.css';
-import { useClickOutside } from '../hooks';
 import { SheetItem, useExcel, useEditorStores } from '../store';
 import i18n from '../../i18n';
 import { Select, SelectItem } from '../../component/Select';
 import { Menu, MenuItem } from '../../component/Menu';
+import { MenuTrigger, Pressable, RootMenuTriggerStateContext } from 'react-aria-components/Menu';
+import { Popover } from '../../component/Popover';
 import { ColorPicker } from '../../component/ColorPicker';
 import { TextField } from '../../component/TextField';
 
 interface Props {
-  position: number;
   sheetList: SheetItem[];
   currentSheetId: string;
-  hideMenu: () => void;
+  children: React.ComponentProps<typeof Pressable>['children'];
+  onMenuOpen: () => void;
   editSheetName: () => void;
 }
 
+function SheetTabColorPicker() {
+  const { controller } = useExcel();
+  const triggerState = useContext(RootMenuTriggerStateContext);
+  if (!triggerState) {
+    throw new Error('SheetTabColorPicker must be rendered inside a MenuTrigger');
+  }
+  return (
+    <ColorPicker
+      onChange={(color) => {
+        controller.updateSheetInfo({ tabColor: color.toString('hex') });
+        triggerState.close();
+      }}
+      label={i18n.t('tab-color')}
+      data-testid="sheet-bar-context-menu-tab-color"
+    />
+  );
+}
+
 export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
-  ({ position, sheetList, currentSheetId, hideMenu, editSheetName }) => {
+  ({ children, sheetList, currentSheetId, onMenuOpen, editSheetName }) => {
     const { controller } = useExcel();
     const visibleSheets = useMemo(() => sheetList.filter((v) => !v.isHide), [sheetList]);
     const currentIndex = visibleSheets.findIndex((v) => v.sheetId === currentSheetId);
     const moveSheet = (offset: -1 | 1) => {
-      hideMenu();
       if (currentIndex < 0) return;
       // Moving right means placing the sheet before the one after its right neighbour.
       const target = visibleSheets[currentIndex + (offset === 1 ? 2 : -1)];
@@ -35,7 +52,6 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
     const [passwordDialog, setPasswordDialog] = useState<'protect' | 'unprotect' | null>(null);
     const [password, setPassword] = useState('');
     const [verifying, setVerifying] = useState(false);
-    const ref = useClickOutside(true, hideMenu);
     const hideSheetList = useMemo(() => {
       return sheetList
         .filter((v) => v.isHide)
@@ -49,122 +65,112 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
       setSheetId(t);
       onOpenChange(true);
     };
-    const handleTabColorChange = (color: unknown) => {
-      controller.updateSheetInfo({ tabColor: String(color) });
-      hideMenu();
-    };
     return (
       <Fragment>
-        <div
-          className={styles['sheet-bar-context-menu']}
-          style={{ left: position }}
-          ref={ref}
-          data-testid="sheet-bar-context-menu"
+        <MenuTrigger
+          trigger="contextMenu"
+          onOpenChange={(open) => {
+            if (open) onMenuOpen();
+          }}
         >
-          <Menu aria-label="Sheet Bar Context Menu">
-            <MenuItem
-              data-testid="sheet-bar-context-menu-insert"
-              onPress={() => {
-                hideMenu();
-                controller.addSheet();
-              }}
-              textValue={i18n.t('insert')}
-            >
-              {i18n.t('insert')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-delete"
-              onPress={() => {
-                hideMenu();
-                controller.deleteSheet();
-              }}
-              textValue={i18n.t('delete')}
-            >
-              {i18n.t('delete')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-rename"
-              onPress={() => {
-                hideMenu();
-                editSheetName();
-              }}
-              textValue={i18n.t('rename')}
-            >
-              {i18n.t('rename')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-duplicate"
-              onPress={() => {
-                hideMenu();
-                controller.duplicateSheet();
-              }}
-              textValue={i18n.t('duplicate')}
-            >
-              {i18n.t('duplicate')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-move-left"
-              isDisabled={currentIndex <= 0}
-              onPress={() => moveSheet(-1)}
-              textValue={i18n.t('move-left')}
-            >
-              {i18n.t('move-left')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-move-right"
-              isDisabled={currentIndex < 0 || currentIndex >= visibleSheets.length - 1}
-              onPress={() => moveSheet(1)}
-              textValue={i18n.t('move-right')}
-            >
-              {i18n.t('move-right')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-protect"
-              onAction={() => {
-                const protectedNow = controller.isSheetProtected();
-                if (protectedNow && !controller.hasProtectionPassword()) {
-                  hideMenu();
-                  controller.protectSheet(false);
-                  return;
-                }
-                setPasswordDialog(protectedNow ? 'unprotect' : 'protect');
-              }}
-              textValue={i18n.t(
-                controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet',
-              )}
-            >
-              {i18n.t(controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-hide"
-              onPress={() => {
-                hideMenu();
-                controller.hideSheet();
-              }}
-              textValue={i18n.t('hide')}
-            >
-              {i18n.t('hide')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-unhide"
-              isDisabled={hideSheetList.length === 0}
-              onPress={handleUnhide}
-              textValue={i18n.t('unhide')}
-            >
-              {i18n.t('unhide')}
-            </MenuItem>
-            <MenuItem
-              data-testid="sheet-bar-context-menu-tab-color"
-              textValue={i18n.t('tab-color')}
-            >
-              <ColorPicker
-                onChange={(color) => handleTabColorChange(color.toString('hex'))}
-                label={i18n.t('tab-color')}
+          <Pressable>{children}</Pressable>
+          <Popover hideArrow shouldSkipAnimation>
+            <Menu aria-label="Sheet Bar Context Menu" data-testid="sheet-bar-context-menu">
+              <MenuItem
+                data-testid="sheet-bar-context-menu-insert"
+                onPress={() => {
+                  controller.addSheet();
+                }}
+                textValue={i18n.t('insert')}
+              >
+                {i18n.t('insert')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-delete"
+                onPress={() => {
+                  controller.deleteSheet();
+                }}
+                textValue={i18n.t('delete')}
+              >
+                {i18n.t('delete')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-rename"
+                onPress={() => {
+                  editSheetName();
+                }}
+                textValue={i18n.t('rename')}
+              >
+                {i18n.t('rename')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-duplicate"
+                onPress={() => {
+                  controller.duplicateSheet();
+                }}
+                textValue={i18n.t('duplicate')}
+              >
+                {i18n.t('duplicate')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-move-left"
+                isDisabled={currentIndex <= 0}
+                onPress={() => moveSheet(-1)}
+                textValue={i18n.t('move-left')}
+              >
+                {i18n.t('move-left')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-move-right"
+                isDisabled={currentIndex < 0 || currentIndex >= visibleSheets.length - 1}
+                onPress={() => moveSheet(1)}
+                textValue={i18n.t('move-right')}
+              >
+                {i18n.t('move-right')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-protect"
+                onAction={() => {
+                  const protectedNow = controller.isSheetProtected();
+                  if (protectedNow && !controller.hasProtectionPassword()) {
+                    controller.protectSheet(false);
+                    return;
+                  }
+                  setPasswordDialog(protectedNow ? 'unprotect' : 'protect');
+                }}
+                textValue={i18n.t(
+                  controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet',
+                )}
+              >
+                {i18n.t(controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-hide"
+                onPress={() => {
+                  controller.hideSheet();
+                }}
+                textValue={i18n.t('hide')}
+              >
+                {i18n.t('hide')}
+              </MenuItem>
+              <MenuItem
+                data-testid="sheet-bar-context-menu-unhide"
+                isDisabled={hideSheetList.length === 0}
+                onPress={handleUnhide}
+                textValue={i18n.t('unhide')}
+              >
+                {i18n.t('unhide')}
+              </MenuItem>
+              <MenuItem
                 data-testid="sheet-bar-context-menu-tab-color"
-              />
-            </MenuItem>
-          </Menu>
-        </div>
+                textValue={i18n.t('tab-color')}
+                shouldCloseOnSelect={false}
+              >
+                <SheetTabColorPicker />
+              </MenuItem>
+            </Menu>
+          </Popover>
+        </MenuTrigger>
         <ConfirmDialog
           title={i18n.t('unhide-sheet')}
           isOpen={isOpen}
@@ -200,7 +206,6 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
             if (!open) {
               setPasswordDialog(null);
               setPassword('');
-              hideMenu();
             }
           }}
           onOk={() => {
@@ -217,7 +222,6 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               if (!ok) return;
               setPassword('');
               setPasswordDialog(null);
-              hideMenu();
             });
             return false;
           }}
@@ -229,7 +233,10 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
             onChange={setPassword}
             isDisabled={verifying}
             autoFocus
-            inputProps={{ 'data-testid': 'sheet-protect-password', type: 'password' }}
+            inputProps={{
+              'data-testid': 'sheet-protect-password',
+              type: 'password',
+            }}
           />
         </ConfirmDialog>
       </Fragment>

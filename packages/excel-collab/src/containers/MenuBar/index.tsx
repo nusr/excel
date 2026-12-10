@@ -35,6 +35,8 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
     const { toast: queue } = useEditorStores();
     const rootRef = useEditorRoot<HTMLDivElement>();
     const [visible, setVisible] = useState(false);
+    const [fileMenuOpen, setFileMenuOpen] = useState(false);
+    const [skipFileMenuAnimation, setSkipFileMenuAnimation] = useState(false);
     const [pageSetupOpen, setPageSetupOpen] = useState(false);
     const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
     const [workbookProtectionOpen, setWorkbookProtectionOpen] = useState(false);
@@ -87,6 +89,8 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
         if (!file) {
           return;
         }
+        setSkipFileMenuAnimation(true);
+        setFileMenuOpen(false);
         const version = ++importVersion.current;
         try {
           const model = await importExcel(file);
@@ -121,7 +125,15 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
       <div className={styles['menubar-container']} data-testid="menubar" ref={rootRef}>
         <div className={styles['menubar-menu']}>
           <File visible={visible} setVisible={setVisible} />
-          <MenuTrigger data-testid="menubar-excel">
+          <MenuTrigger
+            data-testid="menubar-excel"
+            isOpen={fileMenuOpen}
+            onOpenChange={(open) => {
+              if (open) setSkipFileMenuAnimation(false);
+              setFileMenuOpen(open);
+            }}
+            shouldSkipAnimation={skipFileMenuAnimation}
+          >
             <Button data-testid="menubar-excel-trigger" aria-label="Excel Menu Trigger">
               {i18n.t('file')}
             </Button>

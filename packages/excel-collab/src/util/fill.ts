@@ -3,7 +3,18 @@ import { isDateFormat } from '../formula/numberFormat';
 
 export type FillItem = { cell: ModelCellType; sourceIndex: number };
 
-const trailingNumber = /^(.*?)(\d+)$/;
+function trailingNumber(value: string): [string, string] | null {
+  let start = value.length;
+  while (start > 0) {
+    const code = value.charCodeAt(start - 1);
+    if (code < 48 || code > 57) break;
+    start--;
+  }
+  if (start === value.length) return null;
+  const prefix = value.slice(0, start);
+  if (/[\r\n\u2028\u2029]/.test(prefix)) return null;
+  return [prefix, value.slice(start)];
+}
 
 /** Built-in sequences the fill handle recognises (case-insensitive, cyclic). */
 export const FILL_LISTS: string[][] = [
@@ -282,12 +293,10 @@ export function buildFillSeries(
     if (list) return list;
   }
 
-  const parts = values.map((value) =>
-    typeof value === 'string' ? trailingNumber.exec(value) : null,
-  );
-  if (parts.every((part) => part) && new Set(parts.map((part) => part![1])).size === 1) {
-    const prefix = parts[0]![1];
-    const digits = parts.map((part) => part![2]);
+  const parts = values.map((value) => (typeof value === 'string' ? trailingNumber(value) : null));
+  if (parts.every((part) => part !== null) && new Set(parts.map((part) => part[0])).size === 1) {
+    const prefix = parts[0][0];
+    const digits = parts.map((part) => part[1]);
     const numbers = digits.map(Number);
     const step = n >= 2 ? numericStep(numbers) : backward ? -1 : 1;
     const width = digits[n - 1].startsWith('0') ? digits[n - 1].length : 0;

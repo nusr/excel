@@ -174,6 +174,64 @@ describe('clipboard snapshot validation', () => {
     ).toBeUndefined();
   });
 
+  test('keeps valid fields while limiting and sanitizing untrusted entries', () => {
+    const snapshot = parseClipboardSnapshot({
+      rowCount: 1,
+      colCount: 1,
+      meta: [
+        {
+          row: 0,
+          col: 0,
+          hyperlink: 'x'.repeat(32768),
+          comment: [{ id: 'id', author: 'author', text: 'text', time: 1, mentions: ['ok', 42] }],
+          validation: { type: 'decimal', operator: 'between', value1: '1', extra: 'ignored' },
+        },
+        ...Array.from({ length: 10000 }, () => ({ row: 1, col: 0, comment: 'outside' })),
+        { row: 0, col: 0, comment: 'past limit' },
+      ],
+      rules: [],
+    });
+    expect(snapshot?.meta).toEqual([
+      {
+        row: 0,
+        col: 0,
+        comment: [{ id: 'id', author: 'author', text: 'text', time: 1, mentions: ['ok'] }],
+        validation: { type: 'decimal', operator: 'between', value1: '1' },
+      },
+    ]);
+  });
+
+  test('validates comment arrays and clips valid rule ranges independently', () => {
+    const snapshot = parseClipboardSnapshot({
+      rowCount: 2,
+      colCount: 2,
+      meta: [
+        {
+          row: 0,
+          col: 0,
+          comment: [
+            { id: 'one', author: 'a', text: 'ok', time: 1, resolved: true, mentions: ['a', 1] },
+          ],
+        },
+        { row: 0, col: 1, comment: [{ id: 'bad', author: 'a', text: 'x', time: Infinity }] },
+      ],
+      rules: [
+        { type: 'dataBar', color: '#fff', range: { row: 1, col: 1, rowCount: 5, colCount: 3 } },
+        { type: 'dataBar', color: '#fff', range: { row: 0, col: 0, rowCount: 0, colCount: 1 } },
+      ],
+    });
+    expect(snapshot?.meta).toEqual([
+      {
+        row: 0,
+        col: 0,
+        comment: [{ id: 'one', author: 'a', text: 'ok', time: 1, resolved: true, mentions: ['a'] }],
+      },
+    ]);
+    expect(snapshot?.rules).toEqual([
+      { type: 'dataBar', color: '#fff', range: { row: 1, col: 1, rowCount: 1, colCount: 1 } },
+    ]);
+  });
+
   test('transposing swaps offsets and rule sizes', () => {
     const placed = placeClipboardSnapshot(
       {

@@ -177,8 +177,8 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
         <Select
           label={i18n.t('conditional-rule-type')}
           data-testid="conditional-format-kind"
-          selectedKey={kind}
-          onSelectionChange={(key) => setKind(key as Kind)}
+          value={kind}
+          onChange={(key) => setKind(key as Kind)}
         >
           {KINDS.map((item) => (
             <SelectItem key={item} id={item} aria-label={i18n.t(`conditional-${item}`)}>
@@ -192,8 +192,8 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
               <Select
                 label={i18n.t('filter-operator')}
                 data-testid="conditional-format-operator"
-                selectedKey={operator}
-                onSelectionChange={(key) => setOperator(key as ValidationOperator)}
+                value={operator}
+                onChange={(key) => setOperator(key as ValidationOperator)}
               >
                 {VALIDATION_OPERATORS.map((item) => (
                   <SelectItem key={item} id={item} aria-label={i18n.t(operatorKey(item))}>
@@ -311,8 +311,8 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
             <Select
               label={i18n.t('conditional-icon-set')}
               data-testid="conditional-format-icon-set"
-              selectedKey={iconSet}
-              onSelectionChange={(key) =>
+              value={iconSet}
+              onChange={(key) =>
                 setIconSet(key as Extract<ConditionalFormatRule, { type: 'iconSet' }>['iconSet'])
               }
             >

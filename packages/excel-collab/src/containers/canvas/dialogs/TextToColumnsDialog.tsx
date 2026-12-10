@@ -48,8 +48,8 @@ export function TextToColumnsDialog({ range, onClose }: { range: IRange; onClose
         <Select
           label={i18n.t('text-to-columns')}
           data-testid="text-to-columns-type"
-          selectedKey={type}
-          onSelectionChange={(key) => setType(key as SplitType)}
+          value={type}
+          onChange={(key) => setType(key as SplitType)}
         >
           <SelectItem id="delimited" aria-label={i18n.t('text-to-columns-delimited')}>
             {i18n.t('text-to-columns-delimited')}

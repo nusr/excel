@@ -28,6 +28,7 @@ import {
   parseProtectionPassword,
 } from './sheetXml';
 import { v4 } from 'uuid';
+import Papa from 'papaparse';
 
 type ExcelInput = File | Blob | ArrayBuffer | Uint8Array | ArrayLike<number>;
 
@@ -616,7 +617,7 @@ export function convertWorkbookToModel(
   return result;
 }
 
-function parseCsv(text: string): string[][] {
+function parseLegacyCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -645,6 +646,58 @@ function parseCsv(text: string): string[][] {
     rows.push(row);
   }
   return rows;
+}
+
+function parseCsv(text: string): string[][] {
+  text = text.replace(/^\uFEFF/, '');
+  let quoted = false;
+  let fieldStarted = false;
+  let closedQuote = false;
+  let newline: '\r\n' | '\r' | '\n' | undefined;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quoted) {
+      if (char === '"') {
+        if (text[index + 1] === '"') index++;
+        else {
+          quoted = false;
+          closedQuote = true;
+        }
+      }
+    } else if (char === '"') {
+      if (fieldStarted || closedQuote) return parseLegacyCsv(text);
+      quoted = true;
+      fieldStarted = true;
+    } else if (char === ',' || char === '\r' || char === '\n') {
+      fieldStarted = false;
+      closedQuote = false;
+      if (char !== ',') {
+        const separator = char === '\r' && text[index + 1] === '\n' ? '\r\n' : char;
+        if (separator === '\r\n') index++;
+        if (newline && newline !== separator) return parseLegacyCsv(text);
+        newline = separator;
+      }
+    } else {
+      if (closedQuote) return parseLegacyCsv(text);
+      fieldStarted = true;
+    }
+  }
+  const parsed = Papa.parse<string[]>(text, {
+    delimiter: ',',
+    ...(newline ? { newline } : {}),
+  });
+  if (parsed.errors.length) {
+    if (parsed.errors.some((error) => error.code === 'MissingQuotes')) {
+      throw new Error('Unclosed quoted CSV field');
+    }
+    throw new Error(`Invalid CSV: ${parsed.errors[0].message}`);
+  }
+  // The legacy importer does not append an empty record after a final separator
+  // or an otherwise empty quoted final record.
+  if (/[\r\n]$/.test(text) || (/(?:^|[\r\n])""$/.test(text) && parsed.data.at(-1)?.length === 1)) {
+    parsed.data.pop();
+  }
+  return parsed.data;
 }
 
 function importCsv(text: string): ModelJSON {

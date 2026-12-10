@@ -1,5 +1,4 @@
-import { PNG } from 'pngjs';
-import { expect, MAIN_CANVAS, test } from './util';
+import { expect, MAIN_CANVAS, test, decodeImageData } from './util';
 
 test('workbook themes update themed cell styles', async ({ page }) => {
   await page.getByTestId('sheet-bar-add-sheet').click();
@@ -14,7 +13,9 @@ test('workbook themes update themed cell styles', async ({ page }) => {
   await expect(page.getByTestId('toolbar-bold')).toHaveAttribute('aria-pressed', 'true');
 
   const cellColor = async () => {
-    const image = PNG.sync.read(await page.getByTestId(MAIN_CANVAS).screenshot({ scale: 'css' }));
+    const image = await decodeImageData(
+      await page.getByTestId(MAIN_CANVAS).screenshot({ scale: 'css' }),
+    );
     const offset = (56 * image.width + 120) * 4;
     return Array.from(image.data.subarray(offset, offset + 3));
   };

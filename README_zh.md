@@ -67,11 +67,11 @@ git clone https://github.com/nusr/excel.git
 cd excel
 
 yarn install
-npm run build # 构建 packages/excel-collab/lib，示例后端依赖该产物
-npm run start
+yarn start
 ```
 
-根目录的 `start` 脚本会同时启动示例前端和后端。
+根目录的 `start` 脚本先构建各包，再同时启动示例前端和后端。配置和协作持久化说明见
+[后端 README](./packages/demo/backend/README.md)。
 
 ## 概述
 
@@ -86,6 +86,8 @@ Excel-collab 是一个基于 Web 的电子表格应用程序，支持实时协�
 - **高性能**：使用 OffScreenCanvas 渲染和 Web Worker 公式计算
 - **文件兼容性**：支持导入/导出 XLSX、XLSM、XLAM、XLTM、XLTX 和 CSV
 
+支持带宏扩展名的工作簿格式，但不会执行 VBA 宏，也不会在导出时保留宏。
+
 ## 架构设计
 
 应用程序采用模块化架构，关注点分离清晰：
@@ -97,7 +99,7 @@ excel/
 │   │   ├── canvas/          # Canvas 渲染引擎
 │   │   │   ├── MainCanvas.ts      # 主画布控制器
 │   │   │   ├── offScreenWorker.ts # 离屏画布工作线程
-│   │   │   └── worker.ts          # Web Worker 处理复杂计算
+│   │   │   └── worker.ts          # 渲染与公式计算的 Worker 方法
 │   │   ├── component/       # 可复用 UI 组件
 │   │   ├── containers/      # 编辑器 UI 与应用组合
 │   │   │   ├── Excel/             # 导入/导出与编辑器集成
@@ -116,7 +118,8 @@ excel/
 │   │   ├── types/           # TypeScript 类型定义
 │   │   ├── util/            # 工具函数
 │   │   ├── theme/           # 主题和颜色模式
-│   │   └── i18n/            # 国际化
+│   │   ├── i18n/            # 国际化
+│   │   └── worker.ts        # Comlink Worker 入口
 ```
 
 ### 核心组件
@@ -161,8 +164,9 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - 调用 Excel 函数并正确处理参数
 - 管理循环依赖检测
 
-公式功能包括定义名称、跨工作表引用、结构化表引用、矩形数组常量以及错误传播。目前
-不支持动态数组溢出和部分高级 Excel 引用类型。完整语法与限制请参阅
+公式功能包括定义名称、跨工作表引用、结构化表引用、矩形数组常量、基础动态数组溢出
+以及错误传播。目前不支持 `FILTER`、`SEQUENCE` 等动态数组函数和部分高级 Excel 引用类型。
+完整语法与限制请参阅
 [公式兼容性说明](./packages/excel-collab/README.md#formula-compatibility)。
 
 #### 状态管理
@@ -203,6 +207,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 
 - [x] FormulaJS 支持的函数
 - [x] 矩形数组常量
+- [x] 数组常量与逐元素表达式的基础动态数组溢出
 - [x] 跨工作表引用
 - [x] 定义名称
 - [x] 结构化表引用（支持表格列、当前行、标题、数据、总计和整个表格引用）
@@ -327,6 +332,7 @@ import 'excel-collab/style.css';
 ### 控制器 API
 
 访问控制器进行编程操作：
+`useExcel` 必须在 `StateContext.Provider` 内部的组件中调用。
 
 ```tsx
 import { useExcel } from 'excel-collab';
@@ -403,10 +409,12 @@ const controller = initController({
 });
 controller.addFirstSheet();
 
-<StateContext value={{ controller }}>
+<StateContext.Provider value={{ controller }}>
   <ExcelEditor />
-</StateContext>;
+</StateContext.Provider>;
 ```
+
+自行管理这些对象时，应在不再需要时销毁 controller、Worker 和 Doc。
 
 ## 致谢
 

@@ -172,8 +172,8 @@ export const FindReplacePanel = memo(() => {
       <Select
         label={i18n.t('search-mode')}
         data-testid="find-mode"
-        selectedKey={searchMode}
-        onSelectionChange={(key) => setSearchMode(key as NonNullable<FindOptions['mode']>)}
+        value={searchMode}
+        onChange={(key) => setSearchMode(key as NonNullable<FindOptions['mode']>)}
       >
         {(['plain', 'wildcard', 'regex'] as const).map((item) => (
           <SelectItem key={item} id={item} aria-label={i18n.t(`search-mode-${item}`)}>
