@@ -6,7 +6,7 @@ test('context menu supports keyboard opening and Escape dismissal', async ({
 }) => {
   const canvas = page.getByTestId(MAIN_CANVAS);
   await canvas.focus();
-  await page.keyboard.press(browserName === 'webkit' ? 'Control+Enter' : 'ContextMenu');
+  await page.keyboard.press(browserName === 'webkit' ? 'Shift+F10' : 'ContextMenu');
   const contextMenu = page.getByTestId('context-menu');
   await expect(contextMenu).toBeVisible();
   await expect(contextMenu).toBeFocused();

@@ -52,6 +52,9 @@ export default defineConfig((env) => {
       alias,
       dedupe: ['yjs'],
     },
+    // The dependency scanner does not follow `?worker` imports, so worker-only deps would be
+    // optimized on first use and trigger a full page reload.
+    optimizeDeps: isLocalMode ? { entries: ['index.html', join(dirPath, 'worker.ts')] } : undefined,
     server: {
       port: 3000,
       open: false,

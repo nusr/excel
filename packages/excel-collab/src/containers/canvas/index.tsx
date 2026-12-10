@@ -119,6 +119,22 @@ export const CanvasContainer = memo(() => {
     },
     [controller, handlerList],
   );
+  // Some engines (e.g. WebKit on Linux) do not fire `contextmenu` for Shift+F10.
+  const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLCanvasElement>) => {
+    if (event.key !== 'F10' || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: rect.left + rect.width / 2,
+        clientY: rect.top + rect.height / 2,
+      }),
+    );
+  }, []);
   return (
     <Fragment>
       <MyToastRegion queue={toast} />
@@ -133,6 +149,7 @@ export const CanvasContainer = memo(() => {
               onPointerDown={handlePointerDown}
               onPointerUp={handlePointerUp}
               onPointerLeave={() => setTooltip(null)}
+              onKeyDown={handleKeyDown}
               ref={ref}
               data-testid="canvas-main"
             />
