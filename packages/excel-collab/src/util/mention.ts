@@ -91,8 +91,12 @@ export function resolveUserName(provided: string | undefined, fallbackPrefix: st
   const store = storage();
   const saved = store?.getItem(USER_NAME_KEY);
   if (saved) return saved;
-  const random = crypto.getRandomValues(new Uint32Array(1))[0];
-  const generated = `${fallbackPrefix} ${1000 + Math.floor((random / 2 ** 32) * 9000)}`;
+  const values = new Uint16Array(1);
+  let random: number;
+  do {
+    random = crypto.getRandomValues(values)[0];
+  } while (random >= 63000); // 63000 is the largest multiple of 9000 below 2^16.
+  const generated = `${fallbackPrefix} ${1000 + (random % 9000)}`;
   store?.setItem(USER_NAME_KEY, generated);
   return generated;
 }

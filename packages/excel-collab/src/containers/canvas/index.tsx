@@ -20,7 +20,10 @@ function getEventData(
   event: React.PointerEvent<HTMLCanvasElement>,
   controller: IController,
 ): EventData {
-  const rect = controller.getCanvasSize();
+  // The cached canvas size is only refreshed on render, so page scrolls or layout shifts would
+  // leave its offsets stale; prefer the live container position when it has been laid out.
+  const live = event.currentTarget?.parentElement?.getBoundingClientRect();
+  const rect = live && (live.width > 0 || live.height > 0) ? live : controller.getCanvasSize();
   const { clientX = 0, clientY = 0 } = event;
   const x = clientX - rect.left;
   const y = clientY - rect.top;

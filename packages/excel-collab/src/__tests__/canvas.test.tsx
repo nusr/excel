@@ -133,6 +133,18 @@ describe('Canvas.test.ts', () => {
       });
       expect(screen.getByTestId('formula-bar-name-input')).toHaveValue('A6');
     });
+    test('hit-tests against the live canvas position after the page moves', () => {
+      const canvas = screen.getByTestId('canvas-main');
+      const rect = new DOMRect(0, 44, 1320, 520);
+      vi.spyOn(canvas.parentElement!, 'getBoundingClientRect').mockReturnValue(rect);
+      fireEvent.pointerDown(canvas, {
+        timeStamp: 100,
+        clientX: 17,
+        clientY: 214,
+        buttons: 1,
+      });
+      expect(screen.getByTestId('formula-bar-name-input')).toHaveValue('A6');
+    });
     test('select row move', () => {
       fireEvent.pointerDown(screen.getByTestId('canvas-main'), {
         timeStamp: 100,

@@ -168,14 +168,39 @@ describe('offline mentions', () => {
 
   test('a generated user name is remembered; a provided one wins', () => {
     localStorage.removeItem('excel-collab-user-name');
-    const random = vi.spyOn(crypto, 'getRandomValues');
+    const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation((values) => {
+      if (!(values instanceof Uint16Array)) throw new Error('Expected Uint16Array');
+      values[0] = 0;
+      return values;
+    });
     try {
       const first = resolveUserName(undefined, 'User');
-      expect(first).toMatch(/^User [1-9]\d{3}$/);
+      expect(first).toBe('User 1000');
       expect(random).toHaveBeenCalledOnce();
       expect(resolveUserName(undefined, 'User')).toBe(first);
       expect(resolveUserName(' Alice ', 'User')).toBe('Alice');
       expect(random).toHaveBeenCalledOnce();
+    } finally {
+      random.mockRestore();
+      localStorage.removeItem('excel-collab-user-name');
+    }
+  });
+
+  test('rejects biased random values and accepts the upper boundary', () => {
+    localStorage.removeItem('excel-collab-user-name');
+    const samples = [63000, 65535, 62999];
+    const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation((values) => {
+      if (!(values instanceof Uint16Array)) throw new Error('Expected Uint16Array');
+      const sample = samples.shift();
+      if (sample === undefined) throw new Error('Unexpected random request');
+      values[0] = sample;
+      return values;
+    });
+    try {
+      expect(resolveUserName(undefined, 'User')).toBe('User 9999');
+      expect(random).toHaveBeenCalledTimes(3);
+      expect(resolveUserName(undefined, 'User')).toBe('User 9999');
+      expect(random).toHaveBeenCalledTimes(3);
     } finally {
       random.mockRestore();
       localStorage.removeItem('excel-collab-user-name');
