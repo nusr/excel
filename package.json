@@ -73,5 +73,8 @@
       "oxfmt"
     ]
   },
+  "resolutions": {
+    "tar": "8.1.7"
+  },
   "packageManager": "yarn@1.22.22"
 }
