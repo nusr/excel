@@ -121,7 +121,7 @@ jobs:
 
   deploy:
     needs: [CI, e2e]
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.CI.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
