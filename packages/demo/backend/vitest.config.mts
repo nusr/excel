@@ -13,6 +13,5 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['clover', 'json', 'lcov', 'text', 'html'],
     },
-    isolate: false,
   },
 });
