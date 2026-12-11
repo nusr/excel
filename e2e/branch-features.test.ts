@@ -3,7 +3,9 @@ import type { Page } from '@playwright/test';
 import { MAIN_CANVAS, test, expect } from './util';
 
 // CI WebKit uses CPU canvas rendering, so these multi-export workflows can exceed 30s there.
-test.slow(({ browserName }) => browserName === 'webkit', 'Slow CPU-rendered WebKit on CI');
+test.beforeEach(({ browserName }) => {
+  test.slow(browserName === 'webkit', 'Slow CPU-rendered WebKit on CI');
+});
 
 type ExportedModel = {
   workbook: Record<string, { sheetId: string; sort: number }>;
