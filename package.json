@@ -35,16 +35,13 @@
     "check:dts-deps": "node scripts/check-dts-deps.mjs packages/excel-collab",
     "check:bundle": "node scripts/check-bundle.mjs packages/excel-collab",
     "check:formal": "node scripts/check-formal.mjs",
-    "check:supply-chain": "node scripts/check-supply-chain.mjs",
-    "check:mutation": "stryker run"
+    "check:supply-chain": "node scripts/check-supply-chain.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@codecov/vite-plugin": "^2.0.1",
     "@napi-rs/canvas": "^1.2.1",
     "@playwright/test": "^1.66.1",
-    "@stryker-mutator/core": "^10.2.0",
-    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

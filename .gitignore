@@ -37,6 +37,3 @@ tsconfig.tsbuildinfo
 tsconfig.*.tsbuildinfo
 .nx/
 .vitest
-.stryker-tmp/
-stryker-*.js
-reports/

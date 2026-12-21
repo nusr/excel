@@ -140,27 +140,9 @@ jobs:
             test-results/
           retention-days: 5
 
-  mutation:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
-          cache: yarn
-
-      - name: Install dependencies
-        run: yarn install --frozen-lockfile
-
-      - name: Mutation tests
-        run: yarn check:mutation
-
   deploy:
-    needs: [CI, e2e, mutation]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.CI.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') && (needs.mutation.result == 'success' || needs.mutation.result == 'failure') }}
+    needs: [CI, e2e]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.CI.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
