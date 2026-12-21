@@ -15,6 +15,7 @@ type ExportedModel = {
     { name: string; range: { rowCount: number; colCount: number }; columns: { name: string }[] }
   >;
   customHeight: Record<string, { outlineGroups?: unknown[]; isHide?: boolean }>;
+  workbookProtection?: Record<string, unknown>;
 };
 
 async function selectRange(page: Page, reference: string) {
@@ -171,6 +172,32 @@ test('workbook protection blocks sheet creation until the correct password is en
   await expect(page.getByTestId('workbook-protect-password')).toBeHidden();
   await page.getByTestId('sheet-bar-add-sheet').click();
   await expect.poll(sheetCount).toBe(before + 1);
+});
+
+test('workbook window protection blocks freezing panes until unprotected', async ({ page }) => {
+  await page.getByTestId('menubar-excel-trigger').click();
+  await page.getByTestId('menubar-workbook-protection').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Structure', { exact: true }).click();
+  await dialog.getByText('Windows', { exact: true }).click();
+  await page.getByTestId('dialog-confirm-button').click();
+
+  // Freeze at a cell that produces non-zero freeze row/col (A1 would cancel freezing).
+  await openContextMenu(page, 200, 110);
+  await page.getByTestId('context-menu-freeze').click();
+  await openContextMenu(page, 200, 110);
+  await expect(page.getByTestId('context-menu-freeze')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('menubar-excel-trigger').click();
+  await page.getByTestId('menubar-workbook-protection').click();
+  await page.getByTestId('dialog-confirm-button').click();
+  await expect.poll(async () => (await exportModel(page)).workbookProtection).toBeUndefined();
+
+  await openContextMenu(page, 200, 110);
+  await page.getByTestId('context-menu-freeze').click();
+  await openContextMenu(page, 200, 110);
+  await expect(page.getByTestId('context-menu-unfreeze')).toBeVisible();
 });
 
 test('page setup validates ranges and retains settings when reopened', async ({ page }) => {

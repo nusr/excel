@@ -24,6 +24,11 @@ export type ChartDisplayOptions = {
   showLegend?: boolean;
   legendPosition?: 'top' | 'bottom' | 'left' | 'right';
   showDataLabels?: boolean;
+  /** One `#RRGGBB` color per series; an empty string keeps the default palette color. */
+  seriesColors?: string[];
+  yAxisMin?: number;
+  yAxisMax?: number;
+  yAxisMajorUnit?: number;
 };
 
 export type SparklineType = 'line' | 'column' | 'winLoss';

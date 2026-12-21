@@ -17,6 +17,7 @@ interface ButtonProps extends Omit<RACButtonProps, 'aria-label'> {
    */
   variant?: 'primary' | 'secondary' | 'quiet';
   'aria-label': string;
+  splitButton?: 'main' | 'options';
 }
 
 export function Button(props: ButtonProps) {
@@ -28,6 +29,7 @@ export function Button(props: ButtonProps) {
           clsx('react-aria-Button button-base', className),
         )}
         data-variant={props.variant || 'secondary'}
+        data-split-button={props.splitButton}
       >
         {composeRenderProps(props.children, (children, { isPending }) => (
           <>

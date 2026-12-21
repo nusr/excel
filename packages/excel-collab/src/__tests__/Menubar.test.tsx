@@ -36,6 +36,22 @@ describe('Menubar.test.ts', () => {
       expect(after2).toEqual(before);
     });
   });
+  describe('toolbar layout', () => {
+    test('orders the file menu and ribbon tabs before the quick access controls', () => {
+      const menubar = screen.getByTestId('menubar');
+      const ids = Array.from(menubar.querySelectorAll<HTMLElement>('[data-testid]')).map(
+        (element) => element.dataset.testid,
+      );
+      const fileMenu = ids.indexOf('menubar-excel-trigger');
+      const homeTab = ids.indexOf('menubar-tab-home');
+      const viewTab = ids.indexOf('menubar-tab-view');
+      const undo = ids.indexOf('menubar-undo');
+
+      expect(fileMenu).toBeGreaterThanOrEqual(0);
+      expect(fileMenu).toBeLessThan(homeTab);
+      expect(viewTab).toBeLessThan(undo);
+    });
+  });
   describe('i18n', () => {
     test('default', () => {
       expect(

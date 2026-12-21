@@ -228,22 +228,34 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   getCurrentSheetId(): string {
     return this.workbookManager.getCurrentSheetId();
   }
-  fromJSON = (json: ModelJSON): void =>
-    this.doc.transact(() => {
-      this.workbookManager.fromJSON(json);
-      this.rangeMapManager.fromJSON(json);
-      this.drawingsManager.fromJSON(json);
-      this.definedNameManager.fromJSON(json);
-      this.worksheetManager.fromJSON(json);
-      this.mergeCellManager.fromJSON(json);
-      this.rowManager.fromJSON(json);
-      this.colManager.fromJSON(json);
-      this.filterManager.fromJSON(json);
-      this.tableManager.fromJSON(json);
-      this.cellStylesManager.fromJSON(json);
-      this.conditionalFormatManager.fromJSON(json);
-      this.scrollManager.fromJSON(json);
-    }, SYNC_FLAG.SKIP_UNDO_REDO);
+  fromJSON = (json: ModelJSON): void => {
+    if (!json || typeof json !== 'object' || Array.isArray(json)) {
+      throw new Error('Invalid ModelJSON: must be a non-null object');
+    }
+    try {
+      this.doc.transact(() => {
+        this.workbookManager.fromJSON(json);
+        this.rangeMapManager.fromJSON(json);
+        this.drawingsManager.fromJSON(json);
+        this.definedNameManager.fromJSON(json);
+        this.worksheetManager.fromJSON(json);
+        this.mergeCellManager.fromJSON(json);
+        this.rowManager.fromJSON(json);
+        this.colManager.fromJSON(json);
+        this.filterManager.fromJSON(json);
+        this.tableManager.fromJSON(json);
+        this.cellStylesManager.fromJSON(json);
+        this.conditionalFormatManager.fromJSON(json);
+        this.scrollManager.fromJSON(json);
+      }, SYNC_FLAG.SKIP_UNDO_REDO);
+    } catch (error) {
+      // 把内部 crash（TypeError/RangeError）包装成普通 Error，让调用者知道 JSON 有问题
+      if (error instanceof TypeError || error instanceof RangeError) {
+        throw new Error(`Invalid ModelJSON structure: ${error.message}`);
+      }
+      throw error;
+    }
+  };
   toJSON = (): ModelJSON => {
     return {
       ...this.getRoot().toJSON(),

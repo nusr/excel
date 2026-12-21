@@ -101,7 +101,9 @@ function countRows(count: number) {
 export const MultipleLineEditor: React.FunctionComponent<MultipleLineEditorProps> = memo(
   ({ initValue, style, testId, isMergeCell, className }) => {
     const { controller } = useExcel();
-    const [formulaSheetId] = useState(() => controller.getCurrentSheetId());
+    const currentSheetId = useCoreStore((state) => state.currentSheetId);
+    const sheets = useCoreStore((state) => state.sheetList);
+    const [formulaSheetId] = useState(currentSheetId);
     const setEditorStatus = useCoreStore((state) => state.setEditorStatus);
     const ref = useRef<HTMLTextAreaElement>(null);
     const [rowCount, setRowCount] = useState(minRows);
@@ -135,7 +137,6 @@ export const MultipleLineEditor: React.FunctionComponent<MultipleLineEditorProps
       const bounds = formulaText.startsWith('=')
         ? activeFormulaArgument(formulaText, caret)
         : undefined;
-      const sheets = controller.getSheetList();
       const references = formulaText.startsWith('=')
         ? getFormulaReferenceTokens(formulaText).flatMap((token) => {
             const text = formulaText.slice(token.start, token.end);
@@ -157,7 +158,7 @@ export const MultipleLineEditor: React.FunctionComponent<MultipleLineEditorProps
         : [];
       store.getState().setFormulaReferences(references);
       return () => store.getState().setFormulaReferences([]);
-    }, [controller, formulaSheetId, formulaText, caret]);
+    }, [controller, formulaSheetId, formulaText, caret, sheets]);
     const referenceTokens = formulaText.startsWith('=')
       ? getFormulaReferenceTokens(formulaText)
       : [];

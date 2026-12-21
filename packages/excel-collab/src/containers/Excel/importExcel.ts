@@ -700,7 +700,7 @@ function parseCsv(text: string): string[][] {
   return parsed.data;
 }
 
-function importCsv(text: string): ModelJSON {
+export function importCsv(text: string): ModelJSON {
   const result = emptyModel();
   const rows = parseCsv(text);
   result.currentSheetId = '1';

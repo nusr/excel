@@ -1,5 +1,11 @@
 import { screen, fireEvent, waitFor } from '@testing-library/react';
-import { type, extractDataFromTransform, renderComponent, chooseSelectOption } from './util';
+import {
+  type,
+  extractDataFromTransform,
+  renderComponent,
+  chooseSelectOption,
+  activateRibbonTab,
+} from './util';
 import './global.mock';
 import { IController } from '../types';
 import { CHART_TYPE_LIST } from '../util';
@@ -11,6 +17,7 @@ describe('FloatElement.test.ts', () => {
   beforeEach(async () => {
     const r = await renderComponent();
     controller = r.controller;
+    activateRibbonTab(controller, 'insert');
   });
   describe('float element', () => {
     test('add chart', async () => {
@@ -382,6 +389,37 @@ describe('FloatElement.test.ts', () => {
         expect(chart?.options.plugins?.legend?.display).toBe(true);
         expect(chart?.options.plugins?.legend?.position).toBe('right');
       });
+    });
+    test('renders custom series colors and y-axis bounds', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-chart'));
+      const uuid = controller.getDrawingList()[0].uuid;
+      controller.updateDrawing(uuid, {
+        chartOptions: { seriesColors: ['#123456'], yAxisMin: 1, yAxisMax: 9, yAxisMajorUnit: 2 },
+      });
+
+      const canvas = await screen.findByTestId<HTMLCanvasElement>('float-element-chart');
+      await waitFor(() => {
+        const chart = ChartJS.getChart(canvas);
+        expect(chart?.data.datasets[0].backgroundColor).toBe('#123456');
+        expect(chart?.options.scales?.y?.min).toBe(1);
+        expect(chart?.options.scales?.y?.max).toBe(9);
+      });
+    });
+    test('chart settings expose series color and y-axis controls', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-chart'));
+      fireEvent.contextMenu(await screen.findByTestId('float-element'), {
+        clientY: 20,
+        clientX: 20,
+      });
+      fireEvent.click(screen.getByTestId('float-element-context-menu-chart-settings'));
+
+      expect(screen.getByText('Series colors')).toBeTruthy();
+      for (const label of ['Y-axis minimum', 'Y-axis maximum', 'Y-axis major unit']) {
+        const inputs = screen.getAllByLabelText(label).filter((item) => item.tagName === 'INPUT');
+        expect(inputs).toHaveLength(1);
+      }
     });
     test('cancel dialog', async () => {
       type('1');

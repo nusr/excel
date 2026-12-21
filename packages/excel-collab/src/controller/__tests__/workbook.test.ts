@@ -223,4 +223,58 @@ describe('workbook.test.ts', () => {
       }
     });
   });
+
+  describe('workbook window protection', () => {
+    test('locks windows only and blocks freeze and split changes', () => {
+      const sheetId = controller.getCurrentSheetId();
+      expect(controller.protectWorkbook(true, 'secret', { lockWindows: true })).toBe(true);
+      expect(controller.isWorkbookWindowsProtected()).toBe(true);
+      expect(controller.isWorkbookStructureProtected()).toBe(false);
+      expect(controller.hasWorkbookProtectionPassword()).toBe(true);
+
+      controller.setFreeze(2, 2, sheetId);
+      controller.setSplit(3, 3, sheetId);
+      expect(controller.getSheetInfo(sheetId)?.freezeRow ?? 0).toBe(0);
+      expect(controller.getSheetInfo(sheetId)?.freezeCol ?? 0).toBe(0);
+      expect(controller.getSheetInfo(sheetId)?.splitRow ?? 0).toBe(0);
+      expect(controller.getSheetInfo(sheetId)?.splitCol ?? 0).toBe(0);
+    });
+
+    test('allows freeze and split while only the structure is locked', () => {
+      const sheetId = controller.getCurrentSheetId();
+      expect(controller.protectWorkbook(true, 'secret')).toBe(true);
+      controller.setFreeze(2, 2, sheetId);
+      expect(controller.getSheetInfo(sheetId)?.freezeRow).toBe(2);
+    });
+
+    test('keeps an existing hash when adding the window lock later', () => {
+      expect(controller.protectWorkbook(true, 'secret')).toBe(true);
+      expect(
+        controller.protectWorkbook(true, undefined, { lockStructure: false, lockWindows: true }),
+      ).toBe(true);
+      expect(controller.isWorkbookStructureProtected()).toBe(true);
+      expect(controller.isWorkbookWindowsProtected()).toBe(true);
+      expect(controller.protectWorkbook(false, 'wrong')).toBe(false);
+      expect(controller.isWorkbookWindowsProtected()).toBe(true);
+    });
+
+    test('rejects an empty options object', () => {
+      expect(controller.protectWorkbook(true, 'secret', {})).toBe(false);
+      expect(controller.isWorkbookWindowsProtected()).toBe(false);
+    });
+
+    test('unprotect clears both locks with one password', async () => {
+      const sheetId = controller.getCurrentSheetId();
+      expect(controller.protectWorkbook(true, 'secret', { lockWindows: true })).toBe(true);
+      expect(await controller.unprotectWorkbook('wrong')).toBe(false);
+      expect(controller.isWorkbookWindowsProtected()).toBe(true);
+      expect(await controller.unprotectWorkbook('secret')).toBe(true);
+      expect(controller.isWorkbookStructureProtected()).toBe(false);
+      expect(controller.isWorkbookWindowsProtected()).toBe(false);
+      expect(controller.hasWorkbookProtectionPassword()).toBe(false);
+
+      controller.setFreeze(2, 2, sheetId);
+      expect(controller.getSheetInfo(sheetId)?.freezeRow).toBe(2);
+    });
+  });
 });

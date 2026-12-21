@@ -248,23 +248,23 @@ describe('shortcut.test.tsx', () => {
   describe('undo', () => {
     test('ok', async () => {
       await type('test');
-      expect(screen.getByTestId('toolbar-undo')).not.toBeDisabled();
+      expect(screen.getByTestId('menubar-undo')).not.toBeDisabled();
 
       fireEvent.keyDown(document.body, { key: 'z', [commandKey]: true });
-      expect(screen.getByTestId('toolbar-undo')).toBeDisabled();
+      expect(screen.getByTestId('menubar-undo')).toBeDisabled();
     });
   });
 
   describe('redo', () => {
     test('ok', () => {
       fireEvent.click(screen.getByTestId('toolbar-bold'));
-      expect(screen.getByTestId('toolbar-redo')).toBeDisabled();
+      expect(screen.getByTestId('menubar-redo')).toBeDisabled();
 
       fireEvent.keyDown(document.body, { key: 'z', [commandKey]: true });
-      expect(screen.getByTestId('toolbar-redo')).not.toBeDisabled();
+      expect(screen.getByTestId('menubar-redo')).not.toBeDisabled();
       fireEvent.keyDown(document.body, { key: 'y', [commandKey]: true });
-      expect(screen.getByTestId('toolbar-redo')).toBeDisabled();
-      expect(screen.getByTestId('toolbar-undo')).not.toBeDisabled();
+      expect(screen.getByTestId('menubar-redo')).toBeDisabled();
+      expect(screen.getByTestId('menubar-undo')).not.toBeDisabled();
     });
   });
 });

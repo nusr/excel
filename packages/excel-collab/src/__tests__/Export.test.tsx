@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { type, renderComponent } from './util';
+import { type, renderComponent, activateRibbonTab } from './util';
 import './global.mock';
 
 const { mockSaveAs } = vi.hoisted(() => ({ mockSaveAs: vi.fn() }));
@@ -18,7 +18,8 @@ describe('Export.test.ts', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mockSaveAs.mockReset();
-    await renderComponent();
+    const r = await renderComponent();
+    activateRibbonTab(r.controller, 'insert');
   });
   describe('download chart', () => {
     test('ok', async () => {

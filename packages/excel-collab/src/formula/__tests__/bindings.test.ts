@@ -1,6 +1,7 @@
 import {
   bindFormulaReferences,
   renderFormulaReferences,
+  shiftFormulaReferences,
   type BindFormulaOptions,
   type BoundFormula,
 } from '../bindings';
@@ -174,5 +175,83 @@ describe('stable formula-reference bindings', () => {
     const binding: BoundFormula<IRange> = JSON.parse(JSON.stringify(bind('=A1+B2')));
     expect(render(binding, (range) => ({ ...range, row: -1 }))).toBe('=#REF!+#REF!');
     expect(render(binding, (range) => range)).toBe('=A1+B2');
+  });
+
+  test('keeps LET names textual while still binding the referenced cells', () => {
+    const binding = bind('=LET(x,5,x*A1)+_xlfn.LET(total,A2,total)');
+    expect(binding.references.map(({ range }) => [range.row, range.col])).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
+    expect(render(binding, (range) => ({ ...range, row: range.row + 1 }))).toBe(
+      '=LET(x,5,x*A2)+_xlfn.LET(total,A3,total)',
+    );
+  });
+
+  test('skips LET name arguments of nested and array-valued calls', () => {
+    const binding = bind('=LET(a,1,LET(b,{1,2},SUM(b)+a))+A1');
+    expect(binding.references).toHaveLength(1);
+    expect(
+      shiftFormulaReferences(
+        '=LET(a,1,LET(b,{1,2},SUM(b)+a))*A1',
+        { row: 1, col: 1 },
+        {
+          sheetId: 'one',
+          ...origin,
+          resolveSheet: (name) => sheets.get(name.toLowerCase()),
+        },
+      ),
+    ).toBe('=LET(a,1,LET(b,{1,2},SUM(b)+a))*B2');
+  });
+
+  test('keeps LAMBDA parameter names textual', () => {
+    const binding = bind('=LAMBDA(x,x*A1)(2)+LET(f,LAMBDA(v,v+B1),f(3))');
+    expect(binding.references.map(({ range }) => [range.row, range.col])).toEqual([
+      [0, 0],
+      [0, 1],
+    ]);
+    expect(
+      shiftFormulaReferences(
+        '=LAMBDA(x,x*A1)(2)',
+        { row: 1, col: 1 },
+        {
+          sheetId: 'one',
+          ...origin,
+          resolveSheet: (name) => sheets.get(name.toLowerCase()),
+        },
+      ),
+    ).toBe('=LAMBDA(x,x*B2)(2)');
+  });
+
+  test('keeps the spill operator and drops it when its anchor is deleted', () => {
+    const binding = bind('=SUM(A1#)+A2');
+    expect(binding.references.map(({ spill }) => spill)).toEqual([true, undefined]);
+    expect(render(binding)).toBe('=SUM(A1#)+A2');
+    expect(render(binding, (range) => ({ ...range, col: range.col + 1 }))).toBe('=SUM(B1#)+B2');
+    expect(render(binding, (range) => (range.row === 0 ? undefined : range))).toBe(
+      '=SUM(#REF!)+A2',
+    );
+  });
+
+  test('binds references around intersection and union operators', () => {
+    const formula = '=SUM(A1:B2 B1:B2,(C1,D1))';
+    const binding = bind(formula);
+    expect(binding.references.map(({ range }) => range)).toEqual([
+      { sheetId: 'one', row: 0, col: 0, rowCount: 2, colCount: 2 },
+      { sheetId: 'one', row: 0, col: 1, rowCount: 2, colCount: 1 },
+      { sheetId: 'one', row: 0, col: 2, rowCount: 1, colCount: 1 },
+      { sheetId: 'one', row: 0, col: 3, rowCount: 1, colCount: 1 },
+    ]);
+    expect(
+      shiftFormulaReferences(
+        formula,
+        { row: 1, col: 1 },
+        {
+          sheetId: 'one',
+          ...origin,
+          resolveSheet: (name) => sheets.get(name.toLowerCase()),
+        },
+      ),
+    ).toBe('=SUM(B2:C3 C2:C3,(D2,E2))');
   });
 });

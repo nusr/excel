@@ -1,4 +1,4 @@
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { isMac } from '../util';
 import { type, extractDataFromTransform, renderComponent } from './util';
 import './global.mock';
@@ -21,7 +21,21 @@ describe('Canvas.test.ts', () => {
         clientY: 200,
         clientX: 200,
       });
-      expect(screen.getAllByRole('menuitem')).toHaveLength(27);
+      expect(screen.getAllByRole('menuitem')).toHaveLength(25);
+    });
+    test('updates an open context menu when active cell metadata changes', () => {
+      fireEvent.contextMenu(screen.getByTestId('canvas-main'), {
+        clientY: 200,
+        clientX: 200,
+      });
+      const range = controller.getActiveRange().range;
+      expect(screen.getByTestId('context-menu-hyperlink')).toHaveTextContent('Insert Link');
+      act(() => controller.updateCellMeta({ hyperlink: 'https://example.com' }, range));
+      expect(screen.getByTestId('context-menu-hyperlink')).toHaveTextContent('Edit Link');
+      expect(screen.getByTestId('context-menu-open-link')).toBeInTheDocument();
+      act(() => controller.updateCellMeta({ hyperlink: undefined }, range));
+      expect(screen.getByTestId('context-menu-hyperlink')).toHaveTextContent('Insert Link');
+      expect(screen.queryByTestId('context-menu-open-link')).not.toBeInTheDocument();
     });
   });
   describe('BottomBar', () => {

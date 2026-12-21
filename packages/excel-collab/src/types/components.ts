@@ -97,3 +97,15 @@ export type DocumentItem = {
   create_time: string;
   content?: string;
 };
+
+export type MetaDialog =
+  | 'hyperlink'
+  | 'comment'
+  | 'validation'
+  | 'sort'
+  | 'pasteSpecial'
+  | 'series'
+  | 'removeDuplicates'
+  | 'conditionalFormat'
+  | 'textToColumns'
+  | 'sparkline';

@@ -1,16 +1,17 @@
 import React, { memo, Fragment, useContext, useMemo, useState } from 'react';
 import { ConfirmDialog } from '../../component/ConfirmDialog';
-import { SheetItem, useExcel, useEditorStores } from '../store';
+import { useExcel, useEditorStores } from '../store';
 import i18n from '../../i18n';
 import { Select, SelectItem } from '../../component/Select';
-import { Menu, MenuItem } from '../../component/Menu';
+import { Menu, MenuItem, Separator } from '../../component/Menu';
 import { MenuTrigger, Pressable, RootMenuTriggerStateContext } from 'react-aria-components/Menu';
 import { Popover } from '../../component/Popover';
 import { ColorPicker } from '../../component/ColorPicker';
 import { TextField } from '../../component/TextField';
+import type { WorksheetType } from '../../types';
 
 interface Props {
-  sheetList: SheetItem[];
+  sheetList: WorksheetType[];
   currentSheetId: string;
   children: React.ComponentProps<typeof Pressable>['children'];
   onMenuOpen: () => void;
@@ -38,6 +39,8 @@ function SheetTabColorPicker() {
 export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
   ({ children, sheetList, currentSheetId, onMenuOpen, editSheetName }) => {
     const { controller } = useExcel();
+    const sheetProtected = sheetList.find((v) => v.sheetId === currentSheetId)?.isProtected;
+
     const visibleSheets = useMemo(() => sheetList.filter((v) => !v.isHide), [sheetList]);
     const currentIndex = visibleSheets.findIndex((v) => v.sheetId === currentSheetId);
     const moveSheet = (offset: -1 | 1) => {
@@ -112,6 +115,7 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               >
                 {i18n.t('duplicate')}
               </MenuItem>
+              <Separator />
               <MenuItem
                 data-testid="sheet-bar-context-menu-move-left"
                 isDisabled={currentIndex <= 0}
@@ -128,22 +132,15 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               >
                 {i18n.t('move-right')}
               </MenuItem>
+              <Separator />
               <MenuItem
-                data-testid="sheet-bar-context-menu-protect"
-                onAction={() => {
-                  const protectedNow = controller.isSheetProtected();
-                  if (protectedNow && !controller.hasProtectionPassword()) {
-                    controller.protectSheet(false);
-                    return;
-                  }
-                  setPasswordDialog(protectedNow ? 'unprotect' : 'protect');
-                }}
-                textValue={i18n.t(
-                  controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet',
-                )}
+                data-testid="sheet-bar-context-menu-tab-color"
+                textValue={i18n.t('tab-color')}
+                shouldCloseOnSelect={false}
               >
-                {i18n.t(controller.isSheetProtected() ? 'unprotect-sheet' : 'protect-sheet')}
+                <SheetTabColorPicker />
               </MenuItem>
+              <Separator />
               <MenuItem
                 data-testid="sheet-bar-context-menu-hide"
                 onPress={() => {
@@ -161,12 +158,20 @@ export const SheetBarContextMenu: React.FunctionComponent<Props> = memo(
               >
                 {i18n.t('unhide')}
               </MenuItem>
+              <Separator />
               <MenuItem
-                data-testid="sheet-bar-context-menu-tab-color"
-                textValue={i18n.t('tab-color')}
-                shouldCloseOnSelect={false}
+                data-testid="sheet-bar-context-menu-protect"
+                onAction={() => {
+                  const protectedNow = controller.isSheetProtected();
+                  if (protectedNow && !controller.hasProtectionPassword()) {
+                    controller.protectSheet(false);
+                    return;
+                  }
+                  setPasswordDialog(protectedNow ? 'unprotect' : 'protect');
+                }}
+                textValue={i18n.t(sheetProtected ? 'unprotect-sheet' : 'protect-sheet')}
               >
-                <SheetTabColorPicker />
+                {i18n.t(sheetProtected ? 'unprotect-sheet' : 'protect-sheet')}
               </MenuItem>
             </Menu>
           </Popover>

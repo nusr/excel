@@ -10,7 +10,7 @@
 
 import { EUnderLine, StyleType, ResultType } from '../types';
 import { DEFAULT_FONT_SIZE, MUST_FONT_FAMILY } from './constant';
-import { camelCase } from './lodash';
+import { camelCase } from 'es-toolkit';
 import { parseNumber } from './util';
 
 export const FONT_SIZE_LIST = [

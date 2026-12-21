@@ -1,4 +1,5 @@
-export type { CoreStore, SheetItem, FloatElementItem } from './core';
+export type { CoreStore, FloatElementItem, RibbonTab } from './core';
+export { RIBBON_TABS } from './core';
 export type { CellStoreType } from './activeCell';
 export type { StyleStoreType } from './style';
 export type { ScrollStore } from './scroll';

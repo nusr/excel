@@ -3,4 +3,5 @@ yarn type-check
 yarn check:dependencies
 yarn check:bundle
 yarn check:dts-deps
+yarn check:supply-chain
 yarn lint-staged

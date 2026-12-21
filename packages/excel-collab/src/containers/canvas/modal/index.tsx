@@ -3,11 +3,11 @@ import type { ModalProps } from '../../../types';
 import { FilterModal } from './Filter';
 import { ValidationModal } from './Validation';
 import { CommentDialog } from '../dialogs/CommentDialog';
-import { useExcel } from '../../store';
+import { useCoreStore } from '../../store';
 import { useLayoutEffect, useRef } from 'react';
 
 const Modal = (props: ModalProps) => {
-  const { controller } = useExcel();
+  const currentSheetId = useCoreStore((s) => s.currentSheetId);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
@@ -34,7 +34,7 @@ const Modal = (props: ModalProps) => {
           col: props.col,
           rowCount: 1,
           colCount: 1,
-          sheetId: controller.getCurrentSheetId(),
+          sheetId: currentSheetId,
         }}
         onClose={props.hide}
       />

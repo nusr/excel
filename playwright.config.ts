@@ -6,7 +6,9 @@ const testEnv = process.env.TEST_ENV || 'local';
 
 const isLocal = testEnv === 'local';
 
-const baseURL = isLocal ? 'http://localhost:3000' : 'https://nusr.github.io/excel?mode=e2e';
+const baseURL = isLocal
+  ? 'http://localhost:3000?mode=e2e'
+  : 'https://nusr.github.io/excel?mode=e2e';
 
 process.env.BASE_URL = baseURL;
 

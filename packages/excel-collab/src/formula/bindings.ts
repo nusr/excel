@@ -25,6 +25,8 @@ export interface BoundFormulaReference<A> {
   anchor: A;
   start: number;
   end: number;
+  /** The source ends with the spill operator (`A1#`), which is dropped on deletion. */
+  spill?: boolean;
   endpoints: FormulaReferenceEndpoint[];
   qualifiers: FormulaSheetQualifier[];
 }
@@ -64,6 +66,7 @@ interface Atom {
   range: IRange;
   sheetId: string | undefined;
   named: boolean;
+  spill: boolean;
   qualifier?: FormulaSheetQualifier;
   endpoint: FormulaReferenceEndpoint;
 }
@@ -149,12 +152,89 @@ function atomAt<A>(
     range: { ...range.toIRange(), sheetId: sheetId ?? '' },
     sheetId,
     named: Boolean(options.isDefinedName?.(raw, sheetId ?? options.sheetId)),
+    spill: source[end] === '#',
     qualifier:
       qualifier && sheetId !== undefined
         ? { start: qualifier.start, end: qualifier.end, name: qualifier.name, sheetId }
         : undefined,
     endpoint,
   };
+}
+
+/**
+ * `LET` alternates name / value arguments and `LAMBDA` starts with its parameters; both use
+ * plain identifiers, not references, so the names and their uses must stay textual when a
+ * formula is copied or a row is inserted. Returns the merged spans of those identifiers.
+ */
+function letNameSpans(formula: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  const pattern = /(?:_xlfn\.)?(LET|LAMBDA)\s*\(/gi;
+  const identifier = /^[A-Za-z_][A-Za-z0-9_.?]*/;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(formula))) {
+    const open = match.index + match[0].length - 1;
+    const names = new Set<string>();
+    const args: Array<{ start: number; end: number }> = [];
+    let end = formula.length;
+    let depth = 1;
+    let start = open + 1;
+    for (let cursor = open + 1; cursor < formula.length; cursor++) {
+      const char = formula[cursor];
+      if (char === '"' || char === "'") {
+        cursor = quotedEnd(formula, cursor, char) - 1;
+        continue;
+      }
+      if (char === '(' || char === '{' || char === '[') {
+        depth++;
+      } else if (char === ')' || char === '}' || char === ']') {
+        depth--;
+        if (depth === 0) {
+          args.push({ start, end: cursor });
+          end = cursor;
+          break;
+        }
+      } else if (char === ',' && depth === 1) {
+        args.push({ start, end: cursor });
+        start = cursor + 1;
+      }
+    }
+    const step = match[1].toUpperCase() === 'LET' ? 2 : 1;
+    for (let index = 0; index < args.length - 1; index += step) {
+      const name = formula.slice(args[index].start, args[index].end).trim();
+      if (identifier.test(name) && identifier.exec(name)![0].length === name.length) {
+        names.add(name.toLowerCase());
+      }
+    }
+    if (!names.size) continue;
+    let brackets = 0;
+    for (let cursor = open; cursor < end; cursor++) {
+      const char = formula[cursor];
+      if (char === '"' || char === "'") {
+        cursor = quotedEnd(formula, cursor, char) - 1;
+        continue;
+      }
+      if (char === '[') brackets++;
+      else if (char === ']') brackets = Math.max(0, brackets - 1);
+      if (brackets) continue;
+      const found = identifier.exec(formula.slice(cursor));
+      if (!found) continue;
+      const previous = formula[cursor - 1] ?? '';
+      const next = formula[cursor + found[0].length] ?? '';
+      const standalone = !identifierCharacter.test(previous) && next !== '(' && next !== '!';
+      if (standalone && names.has(found[0].toLowerCase())) {
+        spans.push({ start: cursor, end: cursor + found[0].length });
+      }
+      cursor += found[0].length - 1;
+    }
+    pattern.lastIndex = Math.max(pattern.lastIndex, open + 1);
+  }
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const span of spans.sort((a, b) => a.start - b.start)) {
+    const last = merged[merged.length - 1];
+    if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ ...span });
+  }
+  return merged;
 }
 
 /**
@@ -167,8 +247,16 @@ export function bindFormulaReferences<A>(
 ): BoundFormula<A> {
   const references: BoundFormulaReference<A>[] = [];
   const qualifiers = new Map<number, FormulaSheetQualifier>();
+  const letNames = letNameSpans(formula);
+  let letNameIndex = 0;
   let cursor = 0;
   while (cursor < formula.length) {
+    while (letNameIndex < letNames.length && cursor >= letNames[letNameIndex].end) letNameIndex++;
+    const letName = letNames[letNameIndex];
+    if (letName && cursor >= letName.start) {
+      cursor = letName.end;
+      continue;
+    }
     const char = formula[cursor];
     if (char === '"') {
       cursor = quotedEnd(formula, cursor, char);
@@ -236,6 +324,7 @@ export function bindFormulaReferences<A>(
           anchor,
           start: first.start,
           end,
+          ...(first.spill && atoms.length === 1 ? { spill: true } : {}),
           endpoints: atoms.map((atom) => ({
             ...atom.endpoint,
             rowEnd: atoms.length > 1 && range.rowCount > 0 && atom.range.row > range.row,
@@ -311,7 +400,11 @@ export function renderFormulaReferences<A>(
     const range = options.resolveRange(reference.anchor);
     if (!range || !validRange(range)) {
       deleted.push(reference);
-      edits.push({ start: reference.start, end: reference.end, value: '#REF!' });
+      edits.push({
+        start: reference.start,
+        end: reference.spill ? reference.end + 1 : reference.end,
+        value: '#REF!',
+      });
       continue;
     }
     for (const endpoint of reference.endpoints) {

@@ -1,4 +1,4 @@
-import { MAIN_CANVAS, test, expect } from './util';
+import { MAIN_CANVAS, test, expect, activateRibbonTab } from './util';
 import type { Page } from '@playwright/test';
 
 async function selectCell(page: Page, reference: string) {
@@ -15,6 +15,7 @@ async function prepareFilter(page: Page) {
   });
   await expect(page.getByTestId('formula-editor-trigger')).toHaveText('Name');
   await selectCell(page, 'A1:B5');
+  await activateRibbonTab(page, 'data');
   await page.getByTestId('toolbar-filter').click();
 }
 

@@ -1,6 +1,9 @@
 import { SYNC_FLAG, IController, IRange } from '../types';
-import { controllerLog, convertWorksheetKey } from '../util';
+import { convertWorksheetKey } from '../util';
+import debug from 'debug';
 import i18n from '../i18n';
+
+const controllerLog = debug('controller');
 
 // Operations that a protected sheet still allows: view state, sheet management and sizing
 // (the renderer auto-fits rows on protected sheets too).
@@ -33,6 +36,9 @@ const WORKBOOK_STRUCTURE_METHODS = new Set([
   'hideSheet',
   'unhideSheet',
 ]);
+// Workbook window protection locks the window layout, so freezing and splitting
+// panes stay unavailable while it is enabled (mirroring Excel for the web).
+const WORKBOOK_WINDOW_METHODS = new Set(['setFreeze', 'setSplit']);
 const SPILL_MUTATION_METHODS = new Set([
   'autoFill',
   'createTable',
@@ -140,6 +146,13 @@ export function transaction(origin: SYNC_FLAG = SYNC_FLAG.MODEL) {
         return self.emit('toastMessage', {
           type: 'error',
           message: i18n.t('workbook-is-protected'),
+        });
+      }
+      if (WORKBOOK_WINDOW_METHODS.has(key) && self.isWorkbookWindowsProtected?.()) {
+        controllerLog('protected workbook window method:', key);
+        return self.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('workbook-windows-protected'),
         });
       }
       if (!PROTECTION_EXEMPT.has(key) && self.isSheetProtected?.()) {

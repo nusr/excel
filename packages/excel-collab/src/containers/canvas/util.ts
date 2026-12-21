@@ -178,6 +178,17 @@ function updateActiveCell(
   }
 
   if (!styleOnly || stores.core.getState().editorStatus === EditorStatus.NONE) {
+    const hasRowOutline = Array.from(
+      { length: Math.max(1, activeCell.rowCount) },
+      (_, offset) =>
+        controller.getOutlineItem('row', activeCell.row + offset, sheetId)?.outlineGroups?.length,
+    ).some((length) => Number(length) > 0);
+    const hasColOutline = Array.from(
+      { length: Math.max(1, activeCell.colCount) },
+      (_, offset) =>
+        controller.getOutlineItem('col', activeCell.col + offset, sheetId)?.outlineGroups?.length,
+    ).some((length) => Number(length) > 0);
+
     const defineName = controller.getDefineName({
       row: activeCell.row,
       col: activeCell.col,
@@ -187,9 +198,12 @@ function updateActiveCell(
     });
     updateStore(stores.activeCell, {
       ...getActiveCellPosition(controller, canvas),
+      cell,
       value: cell?.formula || realValue,
       defineName,
       displayValue: cell?.formula || displayValue,
+      hasRowOutline,
+      hasColOutline,
     });
   }
 
@@ -255,13 +269,9 @@ const handleStateChange = (
     canUndo: controller.canUndo(),
   };
   if (changeSet.has('workbook')) {
-    const sheetList = controller.getSheetList().map((v) => ({
-      sheetId: v.sheetId,
-      name: v.name,
-      isHide: v.isHide,
-      tabColor: v.tabColor || '',
-    }));
-    core.sheetList = sheetList;
+    core.sheetList = controller.getSheetList().slice();
+    core.isWorkbookProtected =
+      controller.isWorkbookStructureProtected() || controller.isWorkbookWindowsProtected();
   }
   if (changeSet.has('currentSheetId')) {
     core.activeUuid = '';
@@ -275,6 +285,12 @@ const handleStateChange = (
   if (changeSet.has('definedNames')) {
     const list = controller.getDefineNameList().map((v) => v.name);
     core.defineNames = list;
+  }
+  if (changeSet.has('tables')) {
+    core.tables = controller.getTables(controller.getCurrentSheetId()).slice();
+  }
+  if (changeSet.has('namedStyles')) {
+    core.namedStyles = controller.getNamedStyles().slice();
   }
   if (changeSet.has('drawings') || changeSet.has('worksheets') || viewportChanged) {
     const canvasSize = controller.getCanvasSize();

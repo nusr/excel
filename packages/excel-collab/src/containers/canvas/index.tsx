@@ -49,6 +49,15 @@ export const CanvasContainer = memo(() => {
   const activeUuid = useCoreStore((s) => s.activeUuid);
   const floatElementList = useCoreStore((s) => s.drawings);
   const ref = useRef<HTMLCanvasElement>(null);
+  const contextMenuPointer = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [contextMenuPosition, setContextMenuPosition] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   useEffect(() => {
     if (!ref.current) {
       return;
@@ -110,6 +119,13 @@ export const CanvasContainer = memo(() => {
       }
       setModalState(null);
       const data = getEventData(event, controller);
+      contextMenuPointer.current =
+        event.button === 2 || (event.button === 0 && event.ctrlKey)
+          ? { clientX: event.clientX, clientY: event.clientY, x: data.x, y: data.y }
+          : null;
+      if (event.pointerType === 'touch') {
+        setContextMenuPosition({ x: data.x, y: data.y });
+      }
       for (const handler of handlerList) {
         const r = handler.pointerDown(data, event);
         if (r) {
@@ -124,6 +140,7 @@ export const CanvasContainer = memo(() => {
   );
   // Some engines (e.g. WebKit on Linux) do not fire `contextmenu` for Shift+F10.
   const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLCanvasElement>) => {
+    contextMenuPointer.current = null;
     if (event.key !== 'F10' || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
       return;
     }
@@ -152,13 +169,28 @@ export const CanvasContainer = memo(() => {
               onPointerDown={handlePointerDown}
               onPointerUp={handlePointerUp}
               onPointerLeave={() => setTooltip(null)}
+              onContextMenuCapture={(event) => {
+                const pointer = contextMenuPointer.current;
+                const rect = event.currentTarget.parentElement?.getBoundingClientRect();
+                const samePointer =
+                  pointer &&
+                  Math.abs(pointer.clientX - event.clientX) < 1 &&
+                  Math.abs(pointer.clientY - event.clientY) < 1;
+                const origin =
+                  rect && (rect.width > 0 || rect.height > 0) ? rect : controller.getCanvasSize();
+                setContextMenuPosition(
+                  samePointer
+                    ? { x: pointer.x, y: pointer.y }
+                    : { x: event.clientX - origin.left, y: event.clientY - origin.top },
+                );
+              }}
               onKeyDown={handleKeyDown}
               ref={ref}
               data-testid="canvas-main"
             />
           </Pressable>
           <Popover hideArrow shouldSkipAnimation restoreFocus={ref}>
-            <ContextMenu />
+            <ContextMenu position={contextMenuPosition} />
           </Popover>
         </MenuTrigger>
         <ScrollBar />

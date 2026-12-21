@@ -44,11 +44,29 @@ jobs:
       - name: Check dependencies
         run: yarn check:dependencies
 
+      - name: Check supply chain
+        run: yarn check:supply-chain
+
       - name: Lint
         run: yarn lint
 
       - name: Format
         run: yarn format --check
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Pinned TLA+ tools release; `yarn check:formal` runs TLC against formal/.
+      - name: Download TLA+ tools
+        run: curl -L --fail --output formal/tla2tools.jar "$TLA2TOOLS_URL"
+        env:
+          TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+
+      - name: Formal verification
+        run: yarn check:formal
 
       # type-check and backend tests consume the built excel-collab package from lib/.
       - name: Build
@@ -63,8 +81,11 @@ jobs:
       - name: Check published bundles
         run: yarn check:bundle
 
-      - name: Unit test
+      - name: Unit and property tests
         run: yarn coverage
+
+      - name: Performance budgets
+        run: yarn test:perf
 
       - name: Upload coverage
         if: ${{ github.ref == 'refs/heads/main' }}
@@ -119,9 +140,27 @@ jobs:
             test-results/
           retention-days: 5
 
+  mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Mutation tests
+        run: yarn check:mutation
+
   deploy:
-    needs: [CI, e2e]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.CI.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
+    needs: [CI, e2e, mutation]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.CI.result == 'success' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') && (needs.mutation.result == 'success' || needs.mutation.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

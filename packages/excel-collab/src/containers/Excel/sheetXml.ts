@@ -87,7 +87,6 @@ const CHART_ELEMENTS: Record<string, ChartType> = {
   lineChart: 'line',
   pieChart: 'pie',
   doughnutChart: 'doughnut',
-  radarChart: 'radar',
   scatterChart: 'scatter',
   bubbleChart: 'bubble',
 };
@@ -98,6 +97,13 @@ function chartType(doc: Document): ChartType | undefined {
       return attr(descendants(element, 'grouping')[0], 'val') === 'stacked'
         ? 'stackedArea'
         : 'area';
+    }
+    // Excel has no native polar-area chart; filled radar charts are its closest
+    // equivalent and how polar-area charts are exported.
+    if (element.localName === 'radarChart') {
+      return attr(descendants(element, 'radarStyle')[0], 'val') === 'filled'
+        ? 'polarArea'
+        : 'radar';
     }
     if (
       element.localName === 'barChart' &&
@@ -111,6 +117,25 @@ function chartType(doc: Document): ChartType | undefined {
   return undefined;
 }
 
+/** Series fill colors live in `ser/spPr/solidFill/srgbClr`; an empty string keeps the default. */
+function seriesColor(series: Element): string {
+  const value = attr(
+    children(children(children(series, 'spPr')[0], 'solidFill')[0], 'srgbClr')[0],
+    'val',
+  );
+  return value ? `#${value.toLowerCase()}` : '';
+}
+
+function axisNumber(axis: Element | undefined, local: string): number | undefined {
+  const node =
+    local === 'majorUnit'
+      ? children(axis, local)[0]
+      : children(children(axis, 'scaling')[0], local)[0];
+  const text = attr(node, 'val');
+  const value = Number(text);
+  return text && Number.isFinite(value) ? value : undefined;
+}
+
 function chartOptions(doc: Document): ChartDisplayOptions {
   const legend = descendants(doc, 'legend')[0];
   const legendPosition = attr(descendants(legend, 'legendPos')[0], 'val');
@@ -121,6 +146,12 @@ function chartOptions(doc: Document): ChartDisplayOptions {
   const axis = (local: string) => descendants(doc, local)[0];
   const axisTitle = (node: Element | undefined) => childText(children(node, 'title')[0], 't');
   const labelValue = descendants(doc, 'showVal').some((item) => attr(item, 'val') === '1');
+  const seriesColors = descendants(doc, 'ser').map(seriesColor);
+  while (seriesColors.length && !seriesColors[seriesColors.length - 1]) seriesColors.pop();
+  const valueAxis = axis('valAx');
+  const yAxisMin = axisNumber(valueAxis, 'min');
+  const yAxisMax = axisNumber(valueAxis, 'max');
+  const yAxisMajorUnit = axisNumber(valueAxis, 'majorUnit');
   return {
     showLegend: Boolean(legend),
     ...(legendPosition
@@ -146,6 +177,10 @@ function chartOptions(doc: Document): ChartDisplayOptions {
     ...(axisTitle(axis('catAx')) ? { xAxisTitle: axisTitle(axis('catAx')) } : {}),
     ...(axisTitle(axis('valAx')) ? { yAxisTitle: axisTitle(axis('valAx')) } : {}),
     showDataLabels: labelValue,
+    ...(seriesColors.length ? { seriesColors } : {}),
+    ...(yAxisMin !== undefined ? { yAxisMin } : {}),
+    ...(yAxisMax !== undefined ? { yAxisMax } : {}),
+    ...(yAxisMajorUnit !== undefined ? { yAxisMajorUnit } : {}),
   };
 }
 
@@ -1025,6 +1060,68 @@ export function injectChartOptions(
     if (!chart) throw new Error(`Excelize returned a workbook without ${path}`);
     const xml = decoder.decode(chart);
     const updated = xml.replace(/<legend\b[^>]*>[\s\S]*?<\/legend>/, '');
+    if (updated !== xml) {
+      files[path] = encoder.encode(updated);
+      changed = true;
+    }
+  });
+  return changed ? zipSync(files) : data;
+}
+
+/** Excelize does not write per-series fills, so the colors are injected into each `ser`. */
+export function injectSeriesColors(
+  data: Uint8Array,
+  charts: Array<ChartDisplayOptions['seriesColors'] | undefined>,
+): Uint8Array {
+  const files = unzipSync(data);
+  let changed = false;
+  charts.forEach((colors, index) => {
+    if (!colors?.some((color) => color)) return;
+    const path = `xl/charts/chart${index + 1}.xml`;
+    const chart = files[path];
+    if (!chart) throw new Error(`Excelize returned a workbook without ${path}`);
+    const xml = decoder.decode(chart);
+    let series = -1;
+    const updated = xml.replace(/<ser>([\s\S]*?)<\/ser>/g, (block, body: string) => {
+      series += 1;
+      const color = colors[series]?.replace(/^#/, '').toUpperCase();
+      if (!color) return block;
+      const fill = `<spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></spPr>`;
+      if (body.includes('</tx>')) return block.replace('</tx>', `</tx>${fill}`);
+      return block.replace('</order>', `</order>${fill}`);
+    });
+    if (updated !== xml) {
+      files[path] = encoder.encode(updated);
+      changed = true;
+    }
+  });
+  return changed ? zipSync(files) : data;
+}
+
+/** Excel has no native polar-area chart; it is exported as a radar chart whose
+ * style is rewritten to "filled", the closest Excel equivalent. */
+export function injectPolarAreaRadarStyle(data: Uint8Array, polarArea: boolean[]): Uint8Array {
+  const files = unzipSync(data);
+  let changed = false;
+  polarArea.forEach((polar, index) => {
+    if (!polar) return;
+    const path = `xl/charts/chart${index + 1}.xml`;
+    const chart = files[path];
+    if (!chart) throw new Error(`Excelize returned a workbook without ${path}`);
+    const xml = decoder.decode(chart);
+    const radarStyle = /<((?:[A-Za-z0-9]+):)?radarStyle\b[^>]*>/.exec(xml)?.[0];
+    let updated = xml;
+    if (radarStyle) {
+      updated = xml.replace(radarStyle, () => radarStyle.replace(/\bval="[^"]*"/, 'val="filled"'));
+    } else {
+      const radarChart = /<((?:[A-Za-z0-9]+):)?radarChart\b[^>]*>/.exec(xml)?.[0];
+      const prefix = radarChart
+        ? (/<((?:[A-Za-z0-9]+):)?radarChart/.exec(radarChart)?.[1] ?? '')
+        : '';
+      if (radarChart) {
+        updated = xml.replace(radarChart, () => `${radarChart}<${prefix}radarStyle val="filled"/>`);
+      }
+    }
     if (updated !== xml) {
       files[path] = encoder.encode(updated);
       changed = true;

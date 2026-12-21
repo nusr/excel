@@ -13,14 +13,8 @@ import type {
   RequestFormulas,
   ResponseFormulas,
 } from '../types';
-import {
-  isFormula,
-  getWorksheetKey,
-  convertWorksheetKey,
-  SheetRange,
-  anyError,
-  deepEqual,
-} from '../util';
+import { isFormula, getWorksheetKey, convertWorksheetKey, SheetRange, anyError } from '../util';
+import { isEqual as deepEqual } from 'es-toolkit';
 import { getFunction, getCustomError } from './functions';
 export { renameFormulaSheetReferences } from './renameFormulaSheetReferences';
 
@@ -70,6 +64,7 @@ export function parseFormula(
     }
   };
   const handleCell = cellData.handleCell;
+  const getSpillRange = cellData.getSpillRange;
   cellData.handleCell = (value, coord): ResultType[] => {
     if (!value) return [];
     if (value.spillAnchor) {
@@ -83,6 +78,18 @@ export function parseFormula(
     }
     return value.formula ? evaluate(value.formula, coord).result : [value.value];
   };
+  cellData.getSpillRange = (range) => {
+    const anchor = { row: range.row, col: range.col, sheetId: range.sheetId };
+    const cell = cellData.getCell({ ...anchor, rowCount: 1, colCount: 1 });
+    if (!cell?.formula || cell.spillAnchor) return undefined;
+    const array = evaluate(cell.formula, anchor).array;
+    const rowCount = array?.length ?? 0;
+    const colCount = array?.[0]?.length ?? 0;
+    if (!array || rowCount === 0 || colCount === 0 || (rowCount === 1 && colCount === 1)) {
+      return undefined;
+    }
+    return { rowCount, colCount };
+  };
   try {
     return evaluate(formula, currentCoord);
   } catch (error) {
@@ -91,6 +98,8 @@ export function parseFormula(
     throw error;
   } finally {
     cellData.handleCell = handleCell;
+    if (getSpillRange) cellData.getSpillRange = getSpillRange;
+    else delete cellData.getSpillRange;
   }
 }
 

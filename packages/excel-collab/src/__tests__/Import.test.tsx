@@ -3,11 +3,15 @@ import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import fs from 'fs/promises';
 import path from 'path';
 import './global.mock';
-import { renderComponent } from './util';
+import { renderComponent, activateRibbonTab } from './util';
+import type { IController } from '../types';
 
 describe('Import.test.tsx', () => {
+  let controller: IController;
   beforeEach(async () => {
-    await renderComponent();
+    const r = await renderComponent();
+    controller = r.controller;
+    activateRibbonTab(controller, 'insert');
   });
   describe('upload image', () => {
     test('ok', async () => {

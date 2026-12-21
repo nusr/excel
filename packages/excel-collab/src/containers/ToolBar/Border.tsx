@@ -189,11 +189,16 @@ export const BorderToolBar = memo(() => {
         onPress={handleShortCut}
         data-testid="toolbar-border-shortcut"
         aria-label="Border Shortcut"
+        splitButton="main"
       >
         {i18n.t(type)}
       </Button>
       <MenuTrigger>
-        <Button data-testid="toolbar-border-trigger" aria-label="Border Trigger">
+        <Button
+          data-testid="toolbar-border-trigger"
+          aria-label="Border Trigger"
+          splitButton="options"
+        >
           <ChevronDown />
         </Button>
         <Menu data-testid="toolbar-border" aria-label="Toolbar Border Menu">

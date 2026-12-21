@@ -226,13 +226,13 @@ describe('modern protection hashes', () => {
     const sheetPath = 'xl/worksheets/sheet1.xml';
     const sheetXml = new TextDecoder()
       .decode(files[sheetPath])
-      .replace(/algorithmName="[^"]+"/, 'algorithmName="MD5"');
+      .replace(/algorithmName="[^"]+"/, 'algorithmName="WHIRLPOOL"');
     files[sheetPath] = new TextEncoder().encode(sheetXml);
     const workbookXml = new TextDecoder().decode(files['xl/workbook.xml']);
     files['xl/workbook.xml'] = new TextEncoder().encode(
       workbookXml.replace(
         '<sheets>',
-        '<workbookProtection lockStructure="1" algorithmName="MD5" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"/><sheets>',
+        '<workbookProtection lockStructure="1" algorithmName="WHIRLPOOL" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"/><sheets>',
       ),
     );
 
@@ -254,13 +254,13 @@ describe('modern protection hashes', () => {
       const exported = unzipSync(await convertToXLSXData(controller));
       const exportedWorkbookXml = new TextDecoder().decode(exported['xl/workbook.xml']);
       expect(exportedWorkbookXml).toContain(
-        'lockStructure="1" algorithmName="MD5" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"',
+        'lockStructure="1" algorithmName="WHIRLPOOL" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"',
       );
       const exportedSheetXml = Object.entries(exported)
         .filter(([path]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(path))
         .map(([, bytes]) => new TextDecoder().decode(bytes))
-        .find((xml) => xml.includes('algorithmName="MD5"'));
-      expect(exportedSheetXml).toContain('algorithmName="MD5"');
+        .find((xml) => xml.includes('algorithmName="WHIRLPOOL"'));
+      expect(exportedSheetXml).toContain('algorithmName="WHIRLPOOL"');
     } finally {
       controller.destroy();
       controller.getHooks().doc.destroy();

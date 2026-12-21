@@ -1,5 +1,15 @@
 import * as formulajs from '@formulajs/formulajs';
 import type { ErrorTypes } from '../util/constant';
+import { FILTER, RANDARRAY, SEQUENCE, SORTBY, XLOOKUP } from './dynamicArray';
+
+/** Formula-engine functions that `@formulajs/formulajs` does not implement. */
+const LOCAL_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
+  FILTER,
+  RANDARRAY,
+  SEQUENCE,
+  SORTBY,
+  XLOOKUP,
+};
 
 export const getCustomError = (value: ErrorTypes) => {
   const { errors } = formulajs.utils;
@@ -20,12 +30,14 @@ export const getCustomError = (value: ErrorTypes) => {
 };
 
 export const getFunction = (name: string) => {
-  let fun: unknown = formulajs;
-  for (const part of name
+  const normalized = name
     .toUpperCase()
     .replace(/^_XLFN\./, '')
-    .replace(/^_XLWS\./, '')
-    .split('.')) {
+    .replace(/^_XLWS\./, '');
+  const local = LOCAL_FUNCTIONS[normalized];
+  if (local) return local;
+  let fun: unknown = formulajs;
+  for (const part of normalized.split('.')) {
     if (
       !fun ||
       (typeof fun !== 'object' && typeof fun !== 'function') ||

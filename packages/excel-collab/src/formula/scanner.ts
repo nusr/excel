@@ -17,6 +17,18 @@ import { getScannerError } from './errors';
 
 const emptyData = '';
 
+/** Tokens that can end a reference, so a following blank may be an intersection operator. */
+const INTERSECTION_OPERAND = new Set([
+  TokenType.CELL,
+  TokenType.COLUMN,
+  TokenType.ROW,
+  TokenType.R1C1,
+  TokenType.RIGHT_BRACKET,
+  TokenType.SPILL,
+  TokenType.STRUCTURED_REFERENCE,
+  TokenType.EMPTY_CHAR,
+]);
+
 export interface SheetReference {
   name: string;
   /** UTF-16 source offsets; end excludes the following exclamation mark. */
@@ -192,7 +204,16 @@ export class Scanner {
       throw getScannerError('#NAME?');
     }
 
+    if (type === TokenType.CELL) {
+      this.addCellToken();
+      return;
+    }
     this.tokens.push(new Token(type, text));
+  }
+  /** Adds a cell token and the optional spill operator (`A1#`) that follows it. */
+  private addCellToken() {
+    this.addToken(TokenType.CELL);
+    if (this.match('#')) this.tokens.push(new Token(TokenType.SPILL, '#'));
   }
   private scanToken() {
     const c = this.next();
@@ -204,14 +225,14 @@ export class Scanner {
             if (isDigit(this.peek())) {
               // $A$1 absolute reference
               this.getDigits();
-              this.addToken(TokenType.CELL);
+              this.addCellToken();
             } else {
               this.addIdentifier();
             }
           } else if (isDigit(this.peek())) {
             // $A1 mixed reference
             this.getDigits();
-            this.addToken(TokenType.CELL);
+            this.addCellToken();
           } else {
             // $A
             this.addToken(TokenType.COLUMN);
@@ -326,10 +347,7 @@ export class Scanner {
         if (!this.structuredReference()) throw getScannerError('#VALUE!');
         break;
       case ' ':
-        // while (!this.isAtEnd() && this.peek() === ' ') {
-        // this.next();
-        // }
-        // this.addToken(TokenType.EMPTY_CHAR);
+        if (this.isIntersection()) this.tokens.push(new Token(TokenType.EMPTY_CHAR, ' '));
         break;
       case '\r':
       case '\t':
@@ -387,10 +405,31 @@ export class Scanner {
     throw getScannerError('#VALUE!');
   }
   private anyChar(c: string) {
-    const text = '(),;:=<>+-*/^&%"{}!\'';
+    const text = '(),;:=<>+-*/^&%"{}!#\'';
     return !text.includes(c) && !this.isWhiteSpace(c);
   }
   private isWhiteSpace(c: string) {
     return c === ' ' || c === '\r' || c === '\n' || c === '\t';
+  }
+  /**
+   * A blank between two references is Excel's intersection operator (`A1:B5 B1:C5`). Blanks
+   * anywhere else (around operators, after commas, before the closing bracket) stay ignored.
+   */
+  private isIntersection() {
+    const previous = this.tokens[this.tokens.length - 1];
+    if (!previous || !INTERSECTION_OPERAND.has(previous.type)) {
+      return false;
+    }
+    while (this.peek() === ' ') {
+      this.next();
+    }
+    const next = this.peek();
+    if (!next) {
+      return false;
+    }
+    if (isAlpha(next) || next === '$' || next === '(' || next === "'") {
+      return true;
+    }
+    return isDigit(next) && (previous.type === TokenType.COLUMN || previous.type === TokenType.ROW);
   }
 }

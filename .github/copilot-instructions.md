@@ -23,7 +23,7 @@
 - Install dependencies: `yarn install`
 - Run unit tests: `yarn test`
 - Run one test file: `yarn test path/to/test-file`
-- Run browser tests: `yarn e2e`
+- Run browser tests: `yarn e2e`. The local shell usually has `CI=true`, which disables dev-server reuse; prefix with `CI=` (for example `CI= npx playwright test`) to reuse a running server. Each test opens its own document (`?mode=e2e#e2e-<uuid>`), so runs stay isolated from leftover backend data and from each other.
 - Lint and format check: `yarn lint` and `yarn format --check`
 - Build packages: `yarn build`
 - Type-check: `yarn type-check`

@@ -9,6 +9,10 @@ export interface Visitor {
   visitCellExpression: (expr: CellExpression) => any;
   visitStructuredReference: (expr: StructuredReferenceExpression) => any;
   visitCellRangeExpression: (expr: CellRangeExpression) => any;
+  visitIntersectionExpression: (expr: IntersectionExpression) => any;
+  visitReferenceListExpression: (expr: ReferenceListExpression) => any;
+  visitSpillExpression: (expr: SpillExpression) => any;
+  visitInvokeExpression: (expr: InvokeExpression) => any;
   visitCallExpression: (expr: CallExpression) => any;
   visitGroupExpression: (expr: GroupExpression) => any;
   visitArrayExpression: (expr: ArrayExpression) => any;
@@ -156,6 +160,64 @@ export class CellRangeExpression implements Expression {
   }
   toString(): string {
     return this.left.toString() + this.operator.toString() + this.right.toString();
+  }
+}
+
+/** Intersection of two references, written as `A1:B5 B1:C5`. */
+export class IntersectionExpression implements Expression {
+  readonly left: Expression;
+  readonly right: Expression;
+  constructor(left: Expression, right: Expression) {
+    this.left = left;
+    this.right = right;
+  }
+  accept(visitor: Visitor) {
+    return visitor.visitIntersectionExpression(this);
+  }
+  toString(): string {
+    return `${this.left.toString()} ${this.right.toString()}`;
+  }
+}
+
+/** Union of references inside parentheses, written as `(A1:B2,C3:D4)`. */
+export class ReferenceListExpression implements Expression {
+  readonly items: Expression[];
+  constructor(items: Expression[]) {
+    this.items = items;
+  }
+  accept(visitor: Visitor) {
+    return visitor.visitReferenceListExpression(this);
+  }
+  toString(): string {
+    return `(${this.items.map((item) => item.toString()).join(',')})`;
+  }
+}
+
+export class SpillExpression implements Expression {
+  readonly value: Expression;
+  constructor(value: Expression) {
+    this.value = value;
+  }
+  accept(visitor: Visitor) {
+    return visitor.visitSpillExpression(this);
+  }
+  toString(): string {
+    return `${this.value.toString()}#`;
+  }
+}
+
+export class InvokeExpression implements Expression {
+  readonly callee: Expression;
+  readonly params: Expression[];
+  constructor(callee: Expression, params: Expression[]) {
+    this.callee = callee;
+    this.params = params;
+  }
+  accept(visitor: Visitor) {
+    return visitor.visitInvokeExpression(this);
+  }
+  toString(): string {
+    return `${this.callee.toString()}(${this.params.map((item) => item.toString()).join(',')})`;
   }
 }
 

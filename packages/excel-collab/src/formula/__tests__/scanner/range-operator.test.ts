@@ -21,7 +21,7 @@ describe('range operators', () => {
         getToken(TokenType.CELL, 'A1'),
         getToken(TokenType.COLON, ':'),
         getToken(TokenType.CELL, 'C1'),
-        // getToken(TokenType.EMPTY_CHAR, ' '),
+        getToken(TokenType.EMPTY_CHAR, ' '),
         getToken(TokenType.CELL, 'A2'),
         getToken(TokenType.COLON, ':'),
         getToken(TokenType.CELL, 'C2'),

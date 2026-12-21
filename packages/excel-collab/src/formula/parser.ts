@@ -12,6 +12,10 @@ import {
   StructuredReferenceExpression,
   ArrayExpression,
   MissingExpression,
+  SpillExpression,
+  InvokeExpression,
+  IntersectionExpression,
+  ReferenceListExpression,
 } from './expression';
 import { getCustomError } from './functions';
 import { TokenType } from '../types';
@@ -94,10 +98,38 @@ export class Parser {
     return this.postUnary();
   }
   private postUnary(): Expression {
-    let expr = this.cellRange();
+    let expr = this.intersection();
     while (this.match(TokenType.PERCENT)) {
       const operator = this.previous();
       expr = new PostUnaryExpression(operator, expr);
+    }
+    return expr;
+  }
+  /** Excel's intersection operator: two references separated by a blank (`A1:B5 B1:C5`). */
+  private intersection(): Expression {
+    let expr = this.invocation();
+    while (this.match(TokenType.EMPTY_CHAR)) {
+      const right = this.invocation();
+      expr = new IntersectionExpression(expr, right);
+    }
+    return expr;
+  }
+  /** Calls the result of an expression, e.g. `LAMBDA(x,x*2)(3)`. */
+  private invocation(): Expression {
+    let expr = this.cellRange();
+    while (this.match(TokenType.LEFT_BRACKET)) {
+      const params: Expression[] = [];
+      if (!this.check(TokenType.RIGHT_BRACKET)) {
+        do {
+          params.push(
+            this.check(TokenType.COMMA) || this.check(TokenType.RIGHT_BRACKET)
+              ? new MissingExpression()
+              : this.expression(),
+          );
+        } while (this.match(TokenType.COMMA));
+      }
+      this.expect(TokenType.RIGHT_BRACKET);
+      expr = new InvokeExpression(expr, params);
     }
     return expr;
   }
@@ -137,11 +169,13 @@ export class Parser {
         expr = this.convertToCellExpression(expr);
       }
       if (expr instanceof CellExpression) {
-        return new CellExpression(expr.value, name);
+        const cell = new CellExpression(expr.value, name);
+        return this.match(TokenType.SPILL) ? new SpillExpression(cell) : cell;
       }
       throw getCustomError('#REF!');
     }
-    return this.call();
+    const expr = this.call();
+    return this.match(TokenType.SPILL) ? new SpillExpression(expr) : expr;
   }
   private call(): Expression {
     while (
@@ -179,9 +213,10 @@ export class Parser {
       return new ArrayExpression(list, widths[0]);
     }
     if (this.match(TokenType.LEFT_BRACKET)) {
-      const value = this.expression();
+      const list = [this.expression()];
+      while (this.match(TokenType.COMMA)) list.push(this.expression());
       this.expect(TokenType.RIGHT_BRACKET);
-      return new GroupExpression(value);
+      return list.length === 1 ? new GroupExpression(list[0]) : new ReferenceListExpression(list);
     }
     if (
       this.match(

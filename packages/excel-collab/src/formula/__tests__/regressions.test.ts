@@ -333,6 +333,33 @@ describe('Excel formula regressions', () => {
     });
   });
 
+  test('worker computation resolves A1# to the anchor spill region', () => {
+    const callback = vi.fn((_result: ResponseFormulas) => true);
+    computeFormulas(
+      {
+        currentSheetId: 'one',
+        workbook: sheets,
+        definedNames: {},
+        worksheets: {
+          one_0_0: { value: 1, formula: '=SEQUENCE(3)', spillValues: [[1], [2], [3]] },
+          one_1_0: { value: 2, spillAnchor: 'one_0_0' },
+          one_2_0: { value: 3, spillAnchor: 'one_0_0' },
+          one_0_2: { value: '', formula: '=SUM(A1#)' },
+          one_1_2: { value: '', formula: '=A1#' },
+        },
+      },
+      callback,
+    );
+    const list = callback.mock.calls[0]?.[0]?.list ?? [];
+    expect(list).toContainEqual({ key: 'one_0_2', sheetId: 'one', newValue: 6 });
+    expect(list).toContainEqual({
+      key: 'one_1_2',
+      sheetId: 'one',
+      newValue: 1,
+      spillValues: [[1], [2], [3]],
+    });
+  });
+
   test('worker computation preserves sheet IDs containing underscores', () => {
     const callback = vi.fn(() => true);
     computeFormulas(

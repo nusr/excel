@@ -97,12 +97,7 @@ describe('canvas state synchronization', () => {
     });
     expect(stores.core.getState()).toMatchObject({
       currentSheetId: controller.getCurrentSheetId(),
-      sheetList: controller.getSheetList().map((sheet) => ({
-        sheetId: sheet.sheetId,
-        name: sheet.name,
-        isHide: sheet.isHide,
-        tabColor: sheet.tabColor || '',
-      })),
+      sheetList: controller.getSheetList(),
     });
     expect(stores.style.getState()).toMatchObject({
       fontFamily: 'Default font',
@@ -212,6 +207,26 @@ describe('canvas state synchronization', () => {
       peer.setWorkbookTheme(WORKBOOK_THEMES[1]);
       applyUpdate(controller.getHooks().doc, encodeStateAsUpdate(peer.getHooks().doc));
       expect(stores.style.getState().fillColor).toBe(WORKBOOK_THEMES[1].colors.accent1);
+    } finally {
+      peer.destroy();
+      peer.getHooks().doc.destroy();
+    }
+  });
+
+  test('projects collaborator cell metadata changes and clears it on selection', () => {
+    cleanup = initCanvas(controller, canvas);
+    const peer = initHeadlessController();
+    try {
+      applyUpdate(peer.getHooks().doc, encodeStateAsUpdate(controller.getHooks().doc));
+      peer.updateCellMeta({ hyperlink: 'https://example.com', comment: 'Note' }, range());
+      applyUpdate(controller.getHooks().doc, encodeStateAsUpdate(peer.getHooks().doc));
+      expect(stores.activeCell.getState().cell).toMatchObject({
+        hyperlink: 'https://example.com',
+        comment: 'Note',
+      });
+
+      controller.setActiveRange(range(0, 1));
+      expect(stores.activeCell.getState().cell).toBeUndefined();
     } finally {
       peer.destroy();
       peer.getHooks().doc.destroy();

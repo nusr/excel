@@ -18,6 +18,8 @@ describe('getEditorStyle', () => {
           defineName: '',
           rowCount: 1,
           colCount: 1,
+          hasRowOutline: false,
+          hasColOutline: false,
         },
         EditorStatus.NONE,
         {
@@ -93,6 +95,8 @@ describe('getEditorStyle', () => {
           defineName: '',
           rowCount: 1,
           colCount: 1,
+          hasRowOutline: false,
+          hasColOutline: false,
         },
         EditorStatus.EDIT_FORMULA_BAR,
         {
@@ -146,6 +150,8 @@ describe('getEditorStyle', () => {
           defineName: '',
           rowCount: 1,
           colCount: 1,
+          hasRowOutline: false,
+          hasColOutline: false,
         },
         EditorStatus.EDIT_CELL,
         {

@@ -39,4 +39,16 @@
     border-radius: var(--radius-sm);
     margin-inline-start: var(--spacing-3);
   }
+
+  &[data-split-button='main'] {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right: none;
+  }
+
+  &[data-split-button='options'] {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    padding-inline: 0.5rem;
+  }
 }

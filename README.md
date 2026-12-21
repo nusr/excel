@@ -196,6 +196,8 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Change File Name
 - [x] Undo/Redo
 - [x] Copy/Cut/Paste
+- [x] Ribbon toolbar with Home/Insert/Data/Review/View tabs mirroring Excel for the web; the menubar hosts Undo/Redo and the File menu, and cell actions such as paste special, sorting, duplicates, validation, conditional formatting, links, comments, and more live in their matching tabs
+- On narrow screens, scroll the toolbar horizontally to access all controls.
 - [x] Paste Special (formulas / values / formats / number formats / all except borders / merging conditional formats / link / comments / validation / column widths, combinable with arithmetic, skip blanks and transpose; comments, validation and conditional formats carry over between editors)
 - [x] Format Painter
 - [x] Fill Down/Right (Ctrl+D / Ctrl+R)
@@ -254,6 +256,7 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 ### Visualization
 
 - [x] Charts
+- [x] Polar Area Charts (exported to XLSX as filled radar charts, the closest Excel equivalent; restored on import)
 - [x] Floating Pictures
 - [x] Sparklines (line, column, win/loss; XLSX import/export)
 
@@ -266,7 +269,7 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Sheet Color
 - [x] Duplicate / Move / Drag-reorder Sheet
 - [x] Protect Sheet (optional password, legacy & SHA hashes)
-- [x] Protect Workbook Structure (optional password; blocks sheet add, delete, hide, rename, move and copy)
+- [x] Protect Workbook Structure and Windows (optional password; blocks sheet add, delete, hide, rename, move and copy, and locks freeze/split panes)
 
 ### Import/Export
 

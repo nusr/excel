@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IController } from '../../types';
 import { ConfirmDialog } from '../../component/ConfirmDialog';
+import { Checkbox } from '../../component/Checkbox';
 import { TextField } from '../../component/TextField';
 import i18n from '../../i18n';
 
@@ -12,19 +13,29 @@ type Props = {
 
 export function WorkbookProtectionDialog({ controller, isOpen, onOpenChange }: Props) {
   const [protectedNow, setProtectedNow] = useState(false);
+  const [lockStructure, setLockStructure] = useState(true);
+  const [lockWindows, setLockWindows] = useState(false);
   const [password, setPassword] = useState('');
   const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    setProtectedNow(controller.isWorkbookStructureProtected());
+    setProtectedNow(
+      controller.isWorkbookStructureProtected() || controller.isWorkbookWindowsProtected(),
+    );
+    setLockStructure(true);
+    setLockWindows(false);
     setPassword('');
     setVerifying(false);
   }, [controller, isOpen]);
 
   const confirm = () => {
     if (!protectedNow) {
-      const protectedWorkbook = controller.protectWorkbook(true, password);
+      if (!lockStructure && !lockWindows) return false;
+      const protectedWorkbook = controller.protectWorkbook(true, password, {
+        lockStructure,
+        lockWindows,
+      });
       if (protectedWorkbook) setPassword('');
       return protectedWorkbook;
     }
@@ -47,6 +58,24 @@ export function WorkbookProtectionDialog({ controller, isOpen, onOpenChange }: P
       onOk={confirm}
       onCancel={() => setPassword('')}
     >
+      {!protectedNow && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--spacing-1)' }}>
+          <Checkbox
+            isSelected={lockStructure}
+            onChange={setLockStructure}
+            aria-label={i18n.t('protect-workbook-structure')}
+          >
+            {i18n.t('protect-workbook-structure')}
+          </Checkbox>
+          <Checkbox
+            isSelected={lockWindows}
+            onChange={setLockWindows}
+            aria-label={i18n.t('protect-workbook-windows')}
+          >
+            {i18n.t('protect-workbook-windows')}
+          </Checkbox>
+        </div>
+      )}
       <TextField
         label={i18n.t('password')}
         description={!protectedNow ? i18n.t('protect-workbook-hint') : undefined}

@@ -15,14 +15,17 @@ import { Theme } from './Theme';
 import i18n from '../../i18n';
 import { I18N } from './I18N';
 import { saveAs } from '../../util';
-import { useExcel, useEditorStores } from '../store';
+import { useExcel, useEditorStores, useCoreStore } from '../store';
 import { useEditorRoot } from '../hooks';
 import { User } from './User';
 import { File } from './File';
 import { v4 } from 'uuid';
 import { MenuTrigger, SubmenuTrigger, Menu, MenuItem } from '../../component/Menu';
 import { Button } from '../../component/Button';
+import { ToggleButton } from '../../component/ToggleButton';
 import { FileTrigger } from '../../component/FileTrigger';
+import { Undo, Redo } from 'lucide-react';
+import { RibbonTabBar } from './RibbonTabBar';
 
 type Props = {
   leftChildren?: React.ReactNode;
@@ -40,22 +43,15 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
     const [pageSetupOpen, setPageSetupOpen] = useState(false);
     const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
     const [workbookProtectionOpen, setWorkbookProtectionOpen] = useState(false);
-    const [workbookProtected, setWorkbookProtected] = useState(
-      controller.isWorkbookStructureProtected(),
-    );
+    const isWorkbookProtected = useCoreStore((s) => s.isWorkbookProtected);
+    const canUndo = useCoreStore((s) => s.canUndo);
+    const canRedo = useCoreStore((s) => s.canRedo);
     const importVersion = useRef(0);
     const importInput = useRef<HTMLInputElement>(null);
     useEffect(
       () => () => {
         importVersion.current++;
       },
-      [controller],
-    );
-    useEffect(
-      () =>
-        controller.on('renderChange', () =>
-          setWorkbookProtected(controller.isWorkbookStructureProtected()),
-        ),
       [controller],
     );
     const handleExportExcel = useCallback(
@@ -124,7 +120,6 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
     return (
       <div className={styles['menubar-container']} data-testid="menubar" ref={rootRef}>
         <div className={styles['menubar-menu']}>
-          <File visible={visible} setVisible={setVisible} />
           <MenuTrigger
             data-testid="menubar-excel"
             isOpen={fileMenuOpen}
@@ -134,7 +129,11 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
             }}
             shouldSkipAnimation={skipFileMenuAnimation}
           >
-            <Button data-testid="menubar-excel-trigger" aria-label="Excel Menu Trigger">
+            <Button
+              variant="quiet"
+              data-testid="menubar-excel-trigger"
+              aria-label="Excel Menu Trigger"
+            >
               {i18n.t('file')}
             </Button>
             <Menu aria-label="Excel Menu">
@@ -177,13 +176,12 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
               <MenuItem
                 data-testid="menubar-workbook-protection"
                 onPress={() => setWorkbookProtectionOpen(true)}
-                textValue={i18n.t(workbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
+                textValue={i18n.t(isWorkbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
               >
-                {i18n.t(workbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
+                {i18n.t(isWorkbookProtected ? 'unprotect-workbook' : 'protect-workbook')}
               </MenuItem>
               <SubmenuTrigger data-testid="menubar-export-more">
                 <MenuItem textValue={i18n.t('export', { format: '...' })}>
-                  {' '}
                   {i18n.t('export', { format: '...' })}
                 </MenuItem>
                 <Menu aria-label="Export Menu">
@@ -225,6 +223,28 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
           >
             <Button aria-label="Open file picker" style={{ display: 'none' }} />
           </FileTrigger>
+          <RibbonTabBar />
+          <div className={styles['menubar-quick-access']}>
+            <ToggleButton
+              isDisabled={!canUndo}
+              onClick={() => controller.undo()}
+              data-testid="menubar-undo"
+              aria-label="Undo"
+            >
+              <Undo />
+            </ToggleButton>
+            <ToggleButton
+              isDisabled={!canRedo}
+              onClick={() => controller.redo()}
+              data-testid="menubar-redo"
+              aria-label="Redo"
+            >
+              <Redo />
+            </ToggleButton>
+          </div>
+          <div className={styles['menubar-document']}>
+            <File visible={visible} setVisible={setVisible} />
+          </div>
           {leftChildren}
         </div>
         {rightChildren}

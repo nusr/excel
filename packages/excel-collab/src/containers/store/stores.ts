@@ -1,6 +1,7 @@
 import { useStore } from 'zustand';
+import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
-import type { IController } from '../../types';
+import type { IController, ModelJSON } from '../../types';
 import { createToastQueue, type EditorToastQueue } from '../../component/Toast';
 import { createActiveCellStore, type CellStoreType } from './activeCell';
 import { createCoreStore, type CoreStore, type CoreStoreAction } from './core';
@@ -13,6 +14,7 @@ import { useExcel } from './context';
 export type EditorStores = {
   core: StoreApi<CoreStore & CoreStoreAction>;
   activeCell: StoreApi<CellStoreType>;
+  document: StoreApi<{ snapshot: ModelJSON }>;
   scroll: StoreApi<ScrollStore>;
   style: StoreApi<StyleStoreType>;
   user: StoreApi<UserInfo & UserInfoAction>;
@@ -28,11 +30,22 @@ export function getEditorStores(controller: IController): EditorStores {
     stores = {
       core: createCoreStore(),
       activeCell: createActiveCellStore(),
+      document: createStore(() => ({ snapshot: controller.model.getRoot().snapshot() })),
       scroll: createScrollStore(),
       style: createStyleStore(),
       user: createUserInfoStore(),
       toast: createToastQueue(),
     };
+    const sheetId = controller.getCurrentSheetId();
+    const range = controller.getActiveRange().range;
+    stores.core.setState({ currentSheetId: sheetId });
+    stores.activeCell.setState({
+      row: range.row,
+      col: range.col,
+      rowCount: range.rowCount,
+      colCount: range.colCount,
+      cell: controller.getCell(range),
+    });
     storesByController.set(controller, stores);
   }
   return stores;

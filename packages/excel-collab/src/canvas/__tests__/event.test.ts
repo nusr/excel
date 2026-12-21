@@ -1,20 +1,24 @@
 import { vi } from 'vitest';
 import { registerGlobalEvent } from '../event';
 import { getEditorStores } from '../../containers/store';
+import { initHeadlessController } from '../../controller/headless';
 import { EditorStatus, type IController } from '../../types';
 
 describe('global keyboard editor activation', () => {
+  let controller: IController;
   let cleanup: () => void;
   let core: ReturnType<typeof getEditorStores>['core'];
 
   beforeEach(() => {
-    const controller = {} as IController;
+    controller = initHeadlessController();
+    controller.addFirstSheet();
     core = getEditorStores(controller).core;
     cleanup = registerGlobalEvent(controller, vi.fn());
   });
 
   afterEach(() => {
     cleanup();
+    controller.destroy();
   });
 
   test.each(['Shift', 'Control', 'Alt', 'Escape', 'F1'])('%s does not start editing', (key) => {

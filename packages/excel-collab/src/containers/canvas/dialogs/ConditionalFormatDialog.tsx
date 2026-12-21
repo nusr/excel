@@ -194,6 +194,7 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
                 data-testid="conditional-format-operator"
                 value={operator}
                 onChange={(key) => setOperator(key as ValidationOperator)}
+                style={{ marginBottom: 8 }}
               >
                 {VALIDATION_OPERATORS.map((item) => (
                   <SelectItem key={item} id={item} aria-label={i18n.t(operatorKey(item))}>
@@ -243,7 +244,10 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
               label={i18n.t('conditional-rank')}
               value={rank}
               onChange={setRank}
-              inputProps={{ 'data-testid': 'conditional-format-rank', inputMode: 'numeric' }}
+              inputProps={{
+                'data-testid': 'conditional-format-rank',
+                inputMode: 'numeric',
+              }}
             />
             <Checkbox isSelected={percent} onChange={setPercent}>
               {i18n.t('conditional-percent')}
@@ -265,7 +269,10 @@ export function ConditionalFormatDialog({ range, onClose }: Props) {
               label={i18n.t('conditional-standard-deviations')}
               value={stdDev}
               onChange={setStdDev}
-              inputProps={{ 'data-testid': 'conditional-format-stddev', inputMode: 'numeric' }}
+              inputProps={{
+                'data-testid': 'conditional-format-stddev',
+                inputMode: 'numeric',
+              }}
             />
           </div>
         )}

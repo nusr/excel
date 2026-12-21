@@ -7,6 +7,7 @@ import {
   isSameRange,
   MAX_NAME_LENGTH,
   extractImageType,
+  CHART_COLORS,
   CHART_TYPE_LIST,
 } from '../../util';
 import { useExcel, type FloatElementItem, useEditorStores } from '../../containers/store';
@@ -17,6 +18,8 @@ import { MenuTrigger, Pressable } from 'react-aria-components/Menu';
 import { Popover } from '../../component/Popover';
 import { Select, SelectItem } from '../../component/Select';
 import { TextField } from '../../component/TextField';
+import { NumberField } from '../../component/NumberField';
+import { ColorPicker } from '../../component/ColorPicker';
 import { Checkbox } from '../../component/Checkbox';
 
 type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType' | 'chartSettings';
@@ -33,6 +36,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     type,
     chartType,
     chartOptions,
+    datasets,
     title,
     resetResize,
     originHeight,
@@ -71,6 +75,23 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     setModalType('chartSettings');
     onOpenChange(true);
   }, [chartOptions]);
+  const setSeriesColor = useCallback((index: number, color: string) => {
+    setChartOptionsDraft((options) => {
+      const colors = [...(options.seriesColors ?? [])];
+      while (colors.length <= index) colors.push('');
+      colors[index] = color;
+      return { ...options, seriesColors: colors };
+    });
+  }, []);
+  const setAxisValue = useCallback(
+    (key: 'yAxisMin' | 'yAxisMax' | 'yAxisMajorUnit', value: number) => {
+      setChartOptionsDraft((options) => ({
+        ...options,
+        [key]: Number.isFinite(value) ? value : undefined,
+      }));
+    },
+    [],
+  );
   const saveAsPicture = useCallback(() => {
     const list = controller.getDrawingList(controller.getCurrentSheetId());
     const item = list.find((v) => v.uuid === uuid);
@@ -395,6 +416,36 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
             >
               {i18n.t('chart-show-data-labels')}
             </Checkbox>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <span>{i18n.t('chart-series-colors')}</span>
+              {datasets.map((dataset, index) => (
+                <ColorPicker
+                  key={`${dataset.label}-${index}`}
+                  label={`${i18n.t('chart-series')} ${index + 1}`}
+                  value={
+                    chartOptionsDraft.seriesColors?.[index] ||
+                    CHART_COLORS[index % CHART_COLORS.length]
+                  }
+                  onChange={(color) => setSeriesColor(index, color.toString('hex'))}
+                  data-testid={`dialog-chart-series-color-${index}`}
+                />
+              ))}
+            </div>
+            <NumberField
+              label={i18n.t('chart-y-axis-min')}
+              value={chartOptionsDraft.yAxisMin}
+              onChange={(value) => setAxisValue('yAxisMin', value)}
+            />
+            <NumberField
+              label={i18n.t('chart-y-axis-max')}
+              value={chartOptionsDraft.yAxisMax}
+              onChange={(value) => setAxisValue('yAxisMax', value)}
+            />
+            <NumberField
+              label={i18n.t('chart-y-axis-major-unit')}
+              value={chartOptionsDraft.yAxisMajorUnit}
+              onChange={(value) => setAxisValue('yAxisMajorUnit', value)}
+            />
           </div>
         )}
       </ConfirmDialog>

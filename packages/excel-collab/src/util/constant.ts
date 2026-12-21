@@ -583,6 +583,20 @@ export const BUILT_IN_FUNCTION_SET = new Set([
 
 export type BuiltInFormulas = typeof BUILT_IN_FUNCTION_SET extends Set<infer T> ? T : never;
 
+/** Default series palette, shared by the chart renderer and the chart settings dialog. */
+export const CHART_COLORS = [
+  '#4E79A7',
+  '#F28E2B',
+  '#E15759',
+  '#76B7B2',
+  '#59A14F',
+  '#EDC948',
+  '#B07AA1',
+  '#FF9DA7',
+  '#9C755F',
+  '#79706E',
+];
+
 export const CHART_TYPE_LIST: Array<{
   value: ChartType;
   label: string;

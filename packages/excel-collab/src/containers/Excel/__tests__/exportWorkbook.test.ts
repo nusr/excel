@@ -614,6 +614,101 @@ describe('round trips of batch-3 features', () => {
     });
     expect(drawings.map((drawing) => drawing.chartType)).toContain('stackedBar');
   });
+
+  test('polar area charts round-trip as filled radar charts', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell([[1, 2, 3]], [], {
+      row: 0,
+      col: 0,
+      rowCount: 1,
+      colCount: 3,
+      sheetId,
+    });
+    controller.addDrawing({
+      uuid: 'polar-chart',
+      title: 'Polar',
+      type: 'chart',
+      chartType: 'polarArea',
+      chartOptions: { showLegend: false },
+      chartRange: { row: 0, col: 0, rowCount: 1, colCount: 3, sheetId },
+      sheetId,
+      fromRow: 5,
+      fromCol: 0,
+      marginX: 0,
+      marginY: 0,
+      width: 400,
+      height: 300,
+      originWidth: 400,
+      originHeight: 300,
+    });
+    const data = await convertToXLSXData(controller);
+    const files = unzipSync(data);
+    const chartXml = new TextDecoder().decode(files['xl/charts/chart1.xml']);
+    expect(chartXml).toContain('radarChart');
+    expect(chartXml).toMatch(/<(?:\w+:)?radarStyle[^>]*val="filled"/);
+    const model = await importExcel(data);
+    const drawings = Object.values(model.drawings);
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0]).toMatchObject({
+      title: 'Polar',
+      chartType: 'polarArea',
+      chartOptions: { showLegend: false },
+      chartRange: { row: 0, col: 0, rowCount: 1, colCount: 3, sheetId: '1' },
+    });
+  });
+
+  test('chart series colors and y-axis bounds round-trip', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.setCell(
+      [
+        [1, 2, 3],
+        [4, 5, 6],
+      ],
+      [],
+      { row: 0, col: 0, rowCount: 2, colCount: 3, sheetId },
+    );
+    controller.addDrawing({
+      uuid: 'styled-chart',
+      title: 'Styled',
+      type: 'chart',
+      chartType: 'bar',
+      chartOptions: {
+        seriesColors: ['#FF0000', '#00FF00'],
+        yAxisMin: 1,
+        yAxisMax: 9,
+        yAxisMajorUnit: 2,
+      },
+      chartRange: { row: 0, col: 0, rowCount: 2, colCount: 3, sheetId },
+      sheetId,
+      fromRow: 5,
+      fromCol: 0,
+      marginX: 0,
+      marginY: 0,
+      width: 400,
+      height: 300,
+      originWidth: 400,
+      originHeight: 300,
+    });
+    const data = await convertToXLSXData(controller);
+    const chartXml = new TextDecoder().decode(unzipSync(data)['xl/charts/chart1.xml']);
+    expect(chartXml).toContain('FF0000');
+    expect(chartXml).toContain('00FF00');
+
+    const model = await importExcel(data);
+    expect(Object.values(model.drawings)[0]).toMatchObject({
+      chartType: 'bar',
+      chartOptions: {
+        seriesColors: ['#ff0000', '#00ff00'],
+        yAxisMin: 1,
+        yAxisMax: 9,
+        yAxisMajorUnit: 2,
+      },
+    });
+  });
 });
 
 describe('round trips of protection passwords and center across selection', () => {
@@ -723,6 +818,27 @@ describe('round trips of workbook structure protection', () => {
       });
       controller.fromJSON(model);
       expect(controller.isWorkbookStructureProtected()).toBe(true);
+    } finally {
+      controller.destroy();
+      controller.getHooks().doc.destroy();
+    }
+  });
+
+  test('preserves the window lock in workbook XML', async () => {
+    const controller = initHeadlessController();
+    try {
+      controller.addSheet();
+      expect(controller.protectWorkbook(true, undefined, { lockWindows: true })).toBe(true);
+
+      const data = await convertToXLSXData(controller);
+      const workbookXml = new TextDecoder().decode(unzipSync(data)['xl/workbook.xml']);
+      expect(workbookXml).toContain('<workbookProtection lockWindows="1"/>');
+
+      const model = await importExcel(data);
+      expect(model.workbookProtection).toEqual({ lockWindows: true });
+      controller.fromJSON(model);
+      expect(controller.isWorkbookWindowsProtected()).toBe(true);
+      expect(controller.isWorkbookStructureProtected()).toBe(false);
     } finally {
       controller.destroy();
       controller.getHooks().doc.destroy();

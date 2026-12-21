@@ -15,9 +15,9 @@ test.describe('undo and redo', () => {
     await sleep(200);
 
     // Undo both
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
     // Verify both cells are empty
@@ -30,14 +30,14 @@ test.describe('undo and redo', () => {
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('');
 
     // Redo first value
-    await page.getByTestId('toolbar-redo').click();
+    await page.getByTestId('menubar-redo').click();
     await sleep(200);
 
     await clickFirstCell(page);
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('123');
 
     // Redo second value
-    await page.getByTestId('toolbar-redo').click();
+    await page.getByTestId('menubar-redo').click();
     await sleep(200);
 
     await clickFirstCell(page);
@@ -61,7 +61,7 @@ test.describe('undo and redo', () => {
     await page.keyboard.press('Enter');
     await sleep(200);
 
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
     await clickFirstCell(page);
@@ -70,7 +70,7 @@ test.describe('undo and redo', () => {
     await expect(page.getByTestId('formula-bar-name-input')).toHaveValue('A3');
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('');
 
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
     await clickFirstCell(page);
@@ -78,7 +78,7 @@ test.describe('undo and redo', () => {
     await expect(page.getByTestId('formula-bar-name-input')).toHaveValue('A2');
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('');
 
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
     await clickFirstCell(page);
@@ -100,26 +100,26 @@ test.describe('undo and redo', () => {
     await page.keyboard.press('Enter');
     await sleep(200);
 
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
-    await page.getByTestId('toolbar-redo').click();
+    await page.getByTestId('menubar-redo').click();
     await sleep(200);
     await clickFirstCell(page);
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('111');
 
-    await page.getByTestId('toolbar-redo').click();
+    await page.getByTestId('menubar-redo').click();
     await sleep(200);
     await clickFirstCell(page);
     await page.keyboard.press('ArrowDown');
     await expect(page.getByTestId('formula-bar-name-input')).toHaveValue('A2');
     await expect(page.getByTestId('formula-editor-trigger')).toHaveText('222');
 
-    await page.getByTestId('toolbar-redo').click();
+    await page.getByTestId('menubar-redo').click();
     await sleep(200);
     await clickFirstCell(page);
     await page.keyboard.press('ArrowDown');
@@ -129,8 +129,8 @@ test.describe('undo and redo', () => {
   });
 
   test('toolbar buttons disabled state', async ({ page }) => {
-    await expect(page.getByTestId('toolbar-undo')).toBeDisabled();
-    await expect(page.getByTestId('toolbar-redo')).toBeDisabled();
+    await expect(page.getByTestId('menubar-undo')).toBeDisabled();
+    await expect(page.getByTestId('menubar-redo')).toBeDisabled();
 
     await page.keyboard.press('Escape');
 
@@ -144,13 +144,13 @@ test.describe('undo and redo', () => {
     await page.keyboard.press('Enter');
     await sleep(200);
 
-    await expect(page.getByTestId('toolbar-undo')).not.toBeDisabled();
-    await expect(page.getByTestId('toolbar-redo')).toBeDisabled();
+    await expect(page.getByTestId('menubar-undo')).not.toBeDisabled();
+    await expect(page.getByTestId('menubar-redo')).toBeDisabled();
 
-    await page.getByTestId('toolbar-undo').click();
+    await page.getByTestId('menubar-undo').click();
     await sleep(200);
 
-    await expect(page.getByTestId('toolbar-undo')).not.toBeDisabled();
-    await expect(page.getByTestId('toolbar-redo')).not.toBeDisabled();
+    await expect(page.getByTestId('menubar-undo')).not.toBeDisabled();
+    await expect(page.getByTestId('menubar-redo')).not.toBeDisabled();
   });
 });

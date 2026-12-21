@@ -25,7 +25,10 @@ changes and literal separators from at least two examples in a selected output
 column and its adjacent input column. It fills blank output cells only and
 leaves the selection unchanged when the pattern is ambiguous.
 Sparklines (line, column and win/loss) can be inserted from the context menu
-and are supported by XLSX import/export. PDF export and Print Preview include
+and are supported by XLSX import/export. Charts round-trip through XLSX with
+axis, legend and data-label options; Excel has no native polar-area chart, so
+polar-area charts export as filled radar charts and restore on import.
+PDF export and Print Preview include
 visible worksheets and honor per-sheet paper size, orientation, scale or fit,
 margins, print area, repeated rows, and headers/footers. Pages paginate in both
 directions, and the canvas displays dashed page boundaries using those
@@ -40,8 +43,10 @@ the format does not preserve independent scroll positions for all four panes.
 Row and column outlines support nested groups, collapse/expand controls,
 context-menu grouping and XLSX outline round trips.
 Named cell styles and workbook themes are shared and serialized with the model.
-The toolbar includes built-in styles and Office/Ocean/Forest themes; custom
-styles and themes are available through the controller API. XLSX import/export
+The toolbar is organized into Office-web-style ribbon tabs (Home, Insert, Data,
+Review, View) and includes built-in styles and Office/Ocean/Forest themes;
+custom styles and themes are available through the controller API. On narrow
+screens, the toolbar scrolls horizontally. XLSX import/export
 preserves resolved cell appearance but flattens named-style and theme identity.
 Theme changes affect theme-referenced styles, not unformatted cells or explicit
 cell formatting, which takes precedence.
@@ -129,11 +134,12 @@ npm run dev
 Protocol v4 requires the server and all clients to upgrade together. Existing
 coordinate APIs and JSON remain compatible; new sheet IDs are UUIDs. Do not
 assume sheet IDs are sequential numbers. Concurrent duplicate sheet names are
-projected to deterministic, unique display/export names. Workbook structure
-protection is shared across collaborators and blocks sheet creation, deletion,
-hiding, renaming, moving, and copying; XLSX import/export preserves its optional
-password hash. Protection hashes using algorithms the editor cannot verify are
-preserved unchanged and cannot be removed from the editor.
+projected to deterministic, unique display/export names. Workbook structure protection is shared across collaborators and blocks sheet
+creation, deletion, hiding, renaming, moving, and copying; workbook window
+protection additionally locks freeze and split panes. XLSX import/export
+preserves its optional password hash. Protection hashes using algorithms the
+editor cannot verify are preserved unchanged and cannot be removed from the
+editor.
 
 The server must initialize the shared workbook before completing the first
 sync. Pass an externally owned Yjs `Doc`, optional Awareness, and a stable

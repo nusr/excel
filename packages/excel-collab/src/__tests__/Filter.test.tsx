@@ -1,7 +1,7 @@
 import { screen, fireEvent, act, render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { IController } from '../types';
-import { renderComponent, chooseSelectOption } from './util';
+import { renderComponent, chooseSelectOption, activateRibbonTab } from './util';
 import { initHeadlessController } from '../controller/headless';
 import { StateContext } from '../containers';
 import { FilterModal } from '../containers/canvas/modal/Filter';
@@ -13,6 +13,7 @@ describe('Filter.test.tsx', () => {
   beforeEach(async () => {
     const result = await renderComponent();
     controller = result.controller;
+    activateRibbonTab(controller, 'data');
   });
   test('add filter', async () => {
     act(() => {

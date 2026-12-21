@@ -78,6 +78,11 @@ export enum TokenType {
   PERCENT,
 
   /**
+   * Spill operator `#` following a reference, e.g. `A1#`.
+   */
+  SPILL,
+
+  /**
    * Less than sign `<`.
    */
   LESS,
@@ -253,6 +258,13 @@ export interface CellDataMap {
     value: ModelCellType | undefined,
     coord: Pick<IRange, 'sheetId' | 'row' | 'col'>,
   ) => ResultType[];
+
+  /**
+   * Retrieves the spill region size of a dynamic-array anchor cell.
+   * @param range - The single anchor cell to inspect.
+   * @returns The spilled row/column counts, or undefined when the cell does not spill.
+   */
+  getSpillRange?: (range: IRange) => Pick<IRange, 'rowCount' | 'colCount'> | undefined;
 
   /**
    * Retrieves a function by its name.

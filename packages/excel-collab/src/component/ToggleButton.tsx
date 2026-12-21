@@ -16,6 +16,7 @@ interface ToggleButtonProps extends Omit<RACToggleButtonProps, 'aria-label'> {
    */
   variant?: 'primary' | 'secondary' | 'quiet';
   'aria-label': string;
+  splitButton?: 'main' | 'options';
 }
 
 export function ToggleButton(props: ToggleButtonProps) {
@@ -27,6 +28,7 @@ export function ToggleButton(props: ToggleButtonProps) {
           clsx('react-aria-ToggleButton button-base', className),
         )}
         data-variant={props.variant || 'secondary'}
+        data-split-button={props.splitButton}
       >
         {composeRenderProps(props.children, (children) => (
           <span>{children}</span>

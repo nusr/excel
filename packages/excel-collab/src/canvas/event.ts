@@ -1,10 +1,14 @@
 import { IController, KeyboardEventItem, EditorStatus, IRange } from '../types';
-import { CUSTOM_FORMAT, deepEqual, paste, reactLog } from '../util';
+import { CUSTOM_FORMAT, paste } from '../util';
+import { isEqual as deepEqual } from 'es-toolkit';
+import debug from 'debug';
 import type { SplitPane } from '../types';
 import { isEditableTarget, ownsEvent } from './editorScope';
 import { keyboardEventList, scrollBar } from './shortcut';
 import { getEditorStores } from '../containers/store';
 import { flushSync } from 'react-dom';
+
+const reactLog = debug('react');
 
 function isInputEvent(event: Event): boolean {
   return isEditableTarget(event.target);

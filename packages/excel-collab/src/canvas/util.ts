@@ -8,9 +8,9 @@ import {
   DEFAULT_FORMAT_CODE,
   DEFAULT_LINE_WIDTH,
   BORDER_TYPE_MAP,
-  isEmpty,
   anyError,
 } from '../util';
+import { isEmpty } from 'es-toolkit/compat';
 import {
   CanvasOverlayPosition,
   Point,

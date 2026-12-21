@@ -30,12 +30,9 @@ import {
   iterateRange,
   FORMULA_PREFIX,
   convertWorksheetKey,
-  isEmpty,
   isFormula,
-  deepEqual,
   TEXT_FLAG,
   DEFAULT_TEXT_FORMAT_CODE,
-  omit,
   MERGE_CELL_LINE_BREAK,
   convertStringToResultType,
   compareSortValues,
@@ -53,6 +50,8 @@ import {
   applyPasteOperation,
   VALUE_PASTE_MODES,
 } from '../util';
+import { isEmpty } from 'es-toolkit/compat';
+import { isEqual as deepEqual, omit } from 'es-toolkit';
 import { shiftFormulaReferences } from '../formula/bindings';
 import { numberFormat } from '../formula/numberFormat';
 import { proxy } from 'comlink';

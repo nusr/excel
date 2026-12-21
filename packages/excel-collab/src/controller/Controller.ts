@@ -47,7 +47,6 @@ import {
   ROW_TITLE_HEIGHT,
   COL_TITLE_WIDTH,
   OUTLINE_GUTTER_SIZE,
-  controllerLog,
   EventEmitter,
   modelToChangeSet,
   getCurrentRegion,
@@ -90,6 +89,9 @@ import { SheetGeometry } from './geometry';
 import i18n from '../i18n';
 import { splitTextToColumns } from '../util/textToColumns';
 import { v4 } from 'uuid';
+import debug from 'debug';
+
+const controllerLog = debug('controller');
 
 const defaultScrollValue: Omit<ScrollValue, 'row' | 'col'> = {
   top: 0,
@@ -505,7 +507,12 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
               pageSetup: {
                 ...source.pageSetup,
                 ...(source.pageSetup.printArea
-                  ? { printArea: { ...source.pageSetup.printArea, sheetId: copy.sheetId } }
+                  ? {
+                      printArea: {
+                        ...source.pageSetup.printArea,
+                        sheetId: copy.sheetId,
+                      },
+                    }
                   : {}),
               },
             }
@@ -560,28 +567,46 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   ): WorksheetType | undefined {
     const sourceSheet = this.getSheetInfo(sheetId);
     if (!sourceSheet) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sheet-is-not-exist') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sheet-is-not-exist'),
+      });
       return undefined;
     }
     if (target === this) return this.duplicateSheet(sheetId);
     if (target.getReadOnly()) {
-      target.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      target.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return undefined;
     }
     if (move && this.getReadOnly()) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return undefined;
     }
     if (target.isWorkbookStructureProtected()) {
-      target.emit('toastMessage', { type: 'error', message: i18n.t('workbook-is-protected') });
+      target.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('workbook-is-protected'),
+      });
       return undefined;
     }
     if (move && this.isWorkbookStructureProtected()) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('workbook-is-protected') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('workbook-is-protected'),
+      });
       return undefined;
     }
     if (move && this.isSheetProtected(sheetId)) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sheet-is-protected') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sheet-is-protected'),
+      });
       return undefined;
     }
     if (move && this.getSheetList().filter((sheet) => !sheet.isHide).length < 2) {
@@ -692,7 +717,11 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     for (const rule of Object.values(source.conditionalFormats)) {
       if (rule.range.sheetId === sheetId) {
         const id = v4();
-        conditionalFormats[id] = { ...rule, id, range: rangeOnCopy(rule.range) };
+        conditionalFormats[id] = {
+          ...rule,
+          id,
+          range: rangeOnCopy(rule.range),
+        };
       }
     }
     const drawings = { ...destination.drawings };
@@ -869,7 +898,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const sheetId = range.sheetId || this.getCurrentSheetId();
     const sheet = this.getSheetInfo(sheetId);
     if (!sheet || range.colCount !== 1 || range.rowCount < 1) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('text-to-columns-one-column') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('text-to-columns-one-column'),
+      });
       return false;
     }
     const values = Array.from({ length: range.rowCount }, (_, index) =>
@@ -899,7 +931,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         }),
       )
     ) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('text-to-columns-overwrite') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('text-to-columns-overwrite'),
+      });
       return false;
     }
     values.forEach((row, rowIndex) => {
@@ -948,7 +983,13 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     if (!info) return [];
     const options: string[] = [];
     iterateRange(source, info.rowCount, info.colCount, (row, col) => {
-      const cell = this.getCell({ sheetId, row, col, rowCount: 1, colCount: 1 });
+      const cell = this.getCell({
+        sheetId,
+        row,
+        col,
+        rowCount: 1,
+        colCount: 1,
+      });
       const text = cell ? numberFormat(cell.value, cell.numberFormat) : '';
       if (text !== '' && !options.includes(text)) options.push(text);
       return false;
@@ -1025,7 +1066,12 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       rowCount: row || 1,
       colCount: col || 1,
     });
-    return { row, col, width: col ? size.width : 0, height: row ? size.height : 0 };
+    return {
+      row,
+      col,
+      width: col ? size.width : 0,
+      height: row ? size.height : 0,
+    };
   }
   scrollPane(pane: SplitPane, deltaX: number, deltaY: number, sheetId?: string): void {
     const id = sheetId || this.getCurrentSheetId();
@@ -1080,7 +1126,15 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     };
     const nextPanes = { ...panes, [pane]: next };
     const bottomRight = nextPanes.bottomRight;
-    this.setScroll({ ...scroll, row: bottomRight.row, col: bottomRight.col, panes: nextPanes }, id);
+    this.setScroll(
+      {
+        ...scroll,
+        row: bottomRight.row,
+        col: bottomRight.col,
+        panes: nextPanes,
+      },
+      id,
+    );
   }
   getFreeze(sheetId?: string) {
     const id = sheetId || this.getCurrentSheetId();
@@ -1095,7 +1149,12 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       rowCount: row || 1,
       colCount: col || 1,
     });
-    return { row, col, width: col ? size.width : 0, height: row ? size.height : 0 };
+    return {
+      row,
+      col,
+      width: col ? size.width : 0,
+      height: row ? size.height : 0,
+    };
   }
   @transaction()
   sortColumn(col: number, order: SortOrder, tableId?: string): void {
@@ -1113,7 +1172,13 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const active = this.getActiveRange().range;
     const filter = this.getFilter(sheetId);
     let range: IRange;
-    const header = { sheetId, row: filter?.range.row ?? 0, col, rowCount: 1, colCount: 1 };
+    const header = {
+      sheetId,
+      row: filter?.range.row ?? 0,
+      col,
+      rowCount: 1,
+      colCount: 1,
+    };
     if (table) {
       range = {
         sheetId,
@@ -1135,7 +1200,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     } else if (!isRow(active) && !isCol(active) && (active.rowCount > 1 || active.colCount > 1)) {
       range = { ...active, sheetId };
     } else {
-      const start = { row: isCol(active) ? 0 : active.row, col: isRow(active) ? 0 : col };
+      const start = {
+        row: isCol(active) ? 0 : active.row,
+        col: isRow(active) ? 0 : col,
+      };
       const region = getCurrentRegion(getCell, start, info);
       range = { ...region, sheetId };
       if (hasHeaderRow(getCell, region, col)) {
@@ -1146,11 +1214,17 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     if (col < range.col || col >= range.col + range.colCount || range.rowCount < 2) return;
     // Merged cells are not re-anchored when rows move, so refuse to sort through them.
     if (this.getMergeCellList(sheetId).some((merge) => containRange(merge, range))) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sort-merged-cells') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sort-merged-cells'),
+      });
       return;
     }
     if (containsSpillCell([range], this)) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('spill-cell-read-only') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('spill-cell-read-only'),
+      });
       return;
     }
     this.model.sortRange(range, [{ col, order }]);
@@ -1178,7 +1252,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   sortRangeBy(range: IRange, keys: SortKey[]): void {
     const sheetId = range.sheetId || this.getCurrentSheetId();
     if (this.getMergeCellList(sheetId).some((merge) => containRange(merge, range))) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sort-merged-cells') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sort-merged-cells'),
+      });
       return;
     }
     this.model.sortRange({ ...range, sheetId }, keys);
@@ -1221,7 +1298,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         return false;
       }
       if (legacyPasswordHash(password ?? '') !== sheet.protectionHash) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
     }
@@ -1245,11 +1325,17 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       if (!latest) return false;
       if (!latest.isProtected) return true;
       if (latest.protectionHash !== sheet.protectionHash) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
       if (!ok) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
     }
@@ -1290,27 +1376,36 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     const sheet = this.getSheetInfo(sheetId || this.getCurrentSheetId());
     return Boolean(sheet?.isProtected && sheet.protectionHash);
   }
-  protectWorkbook(isProtected: boolean, password?: string): boolean {
+  protectWorkbook(
+    isProtected: boolean,
+    password?: string,
+    options?: { lockStructure?: boolean; lockWindows?: boolean },
+  ): boolean {
     if (this.getReadOnly()) {
       controllerLog('no auth method: protectWorkbook');
-      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return false;
     }
     const current = this.model.toJSON().workbookProtection ?? {};
     if (isProtected) {
-      if (current.lockStructure) return false;
+      const lockStructure = options ? (options.lockStructure ?? false) : true;
+      const lockWindows = options?.lockWindows ?? false;
+      if (!lockStructure && !lockWindows) return false;
+      if (lockStructure && current.lockStructure) return false;
+      if (lockWindows && current.lockWindows) return false;
       this.setWorkbookProtection({
-        ...current,
-        lockStructure: true,
-        protectionHash: password
-          ? legacyPasswordHash(password)
-          : current.lockWindows
-            ? current.protectionHash
-            : undefined,
+        ...(current.lockStructure ? { lockStructure: true } : {}),
+        ...(current.lockWindows ? { lockWindows: true } : {}),
+        ...(lockStructure ? { lockStructure: true } : {}),
+        ...(lockWindows ? { lockWindows: true } : {}),
+        protectionHash: password ? legacyPasswordHash(password) : current.protectionHash,
       });
       return true;
     }
-    if (!current.lockStructure) return true;
+    if (!current.lockStructure && !current.lockWindows) return true;
     if (current.protectionHash) {
       if (
         decodeModernProtectionHash(current.protectionHash) ||
@@ -1319,25 +1414,31 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         return false;
       }
       if (legacyPasswordHash(password ?? '') !== current.protectionHash) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
     }
     this.setWorkbookProtection({
-      ...current,
       lockStructure: undefined,
-      protectionHash: current.lockWindows ? current.protectionHash : undefined,
+      lockWindows: undefined,
+      protectionHash: undefined,
     });
     return true;
   }
   async unprotectWorkbook(password = ''): Promise<boolean> {
     if (this.getReadOnly()) {
       controllerLog('no auth method: unprotectWorkbook');
-      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return false;
     }
     const current = this.model.toJSON().workbookProtection ?? {};
-    if (!current.lockStructure) return true;
+    if (!current.lockStructure && !current.lockWindows) return true;
     if (current.protectionHash) {
       let ok = false;
       try {
@@ -1347,13 +1448,19 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       }
       if (this.disposed) return false;
       const latest = this.model.toJSON().workbookProtection ?? {};
-      if (!latest.lockStructure) return true;
+      if (!latest.lockStructure && !latest.lockWindows) return true;
       if (latest.protectionHash !== current.protectionHash) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
       if (!ok) {
-        this.emit('toastMessage', { type: 'error', message: i18n.t('wrong-password') });
+        this.emit('toastMessage', {
+          type: 'error',
+          message: i18n.t('wrong-password'),
+        });
         return false;
       }
     }
@@ -1361,16 +1468,23 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.setWorkbookProtection({
       ...latest,
       lockStructure: undefined,
-      protectionHash: latest.lockWindows ? latest.protectionHash : undefined,
+      lockWindows: undefined,
+      protectionHash: undefined,
     });
     return true;
   }
   isWorkbookStructureProtected(): boolean {
     return Boolean(this.model.getRoot().get('workbookProtection').get('lockStructure'));
   }
+  isWorkbookWindowsProtected(): boolean {
+    return Boolean(this.model.getRoot().get('workbookProtection').get('lockWindows'));
+  }
   hasWorkbookProtectionPassword(): boolean {
     const protection = this.model.getRoot().get('workbookProtection');
-    return Boolean(protection.get('lockStructure') && protection.get('protectionHash'));
+    return Boolean(
+      protection.get('protectionHash') &&
+      (protection.get('lockStructure') || protection.get('lockWindows')),
+    );
   }
   @transaction(SYNC_FLAG.SKIP_UNDO_REDO)
   private setWorkbookProtection(protection: WorkbookProtection) {
@@ -1410,7 +1524,11 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       );
       data.worksheets = {
         ...data.worksheets,
-        [key]: { ...data.worksheets[key], value: override.value, formula: undefined },
+        [key]: {
+          ...data.worksheets[key],
+          value: override.value,
+          formula: undefined,
+        },
       };
     }
     return this.hooks.worker.evaluateFormula(data, formula, {
@@ -1450,7 +1568,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
           )?.toIRange()
         : undefined;
       const raw = reference
-        ? this.getCell({ ...reference, sheetId: reference.sheetId || range.sheetId })?.value
+        ? this.getCell({
+            ...reference,
+            sheetId: reference.sheetId || range.sheetId,
+          })?.value
         : text;
       return typeof raw === 'number'
         ? raw
@@ -1484,7 +1605,10 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   @transaction()
   applyNamedStyle(name: string, range: IRange): boolean {
-    const target = { ...range, sheetId: range.sheetId || this.getCurrentSheetId() };
+    const target = {
+      ...range,
+      sheetId: range.sheetId || this.getCurrentSheetId(),
+    };
     if (!this.validateRange(target) || !this.isRangeEditable(target)) return false;
     const applied = this.model.applyNamedStyle(name, target);
     if (applied) {
@@ -1514,11 +1638,17 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   undo() {
     if (this.readonly) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return;
     }
     if (this.isSheetProtected()) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sheet-is-protected') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sheet-is-protected'),
+      });
       return;
     }
     this.model.undo();
@@ -1528,11 +1658,17 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   }
   redo() {
     if (this.readonly) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('no-login-editing') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('no-login-editing'),
+      });
       return;
     }
     if (this.isSheetProtected()) {
-      this.emit('toastMessage', { type: 'error', message: i18n.t('sheet-is-protected') });
+      this.emit('toastMessage', {
+        type: 'error',
+        message: i18n.t('sheet-is-protected'),
+      });
       return;
     }
     this.model.redo();
@@ -1620,7 +1756,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     }
     if (pageSetup && inserted > 0) {
       this.model.updateSheetInfo(
-        { pageSetup: adjustPageSetup(pageSetup, 'row', insertionIndex, inserted, true) },
+        {
+          pageSetup: adjustPageSetup(pageSetup, 'row', insertionIndex, inserted, true),
+        },
         sheetId,
       );
     }
@@ -1646,7 +1784,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     }
     if (pageSetup && inserted > 0) {
       this.model.updateSheetInfo(
-        { pageSetup: adjustPageSetup(pageSetup, 'col', insertionIndex, inserted, true) },
+        {
+          pageSetup: adjustPageSetup(pageSetup, 'col', insertionIndex, inserted, true),
+        },
         sheetId,
       );
     }
@@ -1671,7 +1811,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     }
     if (pageSetup && deleted > 0) {
       this.model.updateSheetInfo(
-        { pageSetup: adjustPageSetup(pageSetup, 'col', colIndex, deleted, false) },
+        {
+          pageSetup: adjustPageSetup(pageSetup, 'col', colIndex, deleted, false),
+        },
         sheetId,
       );
     }
@@ -1696,7 +1838,9 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     }
     if (pageSetup && deleted > 0) {
       this.model.updateSheetInfo(
-        { pageSetup: adjustPageSetup(pageSetup, 'row', rowIndex, deleted, false) },
+        {
+          pageSetup: adjustPageSetup(pageSetup, 'row', rowIndex, deleted, false),
+        },
         sheetId,
       );
     }
@@ -1711,7 +1855,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.changeSet.add('customWidth');
     this.emitChange();
   }
-  private getOutlineItem(axis: 'row' | 'col', index: number, sheetId: string) {
+  getOutlineItem(axis: 'row' | 'col', index: number, sheetId: string) {
     return axis === 'row'
       ? this.model.getRowItem(index, sheetId)
       : this.model.getColItem(index, sheetId);
@@ -1920,7 +2064,13 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
         throw new RangeError('An outline group already exists for this range');
       }
     }
-    const group: OutlineGroup = { id: v4(), start, end, level: 1, collapsed: false };
+    const group: OutlineGroup = {
+      id: v4(),
+      start,
+      end,
+      level: 1,
+      collapsed: false,
+    };
     this.applyOutlineGroups(axis, [...groups, group], new Set(), start, end, id);
     return group.id;
   }
@@ -2291,7 +2441,11 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
           formula.slice(span.end);
       }
       if (formula !== cell.formula) {
-        this.model.setCell([[formula]], [], { ...coordinate, rowCount: 1, colCount: 1 });
+        this.model.setCell([[formula]], [], {
+          ...coordinate,
+          rowCount: 1,
+          colCount: 1,
+        });
         this.changeSet.add('worksheets');
       }
     }

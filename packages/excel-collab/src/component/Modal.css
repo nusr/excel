@@ -6,7 +6,7 @@
   height: var(--page-height);
   background: rgba(0 0 0 / 0.5);
   overflow: clip;
-  z-index: 100;
+  z-index: 100000;
   font-family: system-ui;
   font-size: var(--font-size);
 

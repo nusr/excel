@@ -1,3 +1,5 @@
+import { getLocalDigest } from './hash';
+
 /**
  * Excel's legacy 16-bit sheet-protection hash, written as four upper-case hex digits in
  * `sheetProtection@password`. It is an obfuscation, not a security measure, but it is what
@@ -15,8 +17,11 @@ export function legacyPasswordHash(password: string): string {
   return hash.toString(16).toUpperCase().padStart(4, '0');
 }
 
-/** Algorithms of the modern `sheetProtection` hash that WebCrypto can verify. */
-const MODERN_ALGORITHMS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] as const;
+/** Algorithms of the modern `sheetProtection` hash that we can verify — either via
+ *  the browser's WebCrypto API or via @noble/hashes for the legacy ones. */
+const WEB_CRYPTO_ALGORITHMS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] as const;
+const LOCAL_FALLBACK_ALGORITHMS = ['MD5', 'RIPEMD-160'] as const;
+const MODERN_ALGORITHMS = [...WEB_CRYPTO_ALGORITHMS, ...LOCAL_FALLBACK_ALGORITHMS] as const;
 type ModernAlgorithm = (typeof MODERN_ALGORITHMS)[number];
 
 export type ModernProtectionHash = {
@@ -116,9 +121,18 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+async function hashBytes(algorithmName: ModernAlgorithm, input: Uint8Array): Promise<Uint8Array> {
+  const local = getLocalDigest(algorithmName);
+  if (local) return local(input);
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('WebCrypto is not available');
+  return new Uint8Array(await subtle.digest(algorithmName, input as globalThis.BufferSource));
+}
+
 /**
  * ECMA-376 password hash: H0 = H(salt + UTF-16LE(password)), Hn = H(Hn-1 + LE32(n-1)).
- * Matches the values Excel and excelize write for SHA-1 / SHA-256 / SHA-384 / SHA-512.
+ * Matches the values Excel and excelize write. SHA-1 / SHA-256 / SHA-384 / SHA-512 use
+ * WebCrypto; MD5 and RIPEMD-160 use @noble/hashes because WebCrypto lacks them.
  */
 export async function modernPasswordHash(
   password: string,
@@ -126,8 +140,6 @@ export async function modernPasswordHash(
   saltValue: string,
   spinCount: number,
 ): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error('WebCrypto is not available');
   const salt = base64ToBytes(saltValue);
   const input = new Uint8Array(salt.length + password.length * 2);
   input.set(salt);
@@ -136,13 +148,13 @@ export async function modernPasswordHash(
     input[salt.length + i * 2] = code & 0xff;
     input[salt.length + i * 2 + 1] = code >> 8;
   }
-  let hash = new Uint8Array(await subtle.digest(algorithmName, input));
+  let hash = await hashBytes(algorithmName, input);
   const buffer = new Uint8Array(hash.length + 4);
   const view = new DataView(buffer.buffer);
   for (let i = 0; i < spinCount; i++) {
     buffer.set(hash);
     view.setUint32(hash.length, i, true);
-    hash = new Uint8Array(await subtle.digest(algorithmName, buffer));
+    hash = await hashBytes(algorithmName, buffer);
   }
   return bytesToBase64(hash);
 }

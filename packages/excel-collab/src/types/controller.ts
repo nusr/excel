@@ -19,6 +19,7 @@ import {
   SeriesOptions,
   TextToColumnsOptions,
   MentionNotification,
+  CustomItem,
 } from './model';
 import type { ResultType } from './parser';
 import { CanvasOverlayPosition, IHooks, DocumentItem } from './components';
@@ -85,6 +86,7 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   groupCols(col: number, count: number, sheetId?: string): string;
   ungroupCols(col: number, count: number, sheetId?: string): boolean;
   toggleOutline(axis: 'row' | 'col', start: number, groupId: string, sheetId?: string): void;
+  getOutlineItem(axis: 'row' | 'col', index: number, sheetId?: string): CustomItem;
 
   /**
    * Pastes content from the clipboard.
@@ -182,11 +184,20 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   /** True when every cell in the range is unlocked, or the sheet is not protected. */
   isRangeEditable(range: IRange): boolean;
   hasProtectionPassword(sheetId?: string): boolean;
-  /** Protects workbook structure (adding, deleting, hiding, renaming or moving sheets). */
-  protectWorkbook(isProtected: boolean, password?: string): boolean;
-  /** Removes workbook structure protection after verifying a legacy or modern hash. */
+  /**
+   * Protects workbook structure (adding, deleting, hiding, renaming or moving sheets)
+   * and optionally the window layout (freeze and split panes). When `options` is
+   * omitted only the structure is locked.
+   */
+  protectWorkbook(
+    isProtected: boolean,
+    password?: string,
+    options?: { lockStructure?: boolean; lockWindows?: boolean },
+  ): boolean;
+  /** Removes workbook protection (structure and windows) after verifying a legacy or modern hash. */
   unprotectWorkbook(password?: string): Promise<boolean>;
   isWorkbookStructureProtected(): boolean;
+  isWorkbookWindowsProtected(): boolean;
   hasWorkbookProtectionPassword(): boolean;
 
   /** Evaluates a formula in the worker, optionally with one cell's value replaced. */

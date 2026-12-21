@@ -20,7 +20,8 @@ import {
   Legend,
 } from 'chart.js';
 import type { ChartType, DefaultDataPoint, ChartComponentLike } from 'chart.js';
-import { parseNumber, deepEqual } from '../../util';
+import { CHART_COLORS, parseNumber } from '../../util';
+import { isEqual as deepEqual } from 'es-toolkit';
 import { getThemeColor } from '../../theme';
 import type { FloatElementItem } from '../../containers/store';
 import styles from './chart.module.css';
@@ -176,19 +177,6 @@ const dataLabelPlugin: Plugin<ChartType> = {
   },
 };
 
-const CHART_COLORS = [
-  '#4E79A7',
-  '#F28E2B',
-  '#E15759',
-  '#76B7B2',
-  '#59A14F',
-  '#EDC948',
-  '#B07AA1',
-  '#FF9DA7',
-  '#9C755F',
-  '#79706E',
-];
-
 function getColor(index: number): string {
   const count = CHART_COLORS.length;
   return CHART_COLORS[((Math.floor(index) % count) + count) % count];
@@ -198,12 +186,14 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
   const { chartType, width, height, labels, datasets, uuid, title, chartOptions = {} } = props;
   const isArea = chartType === 'area' || chartType === 'stackedArea';
   const isStacked = chartType === 'stackedBar' || chartType === 'stackedArea';
+  const seriesColors = chartOptions.seriesColors ?? [];
+  const colorAt = (index: number) => seriesColors[index] || getColor(index);
   const commonData = {
     labels,
     datasets: datasets.map((v, i) => ({
       ...v,
-      backgroundColor: getColor(i),
-      borderColor: getColor(i),
+      backgroundColor: colorAt(i),
+      borderColor: colorAt(i),
       ...(isArea ? { fill: true } : {}),
       ...(isStacked ? { stack: 'stacked' } : {}),
     })),
@@ -258,6 +248,11 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
               y: {
                 display: chartOptions.showYAxis !== false,
                 stacked: isStacked,
+                ...(chartOptions.yAxisMin !== undefined ? { min: chartOptions.yAxisMin } : {}),
+                ...(chartOptions.yAxisMax !== undefined ? { max: chartOptions.yAxisMax } : {}),
+                ...(chartOptions.yAxisMajorUnit !== undefined
+                  ? { ticks: { stepSize: chartOptions.yAxisMajorUnit } }
+                  : {}),
                 title: {
                   display: Boolean(chartOptions.yAxisTitle),
                   text: chartOptions.yAxisTitle,
@@ -278,7 +273,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
       labels,
       datasets: datasets.map((dataset) => ({
         ...dataset,
-        backgroundColor: dataset.data.map((_, index) => getColor(index)),
+        backgroundColor: dataset.data.map((_, index) => colorAt(index)),
       })),
     };
     node = <Pie {...extra} data={data} />;
@@ -286,7 +281,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
     const data = {
       labels,
       datasets: datasets.map((v, i) => {
-        const color = getColor(i);
+        const color = colorAt(i);
         return {
           ...v,
           fill: true,
@@ -306,7 +301,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
         return {
           label: v.label,
           data: v.data.map((t, i) => ({ y: t, x: parseNumber(labels[i])[1] })),
-          backgroundColor: getColor(i),
+          backgroundColor: colorAt(i),
         };
       }),
     };
@@ -315,7 +310,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
     const data = {
       labels,
       datasets: datasets.map((v) => {
-        const list = v.data.map((_, index) => getColor(index));
+        const list = v.data.map((_, index) => colorAt(index));
         return {
           ...v,
           backgroundColor: list,

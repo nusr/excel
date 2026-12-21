@@ -5,10 +5,10 @@ import {
   DrawingElement,
   StyleType,
   IRange,
+  TableItem,
+  NamedStyle,
 } from '../../types';
 import { createStore } from 'zustand/vanilla';
-
-export type SheetItem = Required<Pick<WorksheetType, 'sheetId' | 'isHide' | 'name' | 'tabColor'>>;
 
 export type FloatElementItem = DrawingElement & {
   labels: string[];
@@ -16,6 +16,11 @@ export type FloatElementItem = DrawingElement & {
   top: number;
   left: number;
 };
+
+/** Ribbon tabs, mirroring Excel for the web. */
+export type RibbonTab = 'home' | 'insert' | 'data' | 'review' | 'view';
+
+export const RIBBON_TABS: RibbonTab[] = ['home', 'insert', 'data', 'review', 'view'];
 
 export interface CoreStore {
   editorStatus: EditorStatus;
@@ -27,7 +32,8 @@ export interface CoreStore {
   isFilter: boolean;
   defineNames: string[];
   fontFamilies: OptionItem[];
-  sheetList: SheetItem[];
+  sheetList: WorksheetType[];
+  isWorkbookProtected: boolean;
   drawings: FloatElementItem[];
   /** Style picked up by the format painter; applied to the next selection. */
   formatPainterStyle?: Partial<StyleType>;
@@ -36,6 +42,10 @@ export interface CoreStore {
   /** Mirror of the controller's view zoom for the toolbar. */
   zoom: number;
   formulaReferences: Array<{ range: IRange; color: string; active: boolean }>;
+  tables: TableItem[];
+  namedStyles: NamedStyle[];
+  /** Active ribbon tab shown in the toolbar. */
+  ribbonTab: RibbonTab;
 }
 
 export type CoreStoreAction = {
@@ -43,12 +53,13 @@ export type CoreStoreAction = {
   setEditorStatus(status: EditorStatus, initialValue?: string): void;
   setDefineNames(list: string[]): void;
   setFontFamilies(list: OptionItem[]): void;
-  setSheetList(list: SheetItem[]): void;
+  setSheetList(list: WorksheetType[]): void;
   setDrawings(drawings: FloatElementItem[]): void;
   setFormatPainterStyle(style: Partial<StyleType> | undefined): void;
   setFindReplace(mode: 'find' | 'replace' | undefined): void;
   setZoom(zoom: number): void;
   setFormulaReferences(references: CoreStore['formulaReferences']): void;
+  setRibbonTab(tab: RibbonTab): void;
 };
 
 const initState: CoreStore = {
@@ -64,6 +75,10 @@ const initState: CoreStore = {
   drawings: [],
   zoom: 1,
   formulaReferences: [],
+  tables: [],
+  namedStyles: [],
+  isWorkbookProtected: false,
+  ribbonTab: 'home',
 };
 
 export const createCoreStore = () =>
@@ -98,5 +113,8 @@ export const createCoreStore = () =>
     },
     setFormulaReferences(formulaReferences) {
       set({ formulaReferences });
+    },
+    setRibbonTab(tab) {
+      set({ ribbonTab: tab });
     },
   }));

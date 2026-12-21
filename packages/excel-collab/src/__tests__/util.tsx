@@ -2,6 +2,15 @@ import { screen, fireEvent, render, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ExcelEditor, StateContext } from '../containers';
 import { initHeadlessController } from '../controller/headless';
+import { getEditorStores, type RibbonTab } from '../containers/store';
+import type { IController } from '../types';
+
+/** Switches the ribbon tab, like clicking a tab in the menubar. */
+export function activateRibbonTab(controller: IController, tab: RibbonTab) {
+  act(() => {
+    getEditorStores(controller).core.getState().setRibbonTab(tab);
+  });
+}
 
 export function type(content: string, isEnter = true) {
   fireEvent.click(screen.getByTestId('formula-editor-trigger'));

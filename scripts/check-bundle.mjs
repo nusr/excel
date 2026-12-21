@@ -32,8 +32,21 @@ for (const [name, code] of mainThread) {
   if (code.includes('gammaln')) errors.push(`${name} bundles the formula engine`);
 }
 
+// Main-thread size budgets. Raise deliberately when a feature genuinely needs the bytes.
+const SIZE_BUDGETS = {
+  'index.umd.js': 3_000_000,
+  'index.es.js': 1_100_000,
+  'workerMethod.mjs': 400_000,
+  'protocol.mjs': 60_000,
+};
+
+for (const [name, budget] of Object.entries(SIZE_BUDGETS)) {
+  const size = readFileSync(join(lib, name)).byteLength;
+  if (size > budget) errors.push(`${name} is ${size} bytes, over the ${budget} byte budget`);
+}
+
 if (errors.length > 0) {
   console.error(`Bundle check failed:\n${errors.map((error) => `  - ${error}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`Bundle check passed (${mainThread.length} main-thread files, UMD).`);
+console.log(`Bundle check passed (${mainThread.length} main-thread files, UMD, size budgets).`);

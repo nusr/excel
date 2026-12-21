@@ -107,7 +107,11 @@ export const DefineName: React.FunctionComponent<Props> = memo(({ displayName, d
         inputRef={ref}
       />
       <MenuTrigger>
-        <Button data-testid="formula-bar-name-trigger" aria-label="Select list trigger">
+        <Button
+          data-testid="formula-bar-name-trigger"
+          aria-label="Select list trigger"
+          splitButton="options"
+        >
           <ChevronDown />
         </Button>
         <Menu

@@ -76,6 +76,9 @@ function i18nConfig() {
     init: (): Promise<void> => activate(remembered()),
     t: (key: TranslationKeys, options: Record<string, string | number> = {}) => {
       const template = dictionaries.get(currentLanguage)?.[key] ?? english[key];
+      if (!template) {
+        throw new Error(`i18n not found key: "${key}"`);
+      }
       return template.replace(/{{([a-z]+)}}/gi, (_, name: string) => {
         if (name in options) {
           return String(options[name]);

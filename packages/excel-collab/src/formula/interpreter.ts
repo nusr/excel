@@ -14,6 +14,10 @@ import {
   ArrayExpression,
   CellRangeExpression,
   MissingExpression,
+  SpillExpression,
+  InvokeExpression,
+  IntersectionExpression,
+  ReferenceListExpression,
 } from './expression';
 import { anyError } from '../util';
 import { getCustomError } from './functions';
@@ -23,11 +27,22 @@ import { convertDateToNumber } from './numberFormat';
 import { parseStructuredReference } from './structuredReference';
 
 type Scalar = ResultType | null;
-type Value = Scalar | SheetRange | Value[];
+type Value = Scalar | SheetRange | Value[] | LambdaFunction;
+
+/** Closure produced by `LAMBDA`: parameter names, body expression and captured scope. */
+class LambdaFunction {
+  constructor(
+    readonly params: string[],
+    readonly body: Expression,
+    readonly closure: Map<string, Value>,
+  ) {}
+}
 
 export class Interpreter implements Visitor {
   private readonly expressions: Expression[];
   private readonly cellDataMap: CellDataMap;
+  /** Names bound by `LET` / `LAMBDA`; shadow defined names only inside the current call. */
+  private scope = new Map<string, Value>();
   private currentCoord: Pick<IRange, 'sheetId' | 'row' | 'col'>;
   constructor(
     expressions: Expression[],
@@ -91,6 +106,8 @@ export class Interpreter implements Visitor {
   }
   visitCallExpression(expr: CallExpression): Value {
     const name = expr.name.value;
+    const bound = this.scope.get(name.toLowerCase());
+    if (bound instanceof LambdaFunction) return this.invoke(bound, expr.params);
     const argument = (index: number) => this.evaluate(expr.params[index]);
     const scalar = (index: number) => this.getOneValue(argument(index));
     if (name === 'IF') {
@@ -119,6 +136,8 @@ export class Interpreter implements Visitor {
     if (name === 'INDEX') return this.index(expr);
     if (name === 'OFFSET') return this.offset(expr);
     if (name === 'INDIRECT') return this.indirect(expr);
+    if (name === 'LET') return this.letExpression(expr);
+    if (name === 'LAMBDA') return this.lambdaExpression(expr);
     if (
       [
         'ISERROR',
@@ -153,7 +172,11 @@ export class Interpreter implements Visitor {
     }
     throw getCustomError('#NAME?');
   }
-  visitCellExpression(data: CellExpression): SheetRange {
+  visitCellExpression(data: CellExpression): Value {
+    if (!data.sheetName) {
+      const scoped = this.scope.get(data.value.value.toLowerCase());
+      if (scoped !== undefined) return scoped;
+    }
     let sheetId = '';
     if (data.sheetName) {
       const sheetInfo = this.cellDataMap.getSheetInfo('', data.sheetName.value);
@@ -301,6 +324,7 @@ export class Interpreter implements Visitor {
           a instanceof SheetRange
         ) {
           b = this.visitCellExpression(expr.right);
+          if (!(b instanceof SheetRange)) throw getCustomError('#REF!');
           b.sheetId = a.sheetId;
         } else {
           b = this.evaluate(expr.right);
@@ -318,6 +342,54 @@ export class Interpreter implements Visitor {
   }
   visitGroupExpression(expr: GroupExpression): any {
     return this.evaluate(expr.value);
+  }
+  visitIntersectionExpression(expr: IntersectionExpression): Value {
+    const left = this.evaluate(expr.left);
+    const right = this.evaluate(expr.right);
+    if (!(left instanceof SheetRange) || !(right instanceof SheetRange)) {
+      throw getCustomError('#VALUE!');
+    }
+    if (left.sheetId !== right.sheetId) throw getCustomError('#NULL!');
+    const leftSize = this.dimensions(left);
+    const rightSize = this.dimensions(right);
+    const row = Math.max(left.row, right.row);
+    const col = Math.max(left.col, right.col);
+    const rowEnd = Math.min(left.row + leftSize.rows, right.row + rightSize.rows);
+    const colEnd = Math.min(left.col + leftSize.cols, right.col + rightSize.cols);
+    if (row >= rowEnd || col >= colEnd) throw getCustomError('#NULL!');
+    return new SheetRange(row, col, rowEnd - row, colEnd - col, left.sheetId);
+  }
+  visitReferenceListExpression(expr: ReferenceListExpression): Value {
+    const matrices = expr.items.map((item) => this.matrix(this.evaluate(item)));
+    const cols = Math.max(...matrices.map((matrix) => matrix[0]?.length ?? 0));
+    const rows: Scalar[][] = [];
+    for (const matrix of matrices) {
+      for (const line of matrix) {
+        rows.push(Array.from({ length: cols }, (_, col) => line[col] ?? null));
+      }
+    }
+    return rows;
+  }
+  visitInvokeExpression(expr: InvokeExpression): Value {
+    const callee = this.evaluate(expr.callee);
+    if (!(callee instanceof LambdaFunction)) throw getCustomError('#VALUE!');
+    return this.invoke(callee, expr.params);
+  }
+  visitSpillExpression(expr: SpillExpression): Value {
+    const value = this.evaluate(expr.value);
+    if (!(value instanceof SheetRange)) throw getCustomError('#REF!');
+    const { rows, cols } = this.dimensions(value);
+    const spill = rows === 1 && cols === 1 ? this.cellDataMap.getSpillRange?.(value) : undefined;
+    if (!spill || spill.rowCount < 1 || spill.colCount < 1) throw getCustomError('#REF!');
+    const range = new SheetRange(
+      value.row,
+      value.col,
+      spill.rowCount,
+      spill.colCount,
+      value.sheetId,
+    );
+    this.dimensions(range);
+    return range;
   }
   visitArrayExpression(expr: ArrayExpression) {
     const result = expr.value.map((item) => this.getOneValue(this.evaluate(item)));
@@ -347,6 +419,7 @@ export class Interpreter implements Visitor {
     return value;
   }
   private getRangeCellValue(value: Value): Scalar | Value[] {
+    if (value instanceof LambdaFunction) throw getCustomError('#VALUE!');
     if (value instanceof SheetRange) {
       if (value.colCount === value.rowCount && value.colCount === 1) {
         return this.readCell(value);
@@ -365,6 +438,9 @@ export class Interpreter implements Visitor {
     right: Value,
     operation: (left: Scalar, right: Scalar) => Scalar,
   ): Value {
+    if (left instanceof LambdaFunction || right instanceof LambdaFunction) {
+      throw getCustomError('#VALUE!');
+    }
     if (
       !(left instanceof SheetRange || Array.isArray(left)) &&
       !(right instanceof SheetRange || Array.isArray(right))
@@ -397,6 +473,7 @@ export class Interpreter implements Visitor {
     return rows === 1 && cols === 1 ? result[0][0] : result;
   }
   private mapUnary(value: Value, operation: (value: Scalar) => Scalar): Value {
+    if (value instanceof LambdaFunction) throw getCustomError('#VALUE!');
     if (!(value instanceof SheetRange || Array.isArray(value))) return operation(value);
     const matrix = this.matrix(value);
     const result = matrix.map((row) => row.map(operation));
@@ -410,6 +487,13 @@ export class Interpreter implements Visitor {
   }
 
   private flatten(value: Value): ResultType[] {
+    if (value instanceof SheetRange) {
+      const { rows, cols } = this.dimensions(value);
+      if (rows !== 1 || cols !== 1)
+        return this.matrix(value)
+          .flat()
+          .map((item) => item ?? 0);
+    }
     const result = this.getRangeCellValue(value);
     return Array.isArray(result) ? result.flatMap((item) => this.flatten(item)) : [result ?? 0];
   }
@@ -441,6 +525,7 @@ export class Interpreter implements Visitor {
   }
 
   private matrix(value: Value): Scalar[][] {
+    if (value instanceof LambdaFunction) throw getCustomError('#VALUE!');
     if (value instanceof SheetRange) {
       const { rows, cols } = this.dimensions(value);
       return Array.from({ length: rows }, (_, row) =>
@@ -561,6 +646,62 @@ export class Interpreter implements Visitor {
     );
     this.dimensions(range);
     return range;
+  }
+
+  private letExpression(expr: CallExpression): Value {
+    this.checkArity(expr, 3, 253);
+    if (expr.params.length % 2 === 0) throw getCustomError('#VALUE!');
+    const previous = new Map<string, Value | undefined>();
+    try {
+      for (let index = 0; index < expr.params.length - 1; index += 2) {
+        const name = this.parameterName(expr.params[index]);
+        if (previous.has(name)) throw getCustomError('#VALUE!');
+        previous.set(name, this.scope.get(name));
+        this.scope.set(name, this.evaluate(expr.params[index + 1]));
+      }
+      return this.evaluate(expr.params[expr.params.length - 1]);
+    } finally {
+      for (const [name, value] of previous) {
+        if (value === undefined) this.scope.delete(name);
+        else this.scope.set(name, value);
+      }
+    }
+  }
+
+  private lambdaExpression(expr: CallExpression): Value {
+    this.checkArity(expr, 2, 253);
+    const params: string[] = [];
+    for (let index = 0; index < expr.params.length - 1; index++) {
+      const name = this.parameterName(expr.params[index]);
+      if (params.includes(name)) throw getCustomError('#VALUE!');
+      params.push(name);
+    }
+    return new LambdaFunction(params, expr.params[expr.params.length - 1], new Map(this.scope));
+  }
+
+  /** Reads the name slot of `LET` / `LAMBDA`; cell-like names such as `A1` are rejected. */
+  private parameterName(expr: Expression): string {
+    if (!(expr instanceof CellExpression) || expr.sheetName) throw getCustomError('#VALUE!');
+    const { type, value } = expr.value;
+    if (type !== TokenType.DEFINED_NAME && type !== TokenType.COLUMN) {
+      throw getCustomError('#NAME?');
+    }
+    return value.toLowerCase();
+  }
+
+  private invoke(fn: LambdaFunction, params: Expression[]): Value {
+    if (params.length !== fn.params.length) throw getCustomError('#VALUE!');
+    const args = params.map((item) =>
+      item instanceof MissingExpression ? null : this.evaluate(item),
+    );
+    const scope = this.scope;
+    this.scope = new Map(fn.closure);
+    try {
+      fn.params.forEach((name, index) => this.scope.set(name, args[index]));
+      return this.evaluate(fn.body);
+    } finally {
+      this.scope = scope;
+    }
   }
 
   private indirect(expr: CallExpression): SheetRange {

@@ -27,6 +27,8 @@ import {
   injectAutoFilters,
   injectConditionalFormatAttributes,
   injectChartOptions,
+  injectPolarAreaRadarStyle,
+  injectSeriesColors,
   injectOutlineState,
   injectProtectionPasswords,
   injectWorkbookProtection,
@@ -76,7 +78,7 @@ const CHART_TYPES: Record<ModelChartType, ExcelizeChartType | undefined> = {
   radar: 'Radar',
   doughnut: 'Doughnut',
   bubble: 'Bubble',
-  polarArea: undefined,
+  polarArea: 'Radar',
   area: 'Area',
   stackedArea: 'AreaStacked',
   stackedBar: 'ColStacked',
@@ -624,6 +626,7 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
       const range = drawing.chartRange;
       const dataSheet = names[range.sheetId] ?? name;
       const quoted = `'${dataSheet.replace(/'/g, "''")}'`;
+      const chartOptions = drawing.chartOptions ?? {};
       const series = Array.from({ length: range.rowCount }, (_, i) => {
         const row = range.row + i + 1;
         const first = intToColumnName(range.col);
@@ -633,7 +636,6 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
           Values: `${quoted}!$${first}$${row}:$${last}$${row}`,
         };
       });
-      const chartOptions = drawing.chartOptions ?? {};
       const axisTitle = (text?: string) => (text ? { Paragraph: [{ Text: text }] } : undefined);
       checkExcelize(
         file.AddChart(name, cell, {
@@ -651,6 +653,11 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
           YAxis: {
             None: chartOptions.showYAxis === false,
             Title: axisTitle(chartOptions.yAxisTitle),
+            ...(chartOptions.yAxisMin !== undefined ? { Minimum: chartOptions.yAxisMin } : {}),
+            ...(chartOptions.yAxisMax !== undefined ? { Maximum: chartOptions.yAxisMax } : {}),
+            ...(chartOptions.yAxisMajorUnit !== undefined
+              ? { MajorUnit: chartOptions.yAxisMajorUnit }
+              : {}),
           },
           PlotArea: { ShowVal: chartOptions.showDataLabels ?? false },
           Dimension: { Width: Math.round(drawing.width), Height: Math.round(drawing.height) },
@@ -804,7 +811,15 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
     withOutlineState,
     exportedCharts.map((drawing) => drawing.chartOptions),
   );
-  return injectWorkbookProtection(withChartOptions, model.workbookProtection);
+  const withPolarAreaStyle = injectPolarAreaRadarStyle(
+    withChartOptions,
+    exportedCharts.map((drawing) => drawing.chartType === 'polarArea'),
+  );
+  const withSeriesColors = injectSeriesColors(
+    withPolarAreaStyle,
+    exportedCharts.map((drawing) => drawing.chartOptions?.seriesColors),
+  );
+  return injectWorkbookProtection(withSeriesColors, model.workbookProtection);
 }
 
 function convertWorkbookContentType(data: Uint8Array, contentType: string): Uint8Array {

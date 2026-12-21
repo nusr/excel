@@ -22,7 +22,7 @@ const Excel = lazy(async () => {
           {...excelProps}
           menubarLeftChildren={
             <div style={{ paddingLeft: 8 }}>
-              <Button onPress={onHome} aria-label="Home">
+              <Button variant="quiet" onPress={onHome} aria-label="Home">
                 Home
               </Button>
             </div>

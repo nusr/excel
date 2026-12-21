@@ -1,4 +1,4 @@
-import { sleep, MAIN_CANVAS, test, expect } from './util';
+import { sleep, MAIN_CANVAS, test, expect, activateRibbonTab } from './util';
 
 test('context menu supports keyboard opening and Escape dismissal', async ({
   page,
@@ -88,6 +88,7 @@ test('drawing context menu opens a dialog and closes it independently', async ({
   await page.keyboard.type('1');
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowUp');
+  await activateRibbonTab(page, 'insert');
   await page.getByTestId('toolbar-chart').click();
   const drawing = page.getByTestId('float-element');
   await expect(drawing).toBeVisible();
@@ -106,6 +107,7 @@ test('drawing resize persists after pointer release', async ({ page }) => {
   await page.keyboard.type('1');
   await page.keyboard.press('Enter');
   await page.keyboard.press('ArrowUp');
+  await activateRibbonTab(page, 'insert');
   await page.getByTestId('toolbar-chart').click();
   const drawing = page.getByTestId('float-element');
   await drawing.click();
@@ -273,6 +275,29 @@ test('context menu paste option', async ({ page }) => {
   await expect(page.getByTestId('formula-editor-trigger')).toHaveText('Paste Test');
 });
 
+test('context menu keeps paste options in a submenu', async ({ page }) => {
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('Paste Options Test');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await page.getByTestId('toolbar-copy').click();
+  await sleep(100);
+  await page.keyboard.press('ArrowDown');
+
+  await page.getByTestId(MAIN_CANVAS).click({
+    button: 'right',
+    position: { x: 100, y: 50 },
+  });
+  const pasteOptions = page.getByTestId('context-menu-paste-options');
+  await expect(pasteOptions).toBeVisible();
+  await pasteOptions.hover();
+  await sleep(200);
+  await page.getByTestId('context-menu-paste-values').click();
+  await sleep(50);
+
+  await expect(page.getByTestId('formula-editor-trigger')).toHaveText('Paste Options Test');
+});
+
 test('context menu has insert row options', async ({ page }) => {
   await page.keyboard.press('Escape');
 
@@ -328,7 +353,6 @@ test('context menu has insert column options', async ({ page }) => {
 test('context menu has delete options', async ({ page }) => {
   await page.keyboard.press('Escape');
 
-  // Right click on the triangle (top-left corner) to open context menu
   await page.getByTestId(MAIN_CANVAS).click({
     button: 'right',
     position: { x: 10, y: 10 },
@@ -337,4 +361,14 @@ test('context menu has delete options', async ({ page }) => {
   await expect(page.getByTestId('context-menu')).toBeVisible();
   const deleteButton = page.getByTestId('context-menu-delete');
   await expect(deleteButton).toBeVisible();
+});
+
+test('context menu uses the canvas position after a layout shift', async ({ page }) => {
+  const canvas = page.getByTestId(MAIN_CANVAS);
+  await canvas.click({ position: { x: 10, y: 10 } });
+  await page.getByTestId('canvas-container').evaluate((element) => {
+    element.style.transform = 'translateY(-20px)';
+  });
+  await canvas.click({ button: 'right', position: { x: 10, y: 10 } });
+  await expect(page.getByTestId('context-menu-delete')).toBeVisible();
 });

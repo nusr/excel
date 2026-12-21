@@ -20,3 +20,42 @@
   align-items: center;
   gap: var(--spacing-2);
 }
+
+.ribbon-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+}
+
+.menubar-quick-access,
+.menubar-document {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding-left: var(--spacing-2);
+  border-left: 1px solid var(--border-color);
+}
+
+.ribbon-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  height: auto;
+  padding: var(--spacing-1) var(--spacing-3);
+  border-radius: var(--radius, 4px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ribbon-tab:hover {
+  background: var(--highlight-hover);
+}
+
+.ribbon-tab[data-active] {
+  background: var(--highlight-pressed);
+  font-weight: 600;
+}
