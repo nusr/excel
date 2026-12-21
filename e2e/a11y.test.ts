@@ -4,7 +4,7 @@ import { expect, test } from './util';
 // Existing debt in the desktop UI, pinned by count so new instances fail the check.
 // Fixing these needs visual design changes, so they are tracked here instead of ignored.
 const KNOWN_VIOLATIONS = new Map([
-  ['color-contrast', 7],
+  ['color-contrast', 1],
   ['label-content-name-mismatch', 3],
 ]);
 

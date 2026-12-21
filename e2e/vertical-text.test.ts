@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { test, expect } from './util';
+import { sleep, test, expect } from './util';
 
 test('vertical text can be selected and saved in the workbook', async ({ page }) => {
   await page.getByTestId('sheet-bar-add-sheet').click();
@@ -15,6 +15,7 @@ test('vertical text can be selected and saved in the workbook', async ({ page })
 
   await page.getByTestId('menubar-excel-trigger').click();
   await page.getByRole('menuitem', { name: /export/i }).hover();
+  await sleep(200);
   const pending = page.waitForEvent('download');
   await page.getByTestId('menubar-export-json').click();
   const file = await (await pending).path();

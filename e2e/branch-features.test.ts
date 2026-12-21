@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { MAIN_CANVAS, test, expect } from './util';
+import { MAIN_CANVAS, sleep, test, expect } from './util';
 
 // CI WebKit uses CPU canvas rendering, so these multi-export workflows can exceed 30s there.
 test.beforeEach(({ browserName }) => {
@@ -38,6 +38,7 @@ async function openContextMenu(page: Page, x = 80, y = 57) {
 async function exportModel(page: Page): Promise<ExportedModel> {
   await page.getByTestId('menubar-excel-trigger').click();
   await page.getByRole('menuitem', { name: /export/i }).hover();
+  await sleep(200);
   const pending = page.waitForEvent('download');
   await page.getByTestId('menubar-export-json').click();
   const file = await (await pending).path();
@@ -48,6 +49,7 @@ async function exportModel(page: Page): Promise<ExportedModel> {
 async function roundTripXlsx(page: Page) {
   await page.getByTestId('menubar-excel-trigger').click();
   await page.getByRole('menuitem', { name: /export/i }).hover();
+  await sleep(200);
   const pending = page.waitForEvent('download');
   await page.getByTestId('menubar-export-more-xlsx').click();
   const download = await pending;

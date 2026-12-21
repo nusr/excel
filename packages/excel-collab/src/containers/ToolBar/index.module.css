@@ -27,7 +27,7 @@
 .toolbar-group-label {
   font-size: 11px;
   line-height: 1;
-  color: var(--text-color-disabled, rgba(128, 128, 128, 0.9));
+  color: var(--text-color-placeholder, rgba(110, 110, 110, 0.9));
   white-space: nowrap;
 }
 

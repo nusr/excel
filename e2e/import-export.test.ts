@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test, expect, type Page } from '@playwright/test';
-import { gotoHomePage } from './util';
+import { gotoHomePage, sleep } from './util';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => performance.setResourceTimingBufferSize(2000));
@@ -36,6 +36,7 @@ test('CSV and JSON operations do not load Excelize', async ({ page }) => {
   for (const ext of ['csv', 'json']) {
     await page.getByTestId('menubar-excel-trigger').click();
     await page.getByRole('menuitem', { name: /export/i }).hover();
+    await sleep(200);
     const download = page.waitForEvent('download');
     await page
       .getByTestId(ext === 'json' ? 'menubar-export-json' : 'menubar-export-more-csv')
@@ -56,6 +57,7 @@ test('PDF export downloads a generated PDF without loading Excelize', async ({ p
   await page.keyboard.press('Escape');
   await page.getByTestId('menubar-excel-trigger').click();
   await page.getByRole('menuitem', { name: /export/i }).hover();
+  await sleep(200);
   const pending = page.waitForEvent('download');
   await page.getByTestId('menubar-export-more-pdf').click();
   const download = await pending;
@@ -91,6 +93,7 @@ for (const transport of ['http-gzip', 'raw-gzip']) {
     await page.keyboard.press('Escape');
     await page.getByTestId('menubar-excel-trigger').click();
     await page.getByRole('menuitem', { name: /export/i }).hover();
+    await sleep(200);
     const pending = page.waitForEvent('download');
     await page.getByTestId('menubar-export-more-xlsx').click();
     const download = await pending;
