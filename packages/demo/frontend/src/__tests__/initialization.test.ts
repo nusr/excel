@@ -1,6 +1,5 @@
 import { vi } from 'vitest';
 import { getDocId, getProvider } from '../util';
-import template from '../../../../../scripts/model.json';
 
 vi.mock('../constant', () => ({
   VITE_DEFAULT_EXCEL_ID: '',
@@ -14,20 +13,13 @@ beforeEach(() => {
 
 test('initializes a missing template before allowing navigation on user-created documents', async () => {
   const callback = vi.fn().mockResolvedValue(undefined);
-  const drawings = JSON.stringify(template.drawings);
 
   const provider = await getProvider(callback);
   const document = await provider.getDocument('initialization-test');
 
   expect(callback).not.toHaveBeenCalled();
   expect(document?.name).toBe('Template');
-  const content = JSON.parse(document!.content!);
-  expect(Object.values(content.drawings)).not.toContainEqual(
-    expect.objectContaining({
-      type: 'floating-picture',
-    }),
-  );
-  expect(JSON.stringify(template.drawings)).toBe(drawings);
+  expect(document?.content).toBeUndefined();
 
   await provider.addDocument('user-created');
   expect(callback).toHaveBeenCalledWith(provider, 'user-created');

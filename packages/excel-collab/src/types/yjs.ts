@@ -6,11 +6,13 @@ import type {
   DrawingElement,
   AutoFilterItem,
   TableItem,
+  PivotTableItem,
   ModelScroll,
   ConditionalFormatRule,
   NamedStyle,
   WorkbookTheme,
   WorkbookProtection,
+  WorkbookSettings,
 } from './model';
 import type { IRange } from './range';
 
@@ -59,6 +61,7 @@ export type YCustomSize = TypedMap<Record<string, CustomItem>>;
 export type YDrawings = TypedMap<Record<string, TypedMap<DrawingElement>>>;
 export type YAutoFilter = TypedMap<Record<string, TypedMap<AutoFilterItem>>>;
 export type YTables = TypedMap<Record<string, TypedMap<TableItem>>>;
+export type YPivotTables = TypedMap<Record<string, TypedMap<PivotTableItem>>>;
 export type YConditionalFormats = TypedMap<Record<string, ConditionalFormatRule>>;
 export type YScroll = TypedMap<Record<string, TypedMap<ModelScroll>>>;
 
@@ -74,10 +77,12 @@ export type YjsModelJson = {
   rangeMap: YRange; // key: sheetId
   autoFilter: YAutoFilter; // key: sheetId
   tables: YTables; // key: table id
+  pivotTables: YPivotTables; // key: pivot table id
   conditionalFormats: YConditionalFormats; // key: rule id
   namedStyles: TypedMap<Record<string, NamedStyle>>;
   workbookTheme: TypedMap<Record<string, WorkbookTheme>>;
   workbookProtection: TypedMap<WorkbookProtection>;
+  workbookSettings: TypedMap<Record<string, WorkbookSettings>>;
   scroll: YScroll; // key: sheetId
 };
 
@@ -92,14 +97,23 @@ type Convert<T> =
 
 export type ModelJSON = Omit<
   Convert<YjsModelJson>,
-  'workbook' | 'worksheets' | 'tables' | 'namedStyles' | 'workbookTheme' | 'workbookProtection'
+  | 'workbook'
+  | 'worksheets'
+  | 'tables'
+  | 'pivotTables'
+  | 'namedStyles'
+  | 'workbookTheme'
+  | 'workbookProtection'
+  | 'workbookSettings'
 > & {
   workbook: Record<string, WorksheetType>;
   worksheets: Record<string, ModelCellType>;
   tables?: Record<string, TableItem>;
+  pivotTables?: Record<string, PivotTableItem>;
   namedStyles?: Record<string, NamedStyle>;
   workbookTheme?: WorkbookTheme;
   workbookProtection?: WorkbookProtection;
+  workbookSettings?: WorkbookSettings;
 };
 
 export type ModelRoot = import('../protocol').SharedRoot;

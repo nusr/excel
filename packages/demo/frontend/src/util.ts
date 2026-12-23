@@ -1,5 +1,4 @@
 import { RemoteProvider, LocalProvider } from './provider';
-import mockModal from '../../../../scripts/model.json';
 import { VITE_DEFAULT_EXCEL_ID, VITE_BACKEND_URL } from './constant';
 import type { ICollaborationProvider } from 'excel-collab';
 
@@ -20,22 +19,11 @@ export async function getProvider(
 
   const docId = getDocId();
   const doc = await provider.getDocument(docId);
-  const isE2e =
-    new URLSearchParams(location.search).get('mode') === 'e2e' || import.meta.env.MODE === 'e2e';
+  const isE2e = new URLSearchParams(location.search).get('mode') === 'e2e';
 
   if (!doc && !isE2e) {
     await provider.addDocument(docId, false);
-    const data = { ...mockModal, drawings: { ...mockModal.drawings } };
-    for (const [k, v] of Object.entries(data.drawings)) {
-      if (v.type === 'floating-picture') {
-        // @ts-ignore
-        delete data.drawings[k];
-      }
-    }
-    await provider.updateDocument(docId, {
-      content: JSON.stringify(data),
-      name: 'Template',
-    });
+    await provider.updateDocument(docId, { name: 'Template' });
   }
   return provider;
 }

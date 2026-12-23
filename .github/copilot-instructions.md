@@ -18,12 +18,122 @@
 - Keep public API behavior and types aligned with `packages/excel-collab/README.md`. Update the English and Chinese project documentation when user-visible features or limitations change.
 - Add focused tests in the nearest existing `__tests__/` directory. Add or update `e2e/` tests when behavior depends on a real browser, canvas, clipboard, or end-to-end collaboration.
 
+## Verification hierarchy
+
+The project uses seven complementary validation layers. When making changes, pick the lightest layer that covers your risk surface; for high-risk changes add multiple layers.
+
+### 1. Unit tests (Vitest)
+
+- Nearest `__tests__/` directory. New code that can be tested in isolation belongs here.
+- Per-test document IDs via URL hash (`?mode=e2e#<uuid>`) are for e2e only; unit tests use headless controller / model directly.
+
+### 2. Property tests (fast-check) — `*test.ts` files under `src/**/__tests__/properties/`
+
+Generate arbitrary inputs and assert invariants. Prefer them for pure functions and algebra-style properties.
+
+Existing property-test files to mirror when adding new ones:
+
+| Area                    | File                                                   | What it checks                                                                            |
+| ----------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| CRDT algebra            | `model/__tests__/properties/crdt-algebra.test.ts`      | Commutativity, associativity, idempotency of merge                                        |
+| Controller contract     | `model/__tests__/properties/contract.test.ts`          | Pre/post-conditions of Controller operations                                              |
+| Collaboration model     | `model/__tests__/properties/collaboration.test.ts`     | Multi-replica convergence under lossy network                                             |
+| Formula roundtrip       | `formula/__tests__/properties/roundtrip.test.ts`       | Parse → serialize → re-parse equivalence                                                  |
+| Formula evaluation      | `formula/__tests__/properties/evaluation.test.ts`      | Evaluation matches JS reference result                                                    |
+| Formula number-format   | `formula/__tests__/properties/number-format.test.ts`   | Number-format parse/format invariants                                                     |
+| Paste pipeline          | `util/__tests__/properties/paste.test.ts`              | `normalizePasteMode` closure, `transposeGrid` identity, `applyPasteOperation` type safety |
+| Fill series             | `util/__tests__/properties/fill.test.ts`               | Monotonic step output, trend-fit contracts, FILL_LISTS integrity                          |
+| Controller transactions | `controller/__tests__/properties/transactions.test.ts` | Undo/redo inverse algebra, batch-transaction single-step undo                             |
+| Tables                  | `model/__tests__/properties/tables-roundtrip.test.ts`  | Creation / non-overlap / JSON presence                                                    |
+
+Property-test conventions:
+
+- Use `initHeadlessController()` for controller-level tests, `new Model(getMockHooks())` for model-level tests — never new Doc.
+- Prefer `fc.property(arb, (v) => { expect(invariant(v)).toBe(true); })` over `it('equals ...')` — the point is the invariant, not the counterexample.
+- Run with `{ numRuns: 100 }` or `{ numRuns: 200 }`; 50 is fine for cheap predicates.
+- Always catch `TypeError` / `RangeError` in fuzzing and re-throw; ordinary `Error` is expected.
+
+### 3. Fuzz tests (mutation of valid inputs + random byte garbage) — `*fuzz.test.ts` files
+
+Target parser-like or I/O boundaries. The contract is: **never crash** on untrusted input.
+
+Existing fuzz files:
+
+| File                                                      | Target                                              | Mutation strategy                                                                          |
+| --------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `formula/__tests__/properties/formula-fuzz.test.ts`       | Formula scanner/parser                              | Seed formulas → AST mutation (truncate, append, swap sub-expressions) + random ASCII bytes |
+| `formula/__tests__/properties/number-format-fuzz.test.ts` | `numfmt` format/tokenize                            | 17 known patterns × 100 mutations × 500 random byte strings                                |
+| `formula/__tests__/properties/cycle-fuzz.test.ts`         | Formula dependency graph                            | 2..6 node random cycles, self-references, non-cyclic long chains                           |
+| `util/__tests__/properties/paste-fuzz.test.ts`            | `parseClipboardSnapshot` / `placeClipboardSnapshot` | 25 snapshot mutations (bounds, type, depth) + 300 random generated snapshots               |
+
+When adding fuzz:
+
+- Start with `const SEEDS: TargetType[] = [...]` covering the happy paths.
+- Implement `mutate(input): unknown` producing 15–25 structurally broken variants (wrong types, out-of-bounds, nulls, oversize strings, missing fields, …).
+- Never leave an uncaught `TypeError` / `RangeError`.
+
+### 4. Monte Carlo simulation
+
+- `model/__tests__/properties/monte-carlo.test.ts` — Lamport LWW register under lossy network (drop, duplicate, reorder).
+- Two-phase write → settle (gossip only, no new writes) to ensure final propagation before convergence check.
+- **Do not short-circuit the settle phase** — that is where convergence actually happens.
+
+### 5. Golden tests (byte-stability)
+
+- `containers/Excel/__tests__/properties/golden.test.ts` — CSV byte-equality, XLSX ZIP file-list and key XML stability.
+- `containers/Excel/__tests__/properties/theme-golden.test.ts` — Theme/named-style API stability.
+- Guard against non-determinism (UUID timestamps, map iteration order) silently changing output.
+
+### 6. Performance budgets
+
+- `model/__tests__/performance.perf.ts` — run via `yarn test:perf`.
+- Budgets currently: writing 2000 cells < 30s; serialize + restore 2000 cells < 30s each; sort 500×4 < 60s; 1000 concurrent CRDT updates < 15s; 100×100 copy-paste < 30s; formula recalc < 500ms; batch 100 writes < 20s.
+- Add a budget whenever you add a hot path or data-structure change.
+
+### 7. E2E browser tests (Playwright) — `e2e/*.test.ts`
+
+- 18 files covering canvas visuals, accessibility (`axe-core`), context-menu paths, copy-paste across scenarios, formula reference colored outlines, collaboration flows.
+- **Isolation contract**: every test opens `?mode=e2e#e2e-<uuid>` (generated per test, not per run). `mode=e2e` disables template data write. **Do not** share a fixed-guid workbook across tests — prior runs' leftover CSV/float content causes flaky failures.
+- Use `CI=` to reuse a running dev server; otherwise CI runs its own.
+
+### Formal specs (TLA+) — `formal/*.tla`
+
+- `Collaboration.tla` — bounded model check of LWW register convergence.
+- `Reconnect.tla` — client reconnect recovery.
+- `WorkbookTransactions.tla` (new, see 2026-12-22) — undo/redo algebra and redo-stack clearing.
+- `ProtectionInvariants.tla` (new, see 2026-12-22) — sheet protection invariants (cell values unchanged when protected).
+- Run with `yarn check:formal`. Requires `tla2tools.jar` on PATH.
+
+### Build / lint / type-check / supply-chain
+
+- `yarn lint` — oxlint strict (unused-local, unused-parameter, no-any by default).
+- `yarn format --check` — oxfmt.
+- `yarn type-check` — tsc strict across all packages.
+- `yarn check:bundle` — UMD/ES bundles must not reference Node-only globals (`process`, `Buffer`, `fs`); DEBUG must be defined as `undefined` in `<script>` environments.
+- `yarn check:dts-deps` — published `.d.ts` files must not reference devDependencies.
+- `yarn check:supply-chain` — dependency audit.
+
+### Choosing which layers to add
+
+| Risk surface                   | Recommended additions                                                     |
+| ------------------------------ | ------------------------------------------------------------------------- |
+| Pure function / algebra        | Property test (`*test.ts`)                                                |
+| Parser / untrusted input       | Fuzz test (`*fuzz.test.ts`)                                               |
+| CRDT / protocol change         | Monte Carlo + formal spec + e2e                                           |
+| Import / export                | Golden test + property roundtrip                                          |
+| Canvas rendering               | Visual e2e                                                                |
+| Hot path (writing > 100 cells) | Perf budget + property test                                               |
+| Undo/redo / transaction        | Property test + simplify test scenarios that depend on worksheet geometry |
+
 ## Common commands
 
 - Install dependencies: `yarn install`
 - Run unit tests: `yarn test`
 - Run one test file: `yarn test path/to/test-file`
+- Run property/fuzz tests only: `yarn test packages/excel-collab/src/**/__tests__/properties/`
 - Run browser tests: `yarn e2e`. The local shell usually has `CI=true`, which disables dev-server reuse; prefix with `CI=` (for example `CI= npx playwright test`) to reuse a running server. Each test opens its own document (`?mode=e2e#e2e-<uuid>`), so runs stay isolated from leftover backend data and from each other.
+- Run Perf budgets: `yarn test:perf` (single thread, `vmThreads` pool, 120s timeout)
+- Run formal specs: `yarn check:formal` (requires `tla2tools.jar`)
 - Lint and format check: `yarn lint` and `yarn format --check`
 - Build packages: `yarn build`
 - Type-check: `yarn type-check`

@@ -272,6 +272,17 @@ export interface CellDataMap {
    * @returns The function associated with the specified name, or undefined if the function does not exist.
    */
   getFunction: (name: string) => any;
+
+  /**
+   * Optional resolver for external workbook references like `[Book.xlsx]Sheet1!A1`.
+   * Return undefined to signal a missing external workbook (raises #REF!).
+   * Returned result can be a single ResultType or a full IRange-like matrix.
+   */
+  getExternalCell?: (
+    workbook: string,
+    sheetName: string,
+    cellRef: string,
+  ) => ResultType | ResultType[][] | IRange | undefined;
 }
 
 /**

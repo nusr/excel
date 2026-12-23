@@ -4,7 +4,6 @@
   "private": true,
   "scripts": {
     "start": "vite dev --mode development",
-    "start:e2e": "vite dev --mode e2e",
     "build": "vite build",
     "type-check": "tsc",
     "test": "vitest run",

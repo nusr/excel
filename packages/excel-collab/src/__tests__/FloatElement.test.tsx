@@ -27,6 +27,46 @@ describe('FloatElement.test.ts', () => {
 
       expect(await screen.findAllByTestId('float-element')).toHaveLength(1);
     });
+    test('add shape from the shapes menu', async () => {
+      type('1');
+
+      fireEvent.click(screen.getByTestId('toolbar-shape'));
+      fireEvent.click(await screen.findByTestId('toolbar-shape-rect'));
+
+      expect(await screen.findByTestId('float-element')).toHaveAttribute(
+        'data-drawing-type',
+        'shape',
+      );
+      expect(screen.getByTestId('float-element-shape')).toHaveAttribute('data-shape-type', 'rect');
+    });
+    test('add text box', async () => {
+      type('1');
+
+      fireEvent.click(screen.getByTestId('toolbar-text-box'));
+
+      expect(await screen.findByTestId('float-element')).toHaveAttribute(
+        'data-drawing-type',
+        'shape',
+      );
+      expect(await screen.findByTestId('float-element-shape-text')).toHaveTextContent(
+        i18n.t('text-box'),
+      );
+    });
+    test('shape settings update the text', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-text-box'));
+      fireEvent.contextMenu(await screen.findByTestId('float-element'), {
+        clientY: 20,
+        clientX: 20,
+      });
+      fireEvent.click(screen.getByTestId('float-element-context-menu-shape-settings'));
+      fireEvent.change(screen.getByTestId('dialog-shape-text').querySelector('input')!, {
+        target: { value: 'Hello' },
+      });
+      fireEvent.click(screen.getByTestId('dialog-confirm-button'));
+
+      expect(await screen.findByTestId('float-element-shape-text')).toHaveTextContent('Hello');
+    });
     test('active chart', async () => {
       type('1');
       fireEvent.click(screen.getByTestId('toolbar-chart'));

@@ -21,6 +21,7 @@ import {
 } from './expression';
 import { anyError } from '../util';
 import { getCustomError } from './functions';
+import { coerceNumericText, generalNumberToText } from './excelFunctions';
 import { Scanner } from './scanner';
 import { Parser } from './parser';
 import { convertDateToNumber } from './numberFormat';
@@ -179,6 +180,25 @@ export class Interpreter implements Visitor {
     }
     let sheetId = '';
     if (data.sheetName) {
+      if (data.workbook) {
+        // External workbook reference — delegate to resolver on CellDataMap.
+        const external = this.cellDataMap.getExternalCell?.(
+          data.workbook,
+          data.sheetName.value,
+          data.value.value,
+        );
+        if (external === undefined) throw getCustomError('#REF!');
+        // Normalise IRange → SheetRange for downstream consumers.
+        if (
+          external &&
+          typeof external === 'object' &&
+          'sheetId' in external &&
+          'rowCount' in external
+        ) {
+          return SheetRange.makeRange(external);
+        }
+        return external as any;
+      }
       const sheetInfo = this.cellDataMap.getSheetInfo('', data.sheetName.value);
       if (!sheetInfo?.sheetId) {
         throw getCustomError('#REF!');
@@ -481,7 +501,14 @@ export class Interpreter implements Visitor {
   }
   private parseNumber(value: Scalar): number {
     const result = Number(value);
-    if (Number.isNaN(result)) throw getCustomError('#VALUE!');
+    if (Number.isNaN(result)) {
+      // Excel coerces numeric-looking text, including dates and times.
+      if (typeof value === 'string') {
+        const coerced = coerceNumericText(value);
+        if (coerced !== null) return coerced;
+      }
+      throw getCustomError('#VALUE!');
+    }
     if (!Number.isFinite(result)) throw getCustomError('#NUM!');
     return result;
   }
@@ -560,7 +587,9 @@ export class Interpreter implements Visitor {
       ? ''
       : typeof value === 'boolean'
         ? String(value).toUpperCase()
-        : String(value);
+        : typeof value === 'number'
+          ? generalNumberToText(value)
+          : String(value);
   }
 
   private compare(left: Scalar, right: Scalar) {
@@ -710,7 +739,8 @@ export class Interpreter implements Visitor {
     const a1 =
       expr.params.length === 1 || this.boolean(this.getOneValue(this.evaluate(expr.params[1])));
     try {
-      const expression = new Parser(new Scanner(text).scan()).parse()[0];
+      const scanner = new Scanner(text);
+      const expression = new Parser(scanner.scan(), scanner.sheetReferences).parse()[0];
       const valid = (node: Expression): boolean => {
         if (node instanceof CellRangeExpression) return valid(node.left) && valid(node.right);
         return (

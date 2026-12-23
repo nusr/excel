@@ -28,12 +28,15 @@ Sparklines (line, column and win/loss) can be inserted from the context menu
 and are supported by XLSX import/export. Charts round-trip through XLSX with
 axis, legend and data-label options; Excel has no native polar-area chart, so
 polar-area charts export as filled radar charts and restore on import.
+Shapes and text boxes (rectangle, rounded rectangle, ellipse, triangle and
+arrow presets) support fill, line, text and rotation, and round-trip through
+XLSX; SmartArt is imported as a static placeholder.
 PDF export and Print Preview include
 visible worksheets and honor per-sheet paper size, orientation, scale or fit,
 margins, print area, repeated rows, and headers/footers. Pages paginate in both
 directions, and the canvas displays dashed page boundaries using those
-settings; cell contents are rasterized, so cell text is not selectable. Charts
-and floating pictures are not included.
+settings; cell contents are rasterized, so cell text is not selectable. Charts,
+floating pictures and shapes are not included.
 Conditional formatting includes cell-value rules, color scales, data bars, top
 or bottom values, average and standard-deviation rules, duplicate or unique
 values, formula rules and icon sets. Split panes can be created from the cell
@@ -137,7 +140,8 @@ assume sheet IDs are sequential numbers. Concurrent duplicate sheet names are
 projected to deterministic, unique display/export names. Workbook structure protection is shared across collaborators and blocks sheet
 creation, deletion, hiding, renaming, moving, and copying; workbook window
 protection additionally locks freeze and split panes. XLSX import/export
-preserves its optional password hash. Protection hashes using algorithms the
+preserves its optional password hash. SHA-1/256/384/512, MD2/MD4/MD5,
+RIPEMD-160 and WHIRLPOOL hashes are verified; hashes using algorithms the
 editor cannot verify are preserved unchanged and cannot be removed from the
 editor.
 
@@ -199,17 +203,23 @@ Pre-v2 live Yjs graphs still require JSON export with the old client.
 
 Formulas support arithmetic, comparisons, concatenation, repeated percentages,
 scientific notation, Excel-escaped strings and quoted worksheet names, A1/R1C1
-references, case-insensitive named ranges, and rectangular array constants such
-as `{1,2;3,4}`. Operator precedence follows Excel, including left-associative
-exponentiation and unary minus preceding exponentiation.
+references, case-insensitive named ranges, rectangular array constants such
+as `{1,2;3,4}`, and LET/LAMBDA local scoping with parameter and scope capture.
+Operator precedence follows Excel, including left-associative exponentiation
+and unary minus preceding exponentiation.
+
+`LET` introduces formula-local variable names with shadowing and nested scope
+support. `LAMBDA` creates user-defined closures captured at call sites. Both
+names are treated as text spans by `bindings.ts#letNameSpans` so copy-paste and
+inserted row/column references are not rewritten as range references.
 
 `IF`, `CHOOSE`, `IFERROR`, and `IFNA` evaluate only the selected branch.
-`INDEX` (single-area references or arrays), `OFFSET`, and `INDIRECT` can return
-references to other functions or the `:` operator. Range arguments retain their
-two-dimensional shape, enabling functions such as `SUMIF` and `VLOOKUP`. Other
-functions delegate to FormulaJS, including dotted names such as `NORM.DIST`;
-OOXML `_xlfn.` / `_xlws.` prefixes are accepted when the function is implemented.
-Date-valued function results are converted to Excel date serials.
+`INDEX` (single-area references or arrays), `OFFSET`, and `INDIRECT` preserve
+two-dimensional range shape through range arguments, enabling functions such as
+`SUMIF` and `VLOOKUP`. Other functions delegate to FormulaJS, including dotted
+names such as `NORM.DIST`; OOXML `_xlfn.` / `_xlws.` prefixes are accepted when
+the function is implemented. Date-valued function results are converted to
+Excel date serials.
 
 Recalculation covers formula cells on all sheets. References are evaluated in
 the containing formula cell's sheet and coordinates. Dependency errors propagate,
@@ -217,16 +227,29 @@ and circular references produce `#REF!` rather than fabricated zero values.
 Unknown functions produce `#NAME?`; malformed expressions produce `#VALUE!`;
 non-finite numeric results produce `#NUM!`.
 
-Rectangular array constants and element-wise array expressions spill into
-adjacent cells when the destination range is empty. Occupied or out-of-bounds
-destinations return `#SPILL!`; derived spill cells are read-only and are
-recomputed when formula dependencies change. XLSX export writes the anchor
-formula and omits derived spill cells. Functions that generate dynamic arrays,
-such as `FILTER` and `SEQUENCE`, are not implemented. Reference
-unions/intersections, external workbooks, and iterative circular calculation
-are not supported.
+Dynamic array spilling: rectangular array constants and element-wise array
+expressions spill into adjacent empty cells when the destination range is free.
+Occupied or out-of-bounds destinations return `#SPILL!`; derived spill cells are
+read-only and recompute when dependencies change. XLSX export writes only the
+anchor formula and omits derived spill cells. The implicit intersection operator
+`A1#` spills results from the anchor cell and propagates its errors.
+
+Reference intersection is written as a space between two range references (for
+example `A1:C3 B2:D4`) and produces a `#NULL!` error when ranges don't overlap or
+cross sheets. Reference union is written inside parentheses with a comma (for
+example `SUM((A1,B2,C3))`) and concatenates operands row-wise with null-padding
+when column widths differ.
+
+The engine is compatible with FormulaJS's 400+ functions covering statistical,
+lookup, text, math, date, and engineering categories; dotted names such as
+`NORM.DIST` are recognized. Date-valued results convert to Excel date serials.
+
 Calculations operate within the worksheet dimensions and FormulaJS semantics;
 this is not a complete implementation of every Excel function/coercion rule.
+
+Not supported: dynamic array generating functions (`FILTER`, `SEQUENCE`,
+`UNIQUE`, `RANDARRAY`), external workbook references (`[Book.xlsx]Sheet1!A1`),
+iterative circular calculation, VBA macros, and multi-threaded calc chains.
 
 When calling `parseFormula` with a shared cache, use that cache only for one
 immutable calculation snapshot. Cache entries are isolated by data source,

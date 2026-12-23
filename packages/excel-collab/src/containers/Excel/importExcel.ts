@@ -483,6 +483,10 @@ export function convertWorkbookToModel(
       const uuid = v4();
       result.drawings[uuid] = { ...drawing, uuid };
     }
+    for (const drawing of extras?.shapes(name, sheetId) ?? []) {
+      const uuid = v4();
+      result.drawings[uuid] = { ...drawing, uuid };
+    }
     result.tables ??= {};
     for (const table of checkExcelize(file.GetTables(name)).tables) {
       const reference = table.Range.includes('!') ? table.Range : `${name}!${table.Range}`;

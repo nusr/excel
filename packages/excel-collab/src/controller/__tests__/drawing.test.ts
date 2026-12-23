@@ -292,6 +292,53 @@ describe('drawing.test.ts', () => {
       expect(controller.getDrawingList()).toHaveLength(0);
     });
   });
+  describe('shapes', () => {
+    const shape = (value: Record<string, unknown> = {}) => ({
+      title: 'shape',
+      type: 'shape' as const,
+      shapeType: 'rect' as const,
+      sheetId: controller.getCurrentSheetId(),
+      uuid: 'shape',
+      width: 120,
+      height: 80,
+      originWidth: 120,
+      originHeight: 80,
+      fromRow: 2,
+      fromCol: 1,
+      marginX: 0,
+      marginY: 0,
+      shapeText: 'hello',
+      ...value,
+    });
+    test('adds a shape and applies defaults', () => {
+      controller.addDrawing(shape());
+      expect(controller.getDrawingList()).toHaveLength(1);
+      expect(controller.getDrawingList()[0]).toMatchObject({
+        type: 'shape',
+        shapeType: 'rect',
+        imageAngle: 0,
+        shapeText: 'hello',
+      });
+    });
+    test('rejects an unsupported shape type', () => {
+      controller.addDrawing(shape({ shapeType: 'unknown' }));
+      expect(controller.getDrawingList()).toHaveLength(0);
+    });
+    test('moves a shape with inserted rows and columns', () => {
+      controller.addDrawing(shape());
+      controller.addRow(0, 1);
+      controller.addCol(0, 1);
+      expect(controller.getDrawingList()[0]).toMatchObject({ fromRow: 3, fromCol: 2 });
+    });
+    test('updates shape text and rotation', () => {
+      controller.addDrawing(shape());
+      controller.updateDrawing('shape', { shapeText: 'updated', imageAngle: 45 });
+      expect(controller.getDrawingList()[0]).toMatchObject({
+        shapeText: 'updated',
+        imageAngle: 45,
+      });
+    });
+  });
   describe('float element', () => {
     test('copies picture data even when its canvas is not mounted', async () => {
       const imageSrc = 'data:image/png;base64,aGVsbG8=';

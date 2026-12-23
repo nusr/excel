@@ -1,4 +1,5 @@
 import type { ModelJSON, IDrawings, DrawingElement, IModel, IRange, TypedMap } from '../types';
+import { SHAPE_TYPES } from '../types';
 import { CHART_TYPE_LIST, iterateRange, toIRange } from '../util';
 import i18n from '../i18n';
 import { Map } from 'yjs';
@@ -23,7 +24,11 @@ export class Drawing implements IDrawings {
       if (!data.imageSrc) {
         return false;
       }
-    } else {
+    } else if (data.type === 'shape') {
+      if (!data.shapeType || SHAPE_TYPES.indexOf(data.shapeType) < 0) {
+        return false;
+      }
+    } else if (data.type === 'chart') {
       if (data.chartType === undefined || data.chartRange === undefined) {
         return false;
       }
@@ -33,6 +38,8 @@ export class Drawing implements IDrawings {
       if (!this.model.validateRange(data.chartRange)) {
         return false;
       }
+    } else {
+      return false;
     }
     return true;
   }
@@ -105,6 +112,13 @@ export class Drawing implements IDrawings {
     } else if (data.type === 'floating-picture') {
       if (typeof data.imageAngle !== 'number') {
         data.imageAngle = 0;
+      }
+    } else if (data.type === 'shape') {
+      if (typeof data.imageAngle !== 'number') {
+        data.imageAngle = 0;
+      }
+      if (!data.shapeType) {
+        data.shapeType = 'rect';
       }
     }
     this.drawings!.set(data.uuid, new Map(Object.entries(data)) as TypedMap<DrawingElement>);

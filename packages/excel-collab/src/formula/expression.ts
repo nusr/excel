@@ -97,9 +97,12 @@ export class MissingExpression implements Expression {
 export class CellExpression implements Expression {
   readonly value: Token;
   readonly sheetName: Token | undefined;
-  constructor(value: Token, sheetName: Token | undefined) {
+  /** External workbook prefix (e.g. `"[Book.xlsx]"`) or undefined for same-book refs. */
+  readonly workbook: string | undefined;
+  constructor(value: Token, sheetName: Token | undefined, workbook?: string) {
     this.value = value;
     this.sheetName = sheetName;
+    this.workbook = workbook;
   }
   accept(visitor: Visitor) {
     return visitor.visitCellExpression(this);

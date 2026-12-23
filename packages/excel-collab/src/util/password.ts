@@ -18,9 +18,9 @@ export function legacyPasswordHash(password: string): string {
 }
 
 /** Algorithms of the modern `sheetProtection` hash that we can verify — either via
- *  the browser's WebCrypto API or via @noble/hashes for the legacy ones. */
+ *  the browser's WebCrypto API or locally for the ones it does not support. */
 const WEB_CRYPTO_ALGORITHMS = ['SHA-1', 'SHA-256', 'SHA-384', 'SHA-512'] as const;
-const LOCAL_FALLBACK_ALGORITHMS = ['MD5', 'RIPEMD-160'] as const;
+const LOCAL_FALLBACK_ALGORITHMS = ['MD2', 'MD4', 'MD5', 'RIPEMD-160', 'WHIRLPOOL'] as const;
 const MODERN_ALGORITHMS = [...WEB_CRYPTO_ALGORITHMS, ...LOCAL_FALLBACK_ALGORITHMS] as const;
 type ModernAlgorithm = (typeof MODERN_ALGORITHMS)[number];
 
@@ -132,7 +132,8 @@ async function hashBytes(algorithmName: ModernAlgorithm, input: Uint8Array): Pro
 /**
  * ECMA-376 password hash: H0 = H(salt + UTF-16LE(password)), Hn = H(Hn-1 + LE32(n-1)).
  * Matches the values Excel and excelize write. SHA-1 / SHA-256 / SHA-384 / SHA-512 use
- * WebCrypto; MD5 and RIPEMD-160 use @noble/hashes because WebCrypto lacks them.
+ * WebCrypto; MD2, MD4, MD5, RIPEMD-160 and WHIRLPOOL use local digests because WebCrypto
+ * lacks them.
  */
 export async function modernPasswordHash(
   password: string,

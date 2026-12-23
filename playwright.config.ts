@@ -53,7 +53,7 @@ export default defineConfig({
   ],
   webServer: isLocal
     ? {
-        command: 'yarn start:e2e',
+        command: 'yarn start',
         url: baseURL,
         reuseExistingServer: !isCI,
         timeout: 120 * 1000,

@@ -31,6 +31,34 @@
   height: 100%;
   display: block;
 }
+.shape {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.shape-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.shape-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  padding: 4px;
+  overflow: hidden;
+  text-align: center;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.float-element.shape-element {
+  border-color: transparent;
+  background-color: transparent;
+}
+.float-element.shape-element.active {
+  border-color: var(--border-color);
+}
 .resize-handler {
   position: absolute;
   display: flex;

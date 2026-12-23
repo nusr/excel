@@ -11,7 +11,7 @@ describe('parseFormula reference', () => {
 
     cellDataMap.set({ row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' }, [['22']]);
 
-    expectFormula('A1', ['22'], undefined, cellDataMap);
+    expectFormula('A1', [22], undefined, cellDataMap);
 
     cellDataMap.set({ row: 0, col: 0, rowCount: 1, colCount: 1, sheetId: '' }, [['test']]);
 

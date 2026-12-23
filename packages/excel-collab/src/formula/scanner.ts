@@ -34,6 +34,8 @@ export interface SheetReference {
   /** UTF-16 source offsets; end excludes the following exclamation mark. */
   start: number;
   end: number;
+  /** External workbook prefix, e.g. `"[Book.xlsx]"`; empty for same-book references. */
+  workbook?: string;
 }
 
 export interface StructuredReferenceSpan {
@@ -50,6 +52,11 @@ export class Scanner {
   private current = 0;
   private start = 0;
   private readonly tokens: Token[] = [];
+  /**
+   * When a `[Book.xlsx]` external workbook prefix has just been consumed, the text (including brackets)
+   * is stored here and attached to the next sheet-name token. Undefined otherwise.
+   */
+  private pendingWorkbook?: string;
   constructor(source: string) {
     this.list = [...source];
     let offset = 0;
@@ -103,7 +110,49 @@ export class Scanner {
       name,
       start: this.offsets[this.start],
       end: this.offsets[this.current - 1],
+      workbook: this.pendingWorkbook,
     });
+    this.pendingWorkbook = undefined;
+  }
+  /** Try to consume a `[Book.xlsx]` external workbook prefix. Returns true if matched. */
+  private scanWorkbookPrefix(): boolean {
+    // We are positioned right after a leading `[`. Try to find the matching `]`.
+    let depth = 1;
+    let cursor = this.current;
+    while (cursor < this.list.length) {
+      if (this.list[cursor] === '[') depth++;
+      else if (this.list[cursor] === ']') {
+        depth--;
+        if (depth === 0) {
+          const end = cursor + 1;
+          const workbook = this.list.slice(this.start, end).join(''); // includes brackets
+          // Look ahead — workbook must be immediately followed by a sheet name (identifier or '...' quoted).
+          // If the next non-space is a letter, digit, ', or _/\\, it's a sheet name; else this `[` was something else.
+          let look = end;
+          while (look < this.list.length && this.list[look] === ' ') look++;
+          const next = this.list[look];
+          if (
+            look >= this.list.length ||
+            next === '!' || // no sheet name at all — treat as structured ref fallback
+            !(
+              next === "'" ||
+              isAlpha(next) ||
+              isDigit(next) ||
+              next === '_' ||
+              next === '\\' ||
+              next === '$'
+            )
+          ) {
+            return false;
+          }
+          this.current = end;
+          this.pendingWorkbook = workbook;
+          return true;
+        }
+      }
+      cursor++;
+    }
+    return false;
   }
   private string(end: string) {
     let text = '';
@@ -121,7 +170,15 @@ export class Scanner {
     }
     if (!closed) throw getScannerError('#VALUE!');
     if (end === "'" && this.match('!')) {
-      this.addSheetName(text);
+      // Handle quoted external refs: `'[Book.xlsx]Sheet1'!A1`.
+      const workbookMatch = text.match(/^\[([^\]]*)\]/);
+      if (workbookMatch) {
+        this.pendingWorkbook = workbookMatch[0];
+        const sheetName = text.slice(workbookMatch[0].length);
+        this.addSheetName(sheetName);
+      } else {
+        this.addSheetName(text);
+      }
       return;
     }
     this.tokens.push(new Token(TokenType.STRING, text));
@@ -344,6 +401,10 @@ export class Scanner {
         this.addToken(TokenType.RIGHT_BRACE);
         break;
       case '[':
+        if (this.scanWorkbookPrefix()) {
+          // OK — pending workbook; sheet name will follow as its own token (identifier or quoted).
+          break;
+        }
         if (!this.structuredReference()) throw getScannerError('#VALUE!');
         break;
       case ' ':

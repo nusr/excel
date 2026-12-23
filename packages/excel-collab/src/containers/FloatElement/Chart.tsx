@@ -19,23 +19,24 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import type { ChartType, DefaultDataPoint, ChartComponentLike } from 'chart.js';
+import type { ChartType as ChartJsType, DefaultDataPoint, ChartComponentLike } from 'chart.js';
 import { CHART_COLORS, parseNumber } from '../../util';
 import { isEqual as deepEqual } from 'es-toolkit';
 import { getThemeColor } from '../../theme';
 import type { FloatElementItem } from '../../containers/store';
 import styles from './chart.module.css';
 import type { ChartData, ChartOptions, Plugin, UpdateMode } from 'chart.js';
+import type { ChartType } from '../../types';
 
 export interface ChartProps<
-  TType extends ChartType = ChartType,
+  TType extends ChartJsType = ChartJsType,
   TData = DefaultDataPoint<TType>,
   TLabel = unknown,
 > {
   width: number;
   height: number;
   uuid?: string;
-  type: ChartType;
+  type: ChartJsType;
   data: ChartData<TType, TData, TLabel>;
   options?: ChartOptions<TType>;
   plugins?: Plugin<TType>[];
@@ -57,7 +58,7 @@ ChartJS.register(
 );
 
 function ChartComponent<
-  TType extends ChartType = ChartType,
+  TType extends ChartJsType = ChartJsType,
   TData = DefaultDataPoint<TType>,
   TLabel = unknown,
 >(props: ChartProps<TType, TData, TLabel>) {
@@ -133,7 +134,7 @@ function ChartComponent<
   );
 }
 
-function createTypedChart<T extends ChartType>(type: T, controller: ChartComponentLike) {
+function createTypedChart<T extends ChartJsType>(type: T, controller: ChartComponentLike) {
   ChartJS.register(controller);
 
   return memo((props: Omit<ChartProps<T>, 'type'>) => <ChartComponent {...props} type={type} />);
@@ -154,7 +155,7 @@ const radarOptions = {
   },
 };
 const radarPlugins = [Filler];
-const dataLabelPlugin: Plugin<ChartType> = {
+const dataLabelPlugin: Plugin<ChartJsType> = {
   id: 'excel-data-labels',
   afterDatasetsDraw(chart) {
     const context = chart.ctx;
@@ -183,37 +184,62 @@ function getColor(index: number): string {
 }
 
 const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
-  const { chartType, width, height, labels, datasets, uuid, title, chartOptions = {} } = props;
-  const isArea = chartType === 'area' || chartType === 'stackedArea';
+  const {
+    chartType = 'line' as ChartType,
+    width,
+    height,
+    labels,
+    datasets,
+    uuid,
+    title,
+    chartOptions = {},
+  } = props;
   const isStacked = chartType === 'stackedBar' || chartType === 'stackedArea';
   const seriesColors = chartOptions.seriesColors ?? [];
+  const seriesTypes = chartOptions.seriesTypes ?? [];
   const colorAt = (index: number) => seriesColors[index] || getColor(index);
+  const typeAt = (index: number): ChartType => seriesTypes[index] ?? chartType;
+  const hasMixedTypes = seriesTypes.some((t) => t && t !== chartType);
+
   const commonData = {
     labels,
-    datasets: datasets.map((v, i) => ({
-      ...v,
-      backgroundColor: colorAt(i),
-      borderColor: colorAt(i),
-      ...(isArea ? { fill: true } : {}),
-      ...(isStacked ? { stack: 'stacked' } : {}),
-    })),
+    datasets: datasets.map((v, i) => {
+      const datasetType = typeAt(i);
+      const isThisArea = datasetType === 'area' || datasetType === 'stackedArea';
+      const isThisStacked = datasetType === 'stackedBar' || datasetType === 'stackedArea';
+      const color = colorAt(i);
+      return {
+        ...v,
+        // Chart.js mixed-chart support: `type` on individual datasets overrides the root type.
+        ...(hasMixedTypes ? ({ type: datasetType } as any) : {}),
+        backgroundColor: color,
+        borderColor: color,
+        ...(isThisArea ? { fill: true } : {}),
+        ...(isThisStacked ? { stack: 'stacked' } : {}),
+      };
+    }),
   };
   const plugins = [
     ...(chartType === 'radar' ? radarPlugins : []),
     ...(chartOptions.showDataLabels ? [dataLabelPlugin] : []),
   ];
+  // Root chart type for Chart.js: use the first dataset's type when mixing so it defaults
+  // to a valid controller (BarController / LineController), which is what subsequent datasets
+  // then override on a per-dataset basis.
+  const rootType: ChartType = (hasMixedTypes ? seriesTypes[0] : undefined) ?? chartType;
   const isCartesian =
-    chartType === 'line' ||
-    chartType === 'bar' ||
-    chartType === 'scatter' ||
-    chartType === 'area' ||
-    chartType === 'stackedBar' ||
-    chartType === 'stackedArea';
+    rootType === 'line' ||
+    rootType === 'bar' ||
+    rootType === 'scatter' ||
+    rootType === 'area' ||
+    rootType === 'stackedBar' ||
+    rootType === 'stackedArea';
   const extra = {
     width,
     height,
     redraw: false,
     uuid,
+    type: rootType,
     plugins,
     options: {
       plugins: {
@@ -264,11 +290,12 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
     },
   };
   let node: React.ReactNode = undefined;
-  if (chartType === 'line' || chartType === 'area' || chartType === 'stackedArea') {
+  // Dispatch by the root / primary chart type. Mixed sub-types are resolved per-dataset above.
+  if (rootType === 'line' || rootType === 'area' || rootType === 'stackedArea') {
     node = <Line {...extra} data={commonData} />;
-  } else if (chartType === 'bar' || chartType === 'stackedBar') {
+  } else if (rootType === 'bar' || rootType === 'stackedBar') {
     node = <Bar {...extra} data={commonData} />;
-  } else if (chartType === 'pie') {
+  } else if (rootType === 'pie') {
     const data = {
       labels,
       datasets: datasets.map((dataset) => ({
@@ -277,7 +304,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
       })),
     };
     node = <Pie {...extra} data={data} />;
-  } else if (chartType === 'radar') {
+  } else if (rootType === 'radar') {
     const data = {
       labels,
       datasets: datasets.map((v, i) => {
@@ -295,7 +322,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
       }),
     };
     node = <Radar {...extra} options={{ ...extra.options, ...radarOptions }} data={data} />;
-  } else if (chartType === 'scatter') {
+  } else if (rootType === 'scatter') {
     const data = {
       datasets: datasets.map((v, i) => {
         return {
@@ -306,7 +333,7 @@ const Chart: React.FunctionComponent<FloatElementItem> = memo((props) => {
       }),
     };
     node = <Scatter {...extra} data={data} />;
-  } else if (chartType === 'polarArea') {
+  } else if (rootType === 'polarArea') {
     const data = {
       labels,
       datasets: datasets.map((v) => {

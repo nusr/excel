@@ -6,6 +6,7 @@ import { classnames } from '../../util';
 import { ResizePosition } from './util';
 import { IWindowSize } from '../../types';
 import { Image } from './Image';
+import { Shape } from './Shape';
 import { ProgressCircle } from '../../component/ProgressCircle';
 import { RotateCw } from 'lucide-react';
 import i18n from '../../i18n';
@@ -36,6 +37,8 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
   let children: React.ReactNode = undefined;
   if (type === 'floating-picture') {
     children = <Image title={props.title} imageSrc={props.imageSrc!} uuid={props.uuid} />;
+  } else if (type === 'shape') {
+    children = <Shape {...props} />;
   } else if (type === 'chart') {
     children = (
       <Suspense
@@ -55,18 +58,23 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
       <div
         onPointerDown={pointerDown}
         role="button"
-        aria-label={props.title || i18n.t(type === 'chart' ? 'chart' : 'floating-picture')}
+        aria-label={
+          props.title ||
+          i18n.t(type === 'chart' ? 'chart' : type === 'shape' ? 'shape' : 'floating-picture')
+        }
         className={classnames(styles['float-element'], {
           [styles['active']]: active,
+          [styles['shape-element']]: type === 'shape',
         })}
         style={{
           transform: `translateX(${left}px) translateY(${top}px) ${
-            type === 'floating-picture' ? `rotate(${imageAngle}deg)` : ''
+            type === 'floating-picture' || type === 'shape' ? `rotate(${imageAngle}deg)` : ''
           } `,
           width,
           height,
         }}
         data-testid="float-element"
+        data-drawing-type={type}
       >
         {children}
         {active && (
@@ -135,7 +143,7 @@ export const FloatElement: React.FunctionComponent<FloatElementProps> = memo((pr
             >
               <div className={styles['scale-dot']}></div>
             </div>
-            {type === 'floating-picture' && (
+            {(type === 'floating-picture' || type === 'shape') && (
               <div
                 className={classnames(styles['resize-handler'], styles['rotate'])}
                 data-position={ResizePosition.rotate}

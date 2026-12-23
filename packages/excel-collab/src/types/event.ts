@@ -9,6 +9,7 @@ import type {
   ConditionalFormatRule,
   NamedStyle,
   WorkbookTheme,
+  IterationSettings,
 } from './model';
 import type { ThemeType, CanvasOverlayPosition } from './components';
 import { type IController } from './controller';
@@ -29,6 +30,8 @@ export type RequestFormulas = {
   currentSheetId: string;
   workbook: WorksheetType[];
   tables?: TableItem[];
+  /** When provided, circular references are relaxed via Gauss-Seidel iteration. */
+  iteration?: IterationSettings;
 };
 
 export type ResponseFormulas = {

@@ -1,6 +1,4 @@
 import sqlite3 from 'sqlite3';
-import mockModal from '../../../../scripts/model.json';
-import mockImage from '../../../../scripts/image.json';
 import path from 'node:path';
 
 // Document operations
@@ -238,55 +236,10 @@ export function closeDatabase(): Promise<void> {
   });
 }
 
-// Seed data
-const documents: Document[] = [
-  {
-    id: '184858c4-be37-41b5-af82-52689004e605',
-    name: 'Template',
-    content: JSON.stringify(mockModal),
-  },
-];
-
-const files: Array<File> = [
-  {
-    id: 1,
-    name: 'icon.jpeg',
-    content: Buffer.from(mockImage),
-    size: 14643,
-  },
-];
-
 // Seed database function
 export async function seedDatabase() {
   console.log(`Start seeding ...`);
   await initDatabase();
-
-  // Insert documents if not already exists
-  for (const doc of documents) {
-    try {
-      await createDocument(doc);
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
-        console.log(`Document with id ${doc.id} already exists`);
-      } else {
-        throw error;
-      }
-    }
-  }
-
-  // Insert files if not already exists
-  for (const file of files) {
-    try {
-      await createFile(file);
-    } catch (error) {
-      if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
-        console.log(`File with id ${file.id} already exists`);
-      } else {
-        throw error;
-      }
-    }
-  }
-
   console.log(`Seeding finished.`);
 }
 

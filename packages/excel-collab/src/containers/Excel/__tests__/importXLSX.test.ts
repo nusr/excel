@@ -1,12 +1,21 @@
 import { importExcel } from '../importExcel';
-import fs from 'fs/promises';
-import path from 'path';
+import { checkExcelize, loadExcelize } from '../excelize';
 
 describe('importXLSX.test.ts', () => {
   test('imports cells, formulas, number formats and merges from a real xlsx', async () => {
-    const filePath = path.join(import.meta.dirname, '../../../../../../scripts/origin.xlsx');
-    const fileData = await fs.readFile(filePath);
-    const model = await importExcel(fileData);
+    const api = await loadExcelize();
+    const file = api.NewFile();
+    for (const name of ['Sheet2', 'Sheet3', 'Sheet4', 'Sheet5']) {
+      checkExcelize(file.NewSheet(name));
+    }
+    file.SetCellValue('Sheet1', 'A1', 0.25);
+    const { style } = checkExcelize(file.NewStyle({ CustomNumFmt: '0.00%' }));
+    checkExcelize(file.SetCellStyle('Sheet1', 'A1', 'A1', style));
+    checkExcelize(file.SetCellFormula('Sheet1', 'B1', '=SUM(A1,B1)'));
+    checkExcelize(file.MergeCell('Sheet5', 'B2', 'C3'));
+    const { buffer, error } = file.WriteToBuffer();
+    expect(error).toBeNull();
+    const model = await importExcel(new Uint8Array(buffer as ArrayBuffer));
 
     const names = Object.values(model.workbook)
       .map((v) => v.name)

@@ -27,6 +27,7 @@ import {
   SeriesOptions,
   PlacedSnapshot,
   TableItem,
+  PivotTableItem,
   TableTotalFunction,
   NamedStyle,
   WorkbookTheme,
@@ -44,6 +45,7 @@ import { FilterManger } from './filter';
 import { ScrollManager } from './scroll';
 import { ConditionalFormatManager } from './conditionalFormat';
 import { TableManager } from './table';
+import { PivotTableManager } from './pivot';
 import { CellStyles } from './cellStyles';
 import { Doc, UndoManager, type Map as YMap } from 'yjs';
 import { SharedRoot, type SharedType } from '../protocol';
@@ -60,6 +62,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   private readonly colManager: ColManager;
   private readonly filterManager: FilterManger;
   private readonly tableManager: TableManager;
+  private readonly pivotTableManager: PivotTableManager;
   private readonly cellStylesManager: CellStyles;
   private readonly scrollManager: ScrollManager;
   private readonly doc: Doc;
@@ -123,6 +126,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     this.colManager = new ColManager(this);
     this.filterManager = new FilterManger(this);
     this.tableManager = new TableManager(this);
+    this.pivotTableManager = new PivotTableManager(this);
     this.cellStylesManager = new CellStyles(this);
     this.scrollManager = new ScrollManager(this);
   }
@@ -531,6 +535,31 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
   deleteTable(id: string): void {
     this.tableManager.deleteTable(id);
+  }
+  createPivotTable(
+    source: IRange,
+    target: IRange,
+    options: Omit<PivotTableItem, 'id' | 'source' | 'target'>,
+  ): PivotTableItem | undefined {
+    return this.pivotTableManager.createPivotTable(source, target, options);
+  }
+  getPivotTables(sheetId?: string): PivotTableItem[] {
+    return this.pivotTableManager.getPivotTables(sheetId);
+  }
+  getPivotTable(id: string): PivotTableItem | undefined {
+    return this.pivotTableManager.getPivotTable(id);
+  }
+  updatePivotTable(id: string, value: Partial<Omit<PivotTableItem, 'id'>>): void {
+    this.pivotTableManager.updatePivotTable(id, value);
+  }
+  refreshPivotTablesForRange(range: IRange): string[] {
+    return this.pivotTableManager.refreshPivotTablesForRange(range);
+  }
+  refreshPivotTable(id: string): boolean {
+    return this.pivotTableManager.refreshPivotTable(id);
+  }
+  deletePivotTable(id: string): void {
+    this.pivotTableManager.deletePivotTable(id);
   }
   getDefineNameList(): DefinedNameItem[] {
     return this.definedNameManager.getDefineNameList();

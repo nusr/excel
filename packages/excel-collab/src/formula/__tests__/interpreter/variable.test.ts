@@ -20,7 +20,7 @@ describe('parseFormula variable', () => {
       rowCount: 1,
     });
 
-    expectFormula('foo', ['222'], undefined, cellDataMap);
+    expectFormula('foo', [222], undefined, cellDataMap);
   });
   test('nested formula', () => {
     const cellDataMap = new CellDataMapImpl();

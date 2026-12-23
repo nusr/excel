@@ -27,8 +27,10 @@ import {
   injectAutoFilters,
   injectConditionalFormatAttributes,
   injectChartOptions,
+  injectMixedChartTypes,
   injectPolarAreaRadarStyle,
   injectSeriesColors,
+  injectShapeOptions,
   injectOutlineState,
   injectProtectionPasswords,
   injectWorkbookProtection,
@@ -620,6 +622,42 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
           InsertType: api.PictureInsertTypePlaceOverCells,
         }),
       );
+    } else if (drawing.type === 'shape') {
+      const fillColor = drawing.shapeFillColor?.replace('#', '').toUpperCase();
+      const lineColor = drawing.shapeLineColor?.replace('#', '').toUpperCase();
+      const fontColor = drawing.shapeTextColor?.replace('#', '').toUpperCase();
+      checkExcelize(
+        file.AddShape(name, {
+          Cell: cell,
+          Type: drawing.shapeType === 'textBox' ? 'rect' : (drawing.shapeType ?? 'rect'),
+          Width: Math.max(1, drawing.width),
+          Height: Math.max(1, drawing.height),
+          Format: { ...format, Name: drawing.title },
+          ...(fillColor ? { Fill: { Type: 'pattern', Pattern: 1, Color: [fillColor] } } : {}),
+          Line: lineColor
+            ? {
+                Type: api.LineSolid,
+                Width: drawing.shapeLineWidth ?? 1,
+                Fill: { Type: 'pattern', Pattern: 1, Color: [lineColor] },
+              }
+            : { Type: api.LineNone },
+          ...(drawing.shapeText
+            ? {
+                Paragraph: [
+                  {
+                    Text: drawing.shapeText,
+                    Font: {
+                      Size: drawing.shapeFontSize ?? 12,
+                      ...(fontColor ? { Color: fontColor } : {}),
+                      ...(drawing.shapeFontBold ? { Bold: true } : {}),
+                      ...(drawing.shapeFontItalic ? { Italic: true } : {}),
+                    },
+                  },
+                ],
+              }
+            : {}),
+        }),
+      );
     } else if (drawing.type === 'chart' && drawing.chartRange) {
       const type = CHART_TYPES[drawing.chartType ?? 'line'];
       if (type === undefined) continue;
@@ -801,6 +839,22 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
       }),
     })),
   );
+  const withShapeOptions = injectShapeOptions(
+    withOutlineState,
+    Object.values(model.workbook).map((sheet) => ({
+      sheetName: sheet.name,
+      shapes: Object.values(model.drawings ?? {}).flatMap((drawing) =>
+        drawing.type === 'shape' && drawing.sheetId === sheet.sheetId
+          ? [
+              {
+                rotation: drawing.imageAngle,
+                textBox: drawing.shapeType === 'textBox',
+              },
+            ]
+          : [],
+      ),
+    })),
+  );
   const exportedCharts = Object.values(model.drawings ?? {}).filter(
     (drawing) =>
       drawing.type === 'chart' &&
@@ -808,15 +862,22 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
       CHART_TYPES[drawing.chartType ?? 'line'] !== undefined,
   );
   const withChartOptions = injectChartOptions(
-    withOutlineState,
+    withShapeOptions,
     exportedCharts.map((drawing) => drawing.chartOptions),
   );
   const withPolarAreaStyle = injectPolarAreaRadarStyle(
     withChartOptions,
     exportedCharts.map((drawing) => drawing.chartType === 'polarArea'),
   );
-  const withSeriesColors = injectSeriesColors(
+  const withMixedChartTypes = injectMixedChartTypes(
     withPolarAreaStyle,
+    exportedCharts.map((drawing) => ({
+      seriesTypes: drawing.chartOptions?.seriesTypes,
+      primaryType: drawing.chartType,
+    })),
+  );
+  const withSeriesColors = injectSeriesColors(
+    withMixedChartTypes,
     exportedCharts.map((drawing) => drawing.chartOptions?.seriesColors),
   );
   return injectWorkbookProtection(withSeriesColors, model.workbookProtection);

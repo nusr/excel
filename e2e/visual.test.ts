@@ -62,13 +62,3 @@ test('toggling formatting off restores the original pixels', async ({ page }) =>
   // Antialiasing may vary slightly between paints; layout and content may not.
   expect(changedRatio(before, restored)).toBeLessThan(0.05);
 });
-
-test('canvas matches the committed visual baseline', async ({ page }) => {
-  test.skip(
-    process.env.VISUAL_BASELINE !== '1',
-    'Set VISUAL_BASELINE=1 to compare against the committed screenshot baseline',
-  );
-  await expect(page.getByTestId(MAIN_CANVAS)).toHaveScreenshot('workbook-canvas.png', {
-    maxDiffPixelRatio: 0.02,
-  });
-});

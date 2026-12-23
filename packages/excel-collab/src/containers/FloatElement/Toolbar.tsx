@@ -1,10 +1,12 @@
 import { useRef, memo, useCallback, useEffect } from 'react';
 import { Button } from '../../component/Button';
-import { getImageSize, convertFileToTextOrBase64, toIRange } from '../../util';
-import i18n from '../../i18n';
+import { Menu, MenuItem, MenuTrigger } from '../../component/Menu';
+import { SHAPE_TYPE_LIST, getImageSize, convertFileToTextOrBase64, toIRange } from '../../util';
+import i18n, { type TranslationKeys } from '../../i18n';
 import { useExcel, useEditorStores } from '../store';
 import { v4 } from 'uuid';
 import { FileTrigger } from 'react-aria-components/FileTrigger';
+import type { ShapeType } from '../../types';
 
 export const InsertFloatingPicture = memo(() => {
   const { controller, provider } = useExcel();
@@ -126,3 +128,95 @@ export const InsertChart = memo(() => {
 });
 
 InsertChart.displayName = 'InsertChart';
+
+const SHAPE_SIZE: Record<ShapeType, { width: number; height: number }> = {
+  rect: { width: 140, height: 90 },
+  roundRect: { width: 140, height: 90 },
+  ellipse: { width: 140, height: 90 },
+  triangle: { width: 120, height: 100 },
+  diamond: { width: 120, height: 100 },
+  rightArrow: { width: 160, height: 80 },
+  leftArrow: { width: 160, height: 80 },
+  upArrow: { width: 80, height: 160 },
+  downArrow: { width: 80, height: 160 },
+  pentagon: { width: 120, height: 110 },
+  hexagon: { width: 130, height: 100 },
+  chevron: { width: 140, height: 80 },
+  star5: { width: 110, height: 110 },
+  cloud: { width: 140, height: 100 },
+  heart: { width: 110, height: 100 },
+  textBox: { width: 180, height: 60 },
+};
+
+function useInsertShape() {
+  const { controller } = useExcel();
+  return useCallback(
+    (shapeType: ShapeType) => {
+      const range = controller.getActiveRange().range;
+      const { width, height } = SHAPE_SIZE[shapeType];
+      const textBox = shapeType === 'textBox';
+      controller.addDrawing({
+        width,
+        height,
+        originWidth: width,
+        originHeight: height,
+        title: i18n.t(textBox ? 'text-box' : 'shape'),
+        type: 'shape',
+        uuid: v4(),
+        sheetId: range.sheetId,
+        fromRow: range.row,
+        fromCol: range.col,
+        marginX: 0,
+        marginY: 0,
+        imageAngle: 0,
+        shapeType,
+        shapeText: textBox ? i18n.t('text-box') : '',
+        shapeFillColor: textBox ? '' : '#5B9BD5',
+        shapeLineColor: textBox ? '' : '#41719C',
+        shapeLineWidth: 1,
+        shapeTextColor: textBox ? '#000000' : '#FFFFFF',
+        shapeFontSize: 12,
+      });
+    },
+    [controller],
+  );
+}
+
+export const InsertShape = memo(() => {
+  const insertShape = useInsertShape();
+  return (
+    <MenuTrigger>
+      <Button data-testid="toolbar-shape" aria-label={i18n.t('shape')}>
+        {i18n.t('shape')}
+      </Button>
+      <Menu aria-label={i18n.t('shape')}>
+        {SHAPE_TYPE_LIST.filter((item) => item.value !== 'textBox').map((item) => (
+          <MenuItem
+            key={item.value}
+            id={item.value}
+            data-testid={`toolbar-shape-${item.value}`}
+            textValue={i18n.t(item.label as TranslationKeys)}
+            onAction={() => insertShape(item.value)}
+          >
+            {i18n.t(item.label as TranslationKeys)}
+          </MenuItem>
+        ))}
+      </Menu>
+    </MenuTrigger>
+  );
+});
+InsertShape.displayName = 'InsertShape';
+
+export const InsertTextBox = memo(() => {
+  const insertShape = useInsertShape();
+  return (
+    <Button
+      data-testid="toolbar-text-box"
+      aria-label={i18n.t('text-box')}
+      onPress={() => insertShape('textBox')}
+    >
+      {i18n.t('text-box')}
+    </Button>
+  );
+});
+InsertTextBox.displayName = 'InsertTextBox';

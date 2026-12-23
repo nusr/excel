@@ -29,6 +29,10 @@ export type ChartDisplayOptions = {
   yAxisMin?: number;
   yAxisMax?: number;
   yAxisMajorUnit?: number;
+  /** Mixed-series chart: chart type per series. When provided, overrides `DrawingElement.chartType`
+   *  dataset-by-dataset. An empty entry falls back to `chartType`. Length may be less than
+   *  series count — missing entries also fall back. Example: `['bar', 'line']` = column + line combo. */
+  seriesTypes?: ChartType[];
 };
 
 export type SparklineType = 'line' | 'column' | 'winLoss';
@@ -164,6 +168,18 @@ export type WorkbookProtection = {
   lockStructure?: boolean;
   lockWindows?: boolean;
   protectionHash?: string;
+};
+export type IterationSettings = {
+  /** When true, circular references are resolved by repeated Gauss-Seidel relaxation instead of #REF!. */
+  enabled: boolean;
+  /** Maximum relaxation passes; Excel default 100. */
+  maxIterations?: number;
+  /** Stop iterating when every changed cell moves by less than this amount; Excel default 1e-3. */
+  maxChange?: number;
+};
+export type WorkbookSettings = {
+  /** Iterative calculation (allowed circular references). */
+  iteration?: IterationSettings;
 };
 export interface WorksheetType {
   sheetId: string;
@@ -386,9 +402,30 @@ export type OutlineGroup = {
 };
 export type CustomHeightOrWidthItem = Record<string, CustomItem>; // key: sheetId + '_' + row number or col number value: height or width
 
+/** Preset geometry of a floating shape; `textBox` is a transparent rectangle with text only. */
+export const SHAPE_TYPES = [
+  'rect',
+  'roundRect',
+  'ellipse',
+  'triangle',
+  'diamond',
+  'rightArrow',
+  'leftArrow',
+  'upArrow',
+  'downArrow',
+  'pentagon',
+  'hexagon',
+  'chevron',
+  'star5',
+  'cloud',
+  'heart',
+  'textBox',
+] as const;
+export type ShapeType = (typeof SHAPE_TYPES)[number];
+
 export type DrawingElement = {
   title: string;
-  type: 'floating-picture' | 'chart';
+  type: 'floating-picture' | 'chart' | 'shape';
   uuid: string;
   width: number;
   height: number;
@@ -404,6 +441,15 @@ export type DrawingElement = {
   chartType?: ChartType;
   chartRange?: IRange; // chart reference range
   chartOptions?: ChartDisplayOptions;
+  shapeType?: ShapeType; // shape / text box preset geometry
+  shapeText?: string;
+  shapeFillColor?: string; // #RRGGBB; empty or absent renders no fill
+  shapeLineColor?: string; // #RRGGBB; empty or absent renders no outline
+  shapeLineWidth?: number; // points
+  shapeTextColor?: string;
+  shapeFontSize?: number; // points
+  shapeFontBold?: boolean;
+  shapeFontItalic?: boolean;
 };
 export type WorksheetData = ModelCellValue[];
 
@@ -488,6 +534,46 @@ export type TableColumn = {
 };
 
 export type TableTotalFunction = 'sum' | 'count' | 'average' | 'max' | 'min';
+
+/** Aggregate function used by a pivot value field. */
+export type PivotAggregate = 'sum' | 'count' | 'counta' | 'average' | 'max' | 'min';
+
+/** A single grouping field (row / column / filter). */
+export type PivotGroupField = {
+  /** 0-based column index in the source range. */
+  col: number;
+};
+
+/** A value field to aggregate; `agg` selects the aggregation. */
+export type PivotValueField = PivotGroupField & {
+  agg: PivotAggregate;
+  /** Optional custom label, e.g. `SUM of Sales`; auto-derived when omitted. */
+  name?: string;
+};
+
+/** Optional filter predicate on a source column. */
+export type PivotFilter = PivotGroupField & {
+  op?: '=' | '<>' | '>' | '>=' | '<' | '<=' | 'contains';
+  value?: ResultType;
+};
+
+/** Persisted pivot-table descriptor stored in `excel:pivotTables`. */
+export type PivotTableItem = {
+  id: string;
+  name: string;
+  /** The source data range (first row treated as headers). */
+  source: IRange;
+  /** Top-left cell of where the pivot output is written. */
+  target: IRange;
+  headerRow: boolean;
+  rowFields: PivotGroupField[];
+  colFields: PivotGroupField[];
+  valueFields: PivotValueField[];
+  filterFields?: PivotFilter[];
+  showGrandTotals?: boolean;
+  /** When true, auto-refreshes after formula recalculation. Default true. */
+  refreshOnCalc?: boolean;
+};
 
 export type TableItem = {
   id: string;
@@ -1141,6 +1227,21 @@ export interface ITable extends IBaseManager {
   deleteTable(id: string): void;
 }
 
+export interface IPivotTable extends IBaseManager {
+  createPivotTable(
+    source: IRange,
+    target: IRange,
+    options: Omit<PivotTableItem, 'id' | 'source' | 'target'>,
+  ): PivotTableItem | undefined;
+  getPivotTables(sheetId?: string): PivotTableItem[];
+  getPivotTable(id: string): PivotTableItem | undefined;
+  updatePivotTable(id: string, value: Partial<Omit<PivotTableItem, 'id'>>): void;
+  /** Re-compute all enabled pivot tables whose source overlaps the given range. */
+  refreshPivotTablesForRange(range: IRange): string[];
+  refreshPivotTable(id: string): boolean;
+  deletePivotTable(id: string): void;
+}
+
 export interface ICellStyles {
   getNamedStyles(): NamedStyle[];
   setNamedStyle(style: NamedStyle): void;
@@ -1207,6 +1308,16 @@ export interface IBaseModel
       | 'setTableTotalRow'
       | 'setTableTotalFunction'
       | 'deleteTable'
+    >,
+    Pick<
+      IPivotTable,
+      | 'createPivotTable'
+      | 'getPivotTables'
+      | 'getPivotTable'
+      | 'updatePivotTable'
+      | 'refreshPivotTablesForRange'
+      | 'refreshPivotTable'
+      | 'deletePivotTable'
     >,
     ICellStyles {
   toJSON(): ModelJSON;

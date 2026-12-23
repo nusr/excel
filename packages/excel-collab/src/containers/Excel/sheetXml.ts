@@ -11,6 +11,7 @@ import type {
   DrawingElement,
   Sparkline,
   SparklineType,
+  ShapeType,
   WorkbookProtection,
 } from '../../types';
 import {
@@ -117,6 +118,63 @@ function chartType(doc: Document): ChartType | undefined {
   return undefined;
 }
 
+/**
+ * When a chart has multiple `<c:*Chart>` groups inside `<c:plotArea>` (a combo / mixed chart),
+ * return one ChartType per series (in the series's declared `idx` order), or undefined if the
+ * chart has a single group (a regular / non-mixed chart).
+ */
+export function chartSeriesTypes(doc: Document): ChartType[] | undefined {
+  // Map: chart group element → ChartType used for its `<c:ser>` children.
+  const GROUP_TYPES: Record<string, ChartType> = {
+    barChart: 'bar',
+    lineChart: 'line',
+    pieChart: 'pie',
+    scatterChart: 'scatter',
+    radarChart: 'radar',
+  };
+
+  const groups: Array<{ type: ChartType; idx: number }> = [];
+  for (const element of Array.from(doc.querySelectorAll('*'))) {
+    const local = element.localName;
+    if (!(local in GROUP_TYPES) && local !== 'areaChart') continue;
+
+    let type: ChartType;
+    if (local === 'areaChart') {
+      type =
+        attr(descendants(element, 'grouping')[0], 'val') === 'stacked' ? 'stackedArea' : 'area';
+    } else if (local === 'barChart') {
+      type = attr(descendants(element, 'grouping')[0], 'val') === 'stacked' ? 'stackedBar' : 'bar';
+    } else if (local === 'radarChart') {
+      type =
+        attr(descendants(element, 'radarStyle')[0], 'val') === 'filled' ? 'polarArea' : 'radar';
+    } else {
+      type = GROUP_TYPES[local];
+    }
+
+    for (const ser of descendants(element, 'ser')) {
+      // OOXML stores the 0-based series index as a <c:idx val="N"/> child element,
+      // not as an attribute on <c:ser>.
+      const idxChild = descendants(ser, 'idx')[0];
+      const idx = idxChild ? Number(attr(idxChild, 'val') || '0') : Number(attr(ser, 'idx') || '0');
+      groups.push({ type, idx });
+    }
+  }
+
+  if (groups.length === 0) return undefined;
+  // Sort by ser idx ascending.
+  groups.sort((a, b) => a.idx - b.idx);
+  // Check whether they're all the same — if so, this isn't really a combo chart.
+  const allSame = groups.every((g) => g.type === groups[0].type);
+  if (allSame) return undefined;
+
+  // Produce an array keyed by 0-based series index. Pad any missing index (shouldn't happen,
+  // but we guard with the primary group's first type).
+  const maxIdx = groups[groups.length - 1].idx;
+  const result: ChartType[] = Array.from({ length: maxIdx + 1 }, () => groups[0].type);
+  for (const g of groups) result[g.idx] = g.type;
+  return result;
+}
+
 /** Series fill colors live in `ser/spPr/solidFill/srgbClr`; an empty string keeps the default. */
 function seriesColor(series: Element): string {
   const value = attr(
@@ -219,20 +277,25 @@ function markerPosition(anchor: Element, marker: 'from' | 'to') {
   };
 }
 
+/** Package path of the drawing part referenced by a worksheet. */
+function drawingPartPath(files: Parts, sheetPath: string): string | undefined {
+  const sheetXml = files[sheetPath];
+  if (!sheetXml) return undefined;
+  const sheetRelationships = relationshipTargets(files, sheetPath);
+  const drawingRelationId = descendants(
+    parseXml(decoder.decode(sheetXml)),
+    'drawing',
+  )[0]?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+  return drawingRelationId ? sheetRelationships[drawingRelationId] : undefined;
+}
+
 function parseCharts(
   files: Parts,
   sheetPath: string,
   sheetId: string,
   nameToId: Record<string, string>,
 ): DrawingElement[] {
-  const sheetRelationships = relationshipTargets(files, sheetPath);
-  const sheetXml = files[sheetPath];
-  if (!sheetXml) return [];
-  const drawingRelationId = descendants(
-    parseXml(decoder.decode(sheetXml)),
-    'drawing',
-  )[0]?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
-  const drawingPath = drawingRelationId ? sheetRelationships[drawingRelationId] : undefined;
+  const drawingPath = drawingPartPath(files, sheetPath);
   const drawingData = drawingPath ? files[drawingPath] : undefined;
   if (!drawingPath || !drawingData) return [];
 
@@ -279,9 +342,197 @@ function parseCharts(
       originWidth: width,
       originHeight: height,
       chartType: type,
-      chartOptions: chartOptions(chartDoc),
+      chartOptions: {
+        ...chartOptions(chartDoc),
+        seriesTypes: chartSeriesTypes(chartDoc),
+      },
       chartRange: range.toIRange(),
     });
+  }
+  return result;
+}
+
+/** Preset geometry names written by Excel and Excelize. */
+const SHAPE_PRESETS: Record<string, ShapeType> = {
+  rect: 'rect',
+  roundRect: 'roundRect',
+  ellipse: 'ellipse',
+  triangle: 'triangle',
+  diamond: 'diamond',
+  rightArrow: 'rightArrow',
+  leftArrow: 'leftArrow',
+  upArrow: 'upArrow',
+  downArrow: 'downArrow',
+  pentagon: 'pentagon',
+  hexagon: 'hexagon',
+  chevron: 'chevron',
+  star5: 'star5',
+  cloud: 'cloud',
+  heart: 'heart',
+};
+
+function srgbColor(node: Element | undefined): string | undefined {
+  const value = attr(node, 'val');
+  return /^[0-9a-f]{6}$/i.test(value) ? `#${value.toUpperCase()}` : undefined;
+}
+
+/** Office theme accents, used when a shape fill / line references a theme color. */
+const SCHEME_COLORS: Record<string, string> = {
+  accent1: '#4472C4',
+  accent2: '#ED7D31',
+  accent3: '#A5A5A5',
+  accent4: '#FFC000',
+  accent5: '#5B9BD5',
+  accent6: '#70AD47',
+  tx1: '#000000',
+  tx2: '#44546A',
+  bg1: '#FFFFFF',
+  bg2: '#E7E6E6',
+};
+
+function solidFillColor(node: Element | undefined): string | undefined {
+  const rgb = srgbColor(children(node, 'srgbClr')[0]);
+  if (rgb) return rgb;
+  return SCHEME_COLORS[attr(children(node, 'schemeClr')[0], 'val').toLowerCase()];
+}
+
+function anchorGeometry(anchor: Element): { width: number; height: number } | undefined {
+  const extent = descendants(anchor, 'ext')[0];
+  if (extent) {
+    const width = Number(attr(extent, 'cx')) / 9525;
+    const height = Number(attr(extent, 'cy')) / 9525;
+    if (width > 0 && height > 0) return { width, height };
+  }
+  const from = markerPosition(anchor, 'from');
+  const to = markerPosition(anchor, 'to');
+  if (!from || !to) return undefined;
+  return {
+    width: Math.max(1, (to.col - from.col) * 64 + to.x - from.x),
+    height: Math.max(1, (to.row - from.row) * 20 + to.y - from.y),
+  };
+}
+
+function shapeTextAndFont(sp: Element): {
+  text?: string;
+  color?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+} {
+  const body = children(sp, 'txBody')[0];
+  if (!body) return {};
+  const text = children(body, 'p')
+    .map((paragraph) =>
+      descendants(paragraph, 't')
+        .map((item) => item.textContent ?? '')
+        .join(''),
+    )
+    .join('\n');
+  const run = descendants(body, 'rPr')[0];
+  const size = Number(attr(run, 'sz')) / 100;
+  const color = solidFillColor(children(run, 'solidFill')[0]);
+  return {
+    ...(text.trim() ? { text } : {}),
+    ...(color ? { color } : {}),
+    ...(Number.isFinite(size) && size > 0 ? { fontSize: size } : {}),
+    ...(['1', 'true'].includes(attr(run, 'b')) ? { bold: true } : {}),
+    ...(['1', 'true'].includes(attr(run, 'i')) ? { italic: true } : {}),
+  };
+}
+
+function parseShape(anchor: Element, sheetId: string): DrawingElement | undefined {
+  const sp = children(anchor, 'sp')[0] ?? descendants(anchor, 'sp')[0];
+  if (!sp) return undefined;
+  const from = markerPosition(anchor, 'from');
+  const size = anchorGeometry(anchor);
+  if (!from || !size) return undefined;
+  const spPr = children(sp, 'spPr')[0];
+  const style = children(sp, 'style')[0];
+  const fillRef = children(style, 'fillRef')[0];
+  let fillColor = solidFillColor(children(spPr, 'solidFill')[0]);
+  if (!fillColor && fillRef && attr(fillRef, 'idx') !== '0') {
+    fillColor = solidFillColor(fillRef);
+  }
+  const line = children(spPr, 'ln')[0];
+  let lineColor = children(line, 'noFill').length
+    ? undefined
+    : solidFillColor(children(line, 'solidFill')[0]);
+  if (!lineColor && !line) {
+    const lineRef = children(style, 'lnRef')[0];
+    if (lineRef && attr(lineRef, 'idx') !== '0') lineColor = solidFillColor(lineRef);
+  }
+  const lineWidth = Number(attr(line, 'w')) / 12700;
+  const preset = attr(children(spPr, 'prstGeom')[0], 'prst');
+  const textBox = !fillColor && !lineColor;
+  const shapeType: ShapeType = textBox ? 'textBox' : (SHAPE_PRESETS[preset] ?? 'rect');
+  const text = shapeTextAndFont(sp);
+  const rotation = Number(attr(descendants(spPr, 'xfrm')[0], 'rot')) / 60000;
+  return {
+    uuid: '',
+    title: attr(descendants(sp, 'cNvPr')[0], 'name') || 'Shape',
+    type: 'shape',
+    sheetId,
+    fromRow: from.row,
+    fromCol: from.col,
+    marginX: from.x,
+    marginY: from.y,
+    width: size.width,
+    height: size.height,
+    originWidth: size.width,
+    originHeight: size.height,
+    ...(Number.isFinite(rotation) && rotation ? { imageAngle: rotation } : {}),
+    shapeType,
+    ...(fillColor ? { shapeFillColor: fillColor } : {}),
+    ...(lineColor ? { shapeLineColor: lineColor } : {}),
+    ...(Number.isFinite(lineWidth) && lineWidth > 0 ? { shapeLineWidth: lineWidth } : {}),
+    ...(text.text ? { shapeText: text.text } : {}),
+    ...(text.color ? { shapeTextColor: text.color } : {}),
+    ...(text.fontSize ? { shapeFontSize: text.fontSize } : {}),
+    ...(text.bold ? { shapeFontBold: true } : {}),
+    ...(text.italic ? { shapeFontItalic: true } : {}),
+  };
+}
+
+/** SmartArt is not editable here, so it is imported as a static placeholder shape. */
+function parseSmartArt(anchor: Element, sheetId: string): DrawingElement | undefined {
+  const frame = children(anchor, 'graphicFrame')[0];
+  if (!frame || !descendants(frame, 'relIds').length) return undefined;
+  const from = markerPosition(anchor, 'from');
+  const size = anchorGeometry(anchor);
+  if (!from || !size) return undefined;
+  return {
+    uuid: '',
+    title: 'SmartArt',
+    type: 'shape',
+    sheetId,
+    fromRow: from.row,
+    fromCol: from.col,
+    marginX: from.x,
+    marginY: from.y,
+    width: size.width,
+    height: size.height,
+    originWidth: size.width,
+    originHeight: size.height,
+    shapeType: 'rect',
+    shapeText: 'SmartArt',
+    shapeFillColor: '#DEEBF7',
+    shapeLineColor: '#9DC3E6',
+    shapeTextColor: '#1F4E79',
+    shapeFontSize: 12,
+  };
+}
+
+function parseShapes(files: Parts, sheetPath: string, sheetId: string): DrawingElement[] {
+  const drawingPath = drawingPartPath(files, sheetPath);
+  const drawingData = drawingPath ? files[drawingPath] : undefined;
+  if (!drawingData) return [];
+  const doc = parseXml(decoder.decode(drawingData));
+  const result: DrawingElement[] = [];
+  for (const anchor of Array.from(doc.querySelectorAll('*')).filter(
+    (element) => element.localName === 'twoCellAnchor' || element.localName === 'oneCellAnchor',
+  )) {
+    const shape = parseShape(anchor, sheetId) ?? parseSmartArt(anchor, sheetId);
+    if (shape) result.push(shape);
   }
   return result;
 }
@@ -593,8 +844,8 @@ export function parseSparklines(
 /**
  * Password hash of a protected sheet: the legacy `password` attribute, or a modern
  * `algorithmName` / `hashValue` / `saltValue` / `spinCount` set encoded for the model.
- * Algorithms WebCrypto cannot verify (MD2 / MD4 / MD5 / RIPEMD / WHIRLPOOL) stay opaque so
- * protection cannot be removed without verification and XLSX export can preserve the hash.
+ * Algorithms we cannot verify stay opaque so protection cannot be removed without
+ * verification and XLSX export can preserve the hash.
  */
 export function parseProtectionPassword(doc: Document): string | undefined {
   const node = descendants(doc, 'sheetProtection')[0];
@@ -754,6 +1005,10 @@ export function readSheetExtras(data: Uint8Array) {
     charts(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
       const path = paths[sheetName];
       return path ? parseCharts(files, path, sheetId, nameToId) : [];
+    },
+    shapes(sheetName: string, sheetId: string) {
+      const path = paths[sheetName];
+      return path ? parseShapes(files, path, sheetId) : [];
     },
     sparklines(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
       const path = paths[sheetName];
@@ -1068,6 +1323,62 @@ export function injectChartOptions(
   return changed ? zipSync(files) : data;
 }
 
+/** Excelize writes every shape's text left/top aligned and without rotation. */
+export function injectShapeOptions(
+  data: Uint8Array,
+  sheets: Array<{ sheetName: string; shapes: Array<{ rotation?: number; textBox?: boolean }> }>,
+): Uint8Array {
+  const targets = sheets.filter((sheet) => sheet.shapes.length > 0);
+  if (!targets.length) return data;
+  const files = unzipSync(data);
+  const paths = sheetPaths(files);
+  let changed = false;
+  for (const { sheetName, shapes } of targets) {
+    const sheetPath = paths[sheetName];
+    if (!sheetPath) continue;
+    const path = drawingPartPath(files, sheetPath);
+    if (!path || !files[path]) continue;
+    const doc = parseXml(decoder.decode(files[path]));
+    const anchors = Array.from(doc.querySelectorAll('*')).filter(
+      (element) => element.localName === 'twoCellAnchor' || element.localName === 'oneCellAnchor',
+    );
+    let index = 0;
+    let updated = false;
+    for (const anchor of anchors) {
+      const sp = children(anchor, 'sp')[0];
+      if (!sp) continue;
+      const options = shapes[index++];
+      if (!options) break;
+      const xfrm = descendants(sp, 'xfrm')[0];
+      if (xfrm && options.rotation) {
+        xfrm.setAttribute('rot', String(Math.round(options.rotation * 60000)));
+        updated = true;
+      }
+      const bodyPr = descendants(sp, 'bodyPr')[0];
+      if (bodyPr) {
+        bodyPr.setAttribute('wrap', 'square');
+        bodyPr.setAttribute('anchor', options.textBox ? 't' : 'ctr');
+        updated = true;
+      }
+      for (const paragraph of descendants(sp, 'p')) {
+        let paragraphProperties = children(paragraph, 'pPr')[0];
+        if (!paragraphProperties) {
+          if (options.textBox) continue;
+          const prefix = paragraph.prefix ? `${paragraph.prefix}:` : '';
+          paragraphProperties = doc.createElementNS(paragraph.namespaceURI, `${prefix}pPr`);
+          paragraph.insertBefore(paragraphProperties, paragraph.firstChild);
+        }
+        paragraphProperties.setAttribute('algn', options.textBox ? 'l' : 'ctr');
+        updated = true;
+      }
+    }
+    if (!updated) continue;
+    files[path] = encoder.encode(new XMLSerializer().serializeToString(doc));
+    changed = true;
+  }
+  return changed ? zipSync(files) : data;
+}
+
 /** Excelize does not write per-series fills, so the colors are injected into each `ser`. */
 export function injectSeriesColors(
   data: Uint8Array,
@@ -1122,6 +1433,119 @@ export function injectPolarAreaRadarStyle(data: Uint8Array, polarArea: boolean[]
         updated = xml.replace(radarChart, () => `${radarChart}<${prefix}radarStyle val="filled"/>`);
       }
     }
+    if (updated !== xml) {
+      files[path] = encoder.encode(updated);
+      changed = true;
+    }
+  });
+  return changed ? zipSync(files) : data;
+}
+
+/**
+ * Excel's AddChart() always produces a single `<c:*Chart>` group inside `<c:plotArea>`.
+ * A "combo" chart in OOXML is a plotArea containing **multiple** chart groups
+ * (`<c:barChart>`, `<c:lineChart>`, ...) each with its own `<c:axId>` / `<c:ser>` elements.
+ *
+ * Given the desired series-to-type mapping, this function rewrites every chart file so that
+ * each series ends up in the correct chart-type group. Chart types that don't share axes with
+ * others (pie / radar / scatter / polarArea) can't actually combine — in that case we keep the
+ * first type as the root and the rest as warnings only.
+ */
+export function injectMixedChartTypes(
+  data: Uint8Array,
+  charts: Array<{ seriesTypes?: ChartType[]; primaryType?: ChartType }>,
+): Uint8Array {
+  const files = unzipSync(data);
+  let changed = false;
+  charts.forEach(({ seriesTypes, primaryType }, index) => {
+    if (!seriesTypes || seriesTypes.length === 0) return;
+    const effective = seriesTypes.map((t) => t ?? primaryType).filter(Boolean) as ChartType[];
+    if (effective.length === 0) return;
+    const allSame = effective.every((t) => t === effective[0]);
+    if (allSame) return;
+
+    const path = `xl/charts/chart${index + 1}.xml`;
+    const raw = files[path];
+    if (!raw) return;
+    const xml = decoder.decode(raw);
+
+    const CHART_TAG: Partial<Record<ChartType, string>> = {
+      bar: 'barChart',
+      stackedBar: 'barChart',
+      line: 'lineChart',
+      area: 'lineChart',
+      stackedArea: 'lineChart',
+      scatter: 'scatterChart',
+      pie: 'pieChart',
+      radar: 'radarChart',
+      polarArea: 'radarChart',
+    };
+
+    const doc = parseXml(xml);
+    const plotArea = doc.querySelector('plotArea') ?? doc.querySelector('\\:plotArea');
+    if (!plotArea) return;
+
+    const ns = /<(\w+):plotArea\b/.exec(xml)?.[1] ?? '';
+    const tag = (local: string) => (ns ? `${ns}:${local}` : local);
+    const chartGroupTags = Array.from(new Set(Object.values(CHART_TAG))).map((t) => tag(t));
+
+    const existingGroup = Array.from(plotArea.children).find((el) =>
+      chartGroupTags.includes(el.tagName),
+    ) as Element | undefined;
+    if (!existingGroup) return;
+
+    const nsPrefix = ns ? `${ns}:` : '';
+    const serElements = Array.from(existingGroup.children).filter(
+      (el) => el.tagName === tag('ser'),
+    );
+
+    const groups = new Map<string, number[]>();
+    const fallbackTag = existingGroup.tagName.replace(nsPrefix, '');
+    effective.forEach((t, i) => {
+      const realIdx = i + 1;
+      const requestedTag = CHART_TAG[t] ?? fallbackTag;
+      const arr = groups.get(requestedTag) ?? [];
+      arr.push(realIdx);
+      groups.set(requestedTag, arr);
+    });
+
+    const cloneEmpty = (tagName: string): Element => {
+      const fullTag = tag(tagName);
+      const el = doc.createElementNS(existingGroup.namespaceURI ?? null, fullTag);
+      for (const child of Array.from(existingGroup.children)) {
+        if (child.tagName !== tag('ser')) el.appendChild(child.cloneNode(true));
+      }
+      return el;
+    };
+
+    const axIdsBefore = Array.from(plotArea.children).filter((el) => el.tagName === tag('axId'));
+    const firstAxIdVal = Number(axIdsBefore[0]?.getAttribute('val') ?? 1);
+    const CARTESIAN = new Set(['barChart', 'lineChart', 'scatterChart']);
+
+    plotArea.innerHTML = '';
+
+    groups.forEach((serIndices, groupTag) => {
+      const newGroup = cloneEmpty(groupTag);
+      const idxSet = new Set(serIndices);
+      for (const ser of serElements) {
+        const idx = Number(ser.getAttribute('idx')) + 1;
+        if (idxSet.has(idx)) newGroup.appendChild(ser.cloneNode(true));
+      }
+      if (CARTESIAN.has(groupTag)) {
+        const catAx = doc.createElementNS(existingGroup.namespaceURI ?? null, tag('axId'));
+        catAx.setAttribute('val', String(firstAxIdVal));
+        const valAx = doc.createElementNS(existingGroup.namespaceURI ?? null, tag('axId'));
+        valAx.setAttribute('val', String(firstAxIdVal + 1));
+        newGroup.appendChild(catAx);
+        newGroup.appendChild(valAx);
+      }
+      plotArea.appendChild(newGroup);
+    });
+
+    axIdsBefore.forEach((ax) => plotArea.appendChild(ax));
+
+    const serializer = new XMLSerializer();
+    const updated = serializer.serializeToString(doc);
     if (updated !== xml) {
       files[path] = encoder.encode(updated);
       changed = true;

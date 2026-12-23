@@ -18,6 +18,7 @@ import {
   type AutoFilterItem,
   type CreateTableOptions,
   type TableItem,
+  type PivotTableItem,
   type TableTotalFunction,
   type CanvasOverlayPosition,
   SYNC_FLAG,
@@ -38,6 +39,7 @@ import {
   type SplitPane,
   type NamedStyle,
   type WorkbookTheme,
+  type IterationSettings,
   type PageSetup,
   type WorkbookProtection,
   type OutlineGroup,
@@ -1626,6 +1628,21 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.changeSet.add('workbookTheme');
     this.emitChange();
   }
+  getIterationSettings(): IterationSettings | undefined {
+    return this.model.getRoot().get('workbookSettings').get('settings')?.iteration;
+  }
+  @transaction()
+  setIterationSettings(settings: IterationSettings): void {
+    const current = this.model.getRoot().get('workbookSettings').get('settings') ?? {};
+    this.model
+      .getRoot()
+      .get('workbookSettings')
+      .set('settings', { ...current, iteration: settings });
+    this.changeSet.add('workbookSettings');
+    this.emitChange();
+    // Trigger immediate recalculation since cycle behaviour may have changed.
+    this.model.computeFormulas();
+  }
   getCell = (range: IRange) => {
     const result = this.model.getCell(range);
     return result;
@@ -2476,6 +2493,44 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     this.model.deleteTable(id);
     this.changeSet.add('tables');
     this.changeSet.add('autoFilter');
+    this.emitChange();
+  }
+  // Pivot tables --------------------------------------------------------------
+  getPivotTables(sheetId?: string): PivotTableItem[] {
+    return this.model.getPivotTables(sheetId);
+  }
+  getPivotTable(id: string): PivotTableItem | undefined {
+    return this.model.getPivotTable(id);
+  }
+  @transaction()
+  createPivotTable(
+    source: IRange,
+    target: IRange,
+    options: Omit<PivotTableItem, 'id' | 'source' | 'target'>,
+  ): PivotTableItem | undefined {
+    const pt = this.model.createPivotTable(source, target, options);
+    if (pt) {
+      this.changeSet.add('pivotTables');
+      this.emitChange();
+    }
+    return pt;
+  }
+  @transaction()
+  updatePivotTable(id: string, value: Partial<Omit<PivotTableItem, 'id'>>): void {
+    this.model.updatePivotTable(id, value);
+    this.changeSet.add('pivotTables');
+    this.emitChange();
+  }
+  refreshPivotTable(id: string): boolean {
+    return this.model.refreshPivotTable(id);
+  }
+  refreshPivotTablesForRange(range: IRange): string[] {
+    return this.model.refreshPivotTablesForRange(range);
+  }
+  @transaction()
+  deletePivotTable(id: string): void {
+    this.model.deletePivotTable(id);
+    this.changeSet.add('pivotTables');
     this.emitChange();
   }
   @transaction()

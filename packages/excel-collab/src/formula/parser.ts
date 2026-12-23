@@ -19,12 +19,16 @@ import {
 } from './expression';
 import { getCustomError } from './functions';
 import { TokenType } from '../types';
+import type { SheetReference } from './scanner';
 
 export class Parser {
   private readonly tokens: Token[];
+  private readonly sheetRefs: SheetReference[];
+  private sheetRefIdx = 0;
   private current = 0;
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], sheetRefs: SheetReference[] = []) {
     this.tokens = tokens;
+    this.sheetRefs = sheetRefs;
   }
   parse(): Expression[] {
     const expression = this.expression();
@@ -160,6 +164,12 @@ export class Parser {
   private sheetRange(): Expression {
     if (this.match(TokenType.SHEET_NAME)) {
       const name = this.previous();
+      // Look up the matching workbook prefix (external `[Book.xlsx]`) in scanner's sheetRefs.
+      let workbook: string | undefined;
+      if (this.sheetRefIdx < this.sheetRefs.length) {
+        const ref = this.sheetRefs[this.sheetRefIdx++];
+        if (ref?.name === name.value) workbook = ref.workbook;
+      }
       let expr = this.call();
       if (
         expr instanceof LiteralExpression &&
@@ -169,7 +179,7 @@ export class Parser {
         expr = this.convertToCellExpression(expr);
       }
       if (expr instanceof CellExpression) {
-        const cell = new CellExpression(expr.value, name);
+        const cell = new CellExpression(expr.value, name, workbook);
         return this.match(TokenType.SPILL) ? new SpillExpression(cell) : cell;
       }
       throw getCustomError('#REF!');

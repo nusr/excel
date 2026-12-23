@@ -7,6 +7,7 @@ import {
   verifyProtectionPassword,
   encodeModernProtectionHash,
   isUnsupportedProtectionHash,
+  modernPasswordHash,
   findMentions,
   splitMentions,
   collectMentionNotices,
@@ -217,6 +218,48 @@ describe('modern protection hashes', () => {
     expect(controller.isSheetProtected()).toBe(false);
   });
 
+  test('MD2, MD4 and WHIRLPOOL protection hashes are verified after import', async () => {
+    const api = await loadExcelize();
+    const file = api.NewFile();
+    file.ProtectSheet('Sheet1', { Password: 'abc', AlgorithmName: 'SHA-256' } as never);
+    const buffer = file.WriteToBuffer();
+    const files = unzipSync(new Uint8Array(buffer.buffer as ArrayBuffer));
+    const sheetPath = 'xl/worksheets/sheet1.xml';
+    const source = new TextDecoder().decode(files[sheetPath]);
+    const salt = /saltValue="([^"]+)"/.exec(source)![1];
+    for (const algorithm of ['MD2', 'MD4', 'WHIRLPOOL'] as const) {
+      const hashValue = await modernPasswordHash('abc', algorithm, salt, 10);
+      const patched = source
+        .replace(/algorithmName="[^"]+"/, `algorithmName="${algorithm}"`)
+        .replace(/hashValue="[^"]+"/, `hashValue="${hashValue}"`)
+        .replace(/spinCount="\d+"/, 'spinCount="10"');
+      const model = await importExcel(
+        zipSync({ ...files, [sheetPath]: new TextEncoder().encode(patched) }),
+      );
+      const id = Object.keys(model.workbook)[0];
+      expect(model.workbook[id].protectionHash).toBe(`${algorithm}$10$${salt}$${hashValue}`);
+
+      const controller = initHeadlessController();
+      try {
+        controller.fromJSON(model);
+        controller.setCurrentSheetId(id);
+        expect(controller.isSheetProtected(id)).toBe(true);
+        expect(await controller.unprotectSheet('wrong', id)).toBe(false);
+        const exported = unzipSync(await convertToXLSXData(controller));
+        const exportedSheetXml = Object.entries(exported)
+          .filter(([path]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(path))
+          .map(([, bytes]) => new TextDecoder().decode(bytes))
+          .find((xml) => xml.includes(`algorithmName="${algorithm}"`));
+        expect(exportedSheetXml).toContain(`algorithmName="${algorithm}"`);
+        expect(await controller.unprotectSheet('abc', id)).toBe(true);
+        expect(controller.isSheetProtected(id)).toBe(false);
+      } finally {
+        controller.destroy();
+        controller.getHooks().doc.destroy();
+      }
+    }
+  });
+
   test('unsupported protection hashes stay locked and survive XLSX export', async () => {
     const api = await loadExcelize();
     const file = api.NewFile();
@@ -226,13 +269,13 @@ describe('modern protection hashes', () => {
     const sheetPath = 'xl/worksheets/sheet1.xml';
     const sheetXml = new TextDecoder()
       .decode(files[sheetPath])
-      .replace(/algorithmName="[^"]+"/, 'algorithmName="WHIRLPOOL"');
+      .replace(/algorithmName="[^"]+"/, 'algorithmName="SHA3-512"');
     files[sheetPath] = new TextEncoder().encode(sheetXml);
     const workbookXml = new TextDecoder().decode(files['xl/workbook.xml']);
     files['xl/workbook.xml'] = new TextEncoder().encode(
       workbookXml.replace(
         '<sheets>',
-        '<workbookProtection lockStructure="1" algorithmName="WHIRLPOOL" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"/><sheets>',
+        '<workbookProtection lockStructure="1" algorithmName="SHA3-512" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"/><sheets>',
       ),
     );
 
@@ -254,13 +297,13 @@ describe('modern protection hashes', () => {
       const exported = unzipSync(await convertToXLSXData(controller));
       const exportedWorkbookXml = new TextDecoder().decode(exported['xl/workbook.xml']);
       expect(exportedWorkbookXml).toContain(
-        'lockStructure="1" algorithmName="WHIRLPOOL" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"',
+        'lockStructure="1" algorithmName="SHA3-512" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="10"',
       );
       const exportedSheetXml = Object.entries(exported)
         .filter(([path]) => /^xl\/worksheets\/sheet\d+\.xml$/.test(path))
         .map(([, bytes]) => new TextDecoder().decode(bytes))
-        .find((xml) => xml.includes('algorithmName="WHIRLPOOL"'));
-      expect(exportedSheetXml).toContain('algorithmName="WHIRLPOOL"');
+        .find((xml) => xml.includes('algorithmName="SHA3-512"'));
+      expect(exportedSheetXml).toContain('algorithmName="SHA3-512"');
     } finally {
       controller.destroy();
       controller.getHooks().doc.destroy();

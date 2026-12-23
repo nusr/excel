@@ -13,7 +13,14 @@ import type {
   RequestFormulas,
   ResponseFormulas,
 } from '../types';
-import { isFormula, getWorksheetKey, convertWorksheetKey, SheetRange, anyError } from '../util';
+import {
+  isFormula,
+  getWorksheetKey,
+  convertWorksheetKey,
+  SheetRange,
+  anyError,
+  convertStringToResultType,
+} from '../util';
 import { isEqual as deepEqual } from 'es-toolkit';
 import { getFunction, getCustomError } from './functions';
 export { renameFormulaSheetReferences } from './renameFormulaSheetReferences';
@@ -21,6 +28,13 @@ export { renameFormulaSheetReferences } from './renameFormulaSheetReferences';
 const dataSources = new WeakMap<CellDataMap, number>();
 let nextDataSource = 0;
 const MAX_FORMULA_DEPENDENCY_DEPTH = 1024;
+
+type ParseOptions = {
+  /** When true, cycles are relaxed: returns stale values instead of throwing #REF!. */
+  relaxCycle?: boolean;
+  /** Called with the cell's cache key when a cycle is detected during relaxation. Returns the fallback value. */
+  staleResolver?: (key: string) => InterpreterResult | undefined;
+};
 
 export function parseFormula(
   formula: string,
@@ -32,13 +46,34 @@ export function parseFormula(
   cellData: CellDataMap = new CellDataMapImpl(),
   cache: Map<string, InterpreterResult> = new Map<string, InterpreterResult>(),
   errorCache: Map<string, Error> = new Map<string, Error>(),
+  options: ParseOptions = {},
 ): InterpreterResult {
   if (!dataSources.has(cellData)) dataSources.set(cellData, ++nextDataSource);
   const active = new Set<string>();
   const evaluate = (source: string, coord: typeof currentCoord): InterpreterResult => {
     const sheetId = coord.sheetId || cellData.getSheetInfo()?.sheetId || '';
     const key = JSON.stringify([dataSources.get(cellData), sheetId, coord.row, coord.col, source]);
-    if (active.has(key)) throw getCustomError('#REF!');
+    if (active.has(key)) {
+      if (options.relaxCycle) {
+        // First try the staleResolver callback; then fall back to whatever value cellDataMap
+        // currently has for this cell (the "previous pass" result during Gauss-Seidel relaxation).
+        const stale = options.staleResolver?.(key);
+        if (stale) return stale;
+        const snapshot = cellData.getCell({
+          sheetId,
+          row: coord.row,
+          col: coord.col,
+          rowCount: 1,
+          colCount: 1,
+        });
+        if (snapshot && snapshot.value !== undefined && snapshot.value !== '') {
+          return { result: [snapshot.value] };
+        }
+        // Excel initializes cyclic references with 0 on the first pass.
+        return { result: [0], expressionStr: '' };
+      }
+      throw getCustomError('#REF!');
+    }
     const cachedError = errorCache.get(key);
     if (cachedError) throw cachedError;
     const cached = cache.get(key);
@@ -48,7 +83,8 @@ export function parseFormula(
     }
     active.add(key);
     try {
-      const expressions = new Parser(new Scanner(source).scan()).parse();
+      const scanner = new Scanner(source);
+      const expressions = new Parser(scanner.scan(), scanner.sheetReferences).parse();
       const result: InterpreterResult = {
         ...new Interpreter(expressions, { ...coord, sheetId }, cellData).interpretResult(),
         expressionStr: expressions.map((item) => item.toString()).join(''),
@@ -143,7 +179,8 @@ export class CellDataMapImpl implements CellDataMap {
         if (typeof t === 'string' && isFormula(t)) {
           this.map.set(key, { formula: t, value: '' });
         } else {
-          this.map.set(key, { value: t });
+          // Matches the real model, which converts typed text to numbers/booleans.
+          this.map.set(key, { value: convertStringToResultType(t) });
         }
       }
     }
@@ -238,22 +275,111 @@ export function computeFormulas(
   eventData: RequestFormulas,
   cb: (data: ResponseFormulas) => boolean,
 ) {
+  const iteration = eventData.iteration?.enabled ? eventData.iteration : undefined;
   const { worksheets } = eventData;
+
+  if (!iteration) {
+    return evaluateAll(eventData, worksheets, cb, /*iteration=*/ null);
+  }
+
+  const MAX_ITER = Math.max(1, Math.min(1000, iteration.maxIterations ?? 100));
+  const MAX_CHANGE = Math.max(0, Math.min(1e6, iteration.maxChange ?? 1e-3));
+
+  // Build a mutable copy so each Gauss-Seidel pass sees the immediately preceding pass's values.
+  const mutable: Record<string, ModelCellType> = { ...worksheets };
+  const cellDataMap = createMutableCellDataMap(eventData, mutable);
+
+  for (let pass = 0; pass < MAX_ITER; pass++) {
+    let maxNumericDelta = 0;
+    const options: ParseOptions = { relaxCycle: true };
+    const formulaCells: Array<[string, ModelCellType]> = [];
+    for (const entry of Object.entries(mutable)) {
+      const [, data] = entry;
+      if (data?.formula) formulaCells.push(entry as [string, ModelCellType]);
+    }
+
+    for (const [k, data] of formulaCells) {
+      if (!data?.formula) continue;
+      const range = convertWorksheetKey(k);
+      if (!range) continue;
+
+      const cache = new Map<string, InterpreterResult>();
+      const errorCache = new Map<string, Error>();
+      let temp: InterpreterResult | undefined;
+      try {
+        temp = parseFormula(data.formula, range, cellDataMap, cache, errorCache, options);
+      } catch {
+        temp = undefined;
+      }
+      if (!temp) continue;
+
+      let newValue = temp.result[0] ?? '';
+      let spillValues =
+        temp.array && (temp.array.length > 1 || (temp.array[0]?.length ?? 0) > 1)
+          ? temp.array
+          : undefined;
+      if (spillValues && !canSpill(spillValues, k, range, eventData)) {
+        newValue = '#SPILL!';
+        spillValues = undefined;
+      }
+
+      // Track numeric change between passes for convergence check.
+      // Treat old=undefined/empty as a large delta so we don't short-circuit pass 0.
+      const oldNum = toNumber(mutable[k]?.value);
+      const newNum = toNumber(newValue);
+      if (newNum !== undefined) {
+        const delta = oldNum === undefined ? Math.abs(newNum) : Math.abs(newNum - oldNum);
+        maxNumericDelta = Math.max(maxNumericDelta, delta);
+      }
+
+      // Feed this cell's new value back into the mutable snapshot so subsequent cells
+      // within the same pass (Gauss-Seidel) see the freshest values.
+      mutable[k] = { ...data, value: newValue, ...(spillValues ? { spillValues } : {}) };
+    }
+
+    // Convergence: break when numbers stop moving appreciably.
+    if (pass > 0 && maxNumericDelta < MAX_CHANGE) break;
+    if (pass > 0 && maxNumericDelta === 0) break;
+    if (pass === 0 && maxNumericDelta === 0) break;
+  }
+
+  // Build final response from the mutable snapshot.
+  const result: ResponseFormulas = { list: [] };
+  for (const [k, data] of Object.entries(worksheets)) {
+    const range = convertWorksheetKey(k);
+    if (!range || !data?.formula) continue;
+    const final = mutable[k];
+    if (!final) continue;
+    const newValue = final.value ?? '';
+    const spillValues = final.spillValues;
+    if (newValue !== data.value || !deepEqual(spillValues, data.spillValues)) {
+      result.list.push({
+        key: k,
+        newValue,
+        sheetId: range.sheetId,
+        ...(spillValues ? { spillValues } : {}),
+      });
+    }
+  }
+  return cb(result);
+}
+
+/** One non-iteration pass over all formulas (identical behaviour to the old computeFormulas). */
+function evaluateAll(
+  eventData: RequestFormulas,
+  worksheets: Record<string, ModelCellType>,
+  cb: (data: ResponseFormulas) => boolean,
+  _iteration: null,
+) {
   const formulaCache = new Map<string, InterpreterResult>();
   const formulaErrorCache = new Map<string, Error>();
-  const result: ResponseFormulas = {
-    list: [],
-  };
+  const result: ResponseFormulas = { list: [] };
   const cellDataMap = createCellDataMap(eventData);
   for (const [k, data] of Object.entries(worksheets)) {
     const range = convertWorksheetKey(k);
-    if (!range || !data?.formula) {
-      continue;
-    }
+    if (!range || !data?.formula) continue;
     const temp = parseFormula(data.formula, range, cellDataMap, formulaCache, formulaErrorCache);
-    if (!temp) {
-      continue;
-    }
+    if (!temp) continue;
     let newValue = temp.result[0] ?? '';
     let spillValues =
       temp.array && (temp.array.length > 1 || (temp.array[0]?.length ?? 0) > 1)
@@ -273,6 +399,54 @@ export function computeFormulas(
     }
   }
   return cb(result);
+}
+
+/** Returns numeric value if the cell value is a number, else undefined. */
+function toNumber(value: ResultType | undefined): number | undefined {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value !== '' && !value.startsWith('#')) {
+    const n = Number(value);
+    if (!Number.isNaN(n)) return n;
+  }
+  return undefined;
+}
+
+/** Builds a CellDataMap whose getCell returns entries from a mutable snapshot map. */
+function createMutableCellDataMap(
+  eventData: RequestFormulas,
+  mutable: Record<string, ModelCellType>,
+): CellDataMap {
+  const { currentSheetId, workbook, definedNames, tables = [] } = eventData;
+  const names = new Map(
+    Object.entries(definedNames).map(([name, range]) => [name.toLowerCase(), range]),
+  );
+  return {
+    handleCell: () => [],
+    getFunction,
+    getTables: () => tables,
+    getCell: (range: IRange) => {
+      const key = getWorksheetKey(range.sheetId || currentSheetId, range.row, range.col);
+      return mutable[key];
+    },
+    set: () => {
+      throw getCustomError('#REF!');
+    },
+    getSheetInfo: (sheetId?: string, sheetName?: string) => {
+      if (sheetName) {
+        return workbook.find((v) => v.name.toLowerCase() === sheetName.toLowerCase());
+      }
+      const realSheetId = sheetId || currentSheetId;
+      return workbook.find((v) => v.sheetId === realSheetId);
+    },
+    setDefinedName: () => {
+      throw getCustomError('#REF!');
+    },
+    getDefinedName: (name: string) => {
+      const r = names.get(name.toLowerCase());
+      if (!r) return r;
+      return SheetRange.makeRange(r);
+    },
+  };
 }
 
 function canSpill(

@@ -615,6 +615,76 @@ describe('round trips of batch-3 features', () => {
     expect(drawings.map((drawing) => drawing.chartType)).toContain('stackedBar');
   });
 
+  test('shapes and text boxes round-trip as drawings', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.addDrawing(
+      {
+        uuid: 'rect-shape',
+        title: 'Box',
+        type: 'shape',
+        shapeType: 'rect',
+        shapeText: 'Hello',
+        shapeFillColor: '#5B9BD5',
+        shapeLineColor: '#41719C',
+        shapeLineWidth: 1,
+        shapeTextColor: '#FFFFFF',
+        shapeFontSize: 12,
+        imageAngle: 15,
+        sheetId,
+        fromRow: 2,
+        fromCol: 1,
+        marginX: 3,
+        marginY: 4,
+        width: 140,
+        height: 90,
+        originWidth: 140,
+        originHeight: 90,
+      },
+      {
+        uuid: 'text-box',
+        title: 'Text',
+        type: 'shape',
+        shapeType: 'textBox',
+        shapeText: 'Caption',
+        sheetId,
+        fromRow: 6,
+        fromCol: 4,
+        marginX: 0,
+        marginY: 0,
+        width: 180,
+        height: 60,
+        originWidth: 180,
+        originHeight: 60,
+      },
+    );
+    const data = await convertToXLSXData(controller);
+    const files = unzipSync(data);
+    const drawingXml = new TextDecoder().decode(files['xl/drawings/drawing1.xml']);
+    expect(drawingXml).toContain('prst="rect"');
+    expect(drawingXml).toContain('Hello');
+    expect(drawingXml).toContain('Caption');
+    expect(drawingXml).toContain('rot="900000"');
+    const model = await importExcel(data);
+    const drawings = Object.values(model.drawings);
+    expect(drawings).toHaveLength(2);
+    expect(drawings.find((drawing) => drawing.shapeText === 'Hello')).toMatchObject({
+      type: 'shape',
+      shapeType: 'rect',
+      title: 'Box',
+      shapeFillColor: '#5B9BD5',
+      shapeLineColor: '#41719C',
+      imageAngle: 15,
+      fromRow: 2,
+      fromCol: 1,
+    });
+    expect(drawings.find((drawing) => drawing.shapeText === 'Caption')).toMatchObject({
+      type: 'shape',
+      shapeType: 'textBox',
+    });
+  });
+
   test('polar area charts round-trip as filled radar charts', async () => {
     const controller = initHeadlessController();
     controller.addSheet();

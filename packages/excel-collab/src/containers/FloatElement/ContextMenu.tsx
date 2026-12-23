@@ -9,9 +9,10 @@ import {
   extractImageType,
   CHART_COLORS,
   CHART_TYPE_LIST,
+  SHAPE_TYPE_LIST,
 } from '../../util';
 import { useExcel, type FloatElementItem, useEditorStores } from '../../containers/store';
-import type { ChartDisplayOptions, ChartType, IWindowSize } from '../../types';
+import type { ChartDisplayOptions, ChartType, IWindowSize, ShapeType } from '../../types';
 import i18n, { type TranslationKeys } from '../../i18n';
 import { Menu, MenuItem } from '../../component/Menu';
 import { MenuTrigger, Pressable } from 'react-aria-components/Menu';
@@ -22,7 +23,21 @@ import { NumberField } from '../../component/NumberField';
 import { ColorPicker } from '../../component/ColorPicker';
 import { Checkbox } from '../../component/Checkbox';
 
-type ModalType = 'selectData' | 'changeChartTitle' | 'changeChartType' | 'chartSettings';
+type ModalType =
+  | 'selectData'
+  | 'changeChartTitle'
+  | 'changeChartType'
+  | 'chartSettings'
+  | 'shapeSettings';
+
+type ShapeDraft = {
+  shapeType: ShapeType;
+  shapeText: string;
+  shapeFillColor: string;
+  shapeLineColor: string;
+  shapeTextColor: string;
+  shapeFontSize: number;
+};
 
 type Props = FloatElementItem & {
   children: React.ComponentProps<typeof Pressable>['children'];
@@ -43,6 +58,12 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     originWidth,
     width,
     height,
+    shapeType,
+    shapeText,
+    shapeFillColor,
+    shapeLineColor,
+    shapeTextColor,
+    shapeFontSize,
   } = props;
   const { controller } = useExcel();
   const { toast: queue } = useEditorStores();
@@ -50,6 +71,14 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
   const [isOpen, onOpenChange] = useState(false);
   const [modalType, setModalType] = useState<ModalType>('selectData');
   const [chartOptionsDraft, setChartOptionsDraft] = useState<ChartDisplayOptions>({});
+  const [shapeDraft, setShapeDraft] = useState<ShapeDraft>({
+    shapeType: 'rect',
+    shapeText: '',
+    shapeFillColor: '',
+    shapeLineColor: '',
+    shapeTextColor: '',
+    shapeFontSize: 12,
+  });
 
   const selectData = useCallback(() => {
     const value = convertToReference(props.chartRange!, 'absolute', (sheetId: string) => {
@@ -75,6 +104,18 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     setModalType('chartSettings');
     onOpenChange(true);
   }, [chartOptions]);
+  const changeShapeSettings = useCallback(() => {
+    setShapeDraft({
+      shapeType: shapeType ?? 'rect',
+      shapeText: shapeText ?? '',
+      shapeFillColor: shapeFillColor ?? '',
+      shapeLineColor: shapeLineColor ?? '',
+      shapeTextColor: shapeTextColor ?? '',
+      shapeFontSize: shapeFontSize ?? 12,
+    });
+    setModalType('shapeSettings');
+    onOpenChange(true);
+  }, [shapeType, shapeText, shapeFillColor, shapeLineColor, shapeTextColor, shapeFontSize]);
   const setSeriesColor = useCallback((index: number, color: string) => {
     setChartOptionsDraft((options) => {
       const colors = [...(options.seriesColors ?? [])];
@@ -170,11 +211,21 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
       );
     }
 
-    actions.push(
-      {
+    if (type === 'shape') {
+      actions.push({
+        type: 'shape-settings',
+        action: changeShapeSettings,
+      });
+    }
+
+    if (type !== 'shape') {
+      actions.push({
         type: 'save-as-picture',
         action: saveAsPicture,
-      },
+      });
+    }
+
+    actions.push(
       {
         type: 'reset-size',
         disabled: width === originWidth && height === originHeight,
@@ -203,6 +254,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     changeChartTitle,
     changeChartType,
     changeChartSettings,
+    changeShapeSettings,
     saveAsPicture,
     originHeight,
     originWidth,
@@ -216,6 +268,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     selectData: i18n.t('select-data'),
     changeChartType: i18n.t('change-chart-type'),
     chartSettings: i18n.t('chart-settings'),
+    shapeSettings: i18n.t('shape-settings'),
   };
 
   return (
@@ -253,6 +306,15 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
           if (modalType === 'chartSettings') {
             controller.updateDrawing(uuid, {
               chartOptions: chartOptionsDraft,
+            });
+            return true;
+          }
+          if (modalType === 'shapeSettings') {
+            controller.updateDrawing(uuid, {
+              ...shapeDraft,
+              shapeFontSize: Number.isFinite(shapeDraft.shapeFontSize)
+                ? Math.max(1, shapeDraft.shapeFontSize)
+                : 12,
             });
             return true;
           }
@@ -445,6 +507,72 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
               label={i18n.t('chart-y-axis-major-unit')}
               value={chartOptionsDraft.yAxisMajorUnit}
               onChange={(value) => setAxisValue('yAxisMajorUnit', value)}
+            />
+          </div>
+        )}
+        {modalType === 'shapeSettings' && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <Select
+              label={i18n.t('shape')}
+              value={shapeDraft.shapeType}
+              onChange={(value) =>
+                setShapeDraft((draft) => ({ ...draft, shapeType: value as ShapeType }))
+              }
+              aria-label={i18n.t('shape')}
+              data-testid="dialog-shape-type"
+            >
+              {SHAPE_TYPE_LIST.map((item) => (
+                <SelectItem
+                  key={item.value}
+                  id={item.value}
+                  textValue={i18n.t(item.label as TranslationKeys)}
+                >
+                  {i18n.t(item.label as TranslationKeys)}
+                </SelectItem>
+              ))}
+            </Select>
+            <TextField
+              label={i18n.t('shape-text')}
+              value={shapeDraft.shapeText}
+              onChange={(value) =>
+                setShapeDraft((draft) => ({ ...draft, shapeText: String(value) }))
+              }
+              aria-label={i18n.t('shape-text')}
+              data-testid="dialog-shape-text"
+            />
+            <ColorPicker
+              label={i18n.t('shape-fill-color')}
+              value={shapeDraft.shapeFillColor || '#5B9BD5'}
+              onChange={(color) =>
+                setShapeDraft((draft) => ({ ...draft, shapeFillColor: color.toString('hex') }))
+              }
+              data-testid="dialog-shape-fill-color"
+            />
+            <ColorPicker
+              label={i18n.t('shape-line-color')}
+              value={shapeDraft.shapeLineColor || '#41719C'}
+              onChange={(color) =>
+                setShapeDraft((draft) => ({ ...draft, shapeLineColor: color.toString('hex') }))
+              }
+              data-testid="dialog-shape-line-color"
+            />
+            <ColorPicker
+              label={i18n.t('shape-text-color')}
+              value={shapeDraft.shapeTextColor || '#FFFFFF'}
+              onChange={(color) =>
+                setShapeDraft((draft) => ({ ...draft, shapeTextColor: color.toString('hex') }))
+              }
+              data-testid="dialog-shape-text-color"
+            />
+            <NumberField
+              label={i18n.t('shape-font-size')}
+              value={shapeDraft.shapeFontSize}
+              onChange={(value) =>
+                setShapeDraft((draft) => ({
+                  ...draft,
+                  shapeFontSize: Number.isFinite(value) ? value : 12,
+                }))
+              }
             />
           </div>
         )}

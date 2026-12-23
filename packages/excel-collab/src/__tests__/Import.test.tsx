@@ -1,7 +1,6 @@
 import { vi } from 'vitest';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react';
-import fs from 'fs/promises';
-import path from 'path';
+import { checkExcelize, loadExcelize } from '../containers/Excel/excelize';
 import './global.mock';
 import { renderComponent, activateRibbonTab } from './util';
 import type { IController } from '../types';
@@ -77,12 +76,16 @@ describe('Import.test.tsx', () => {
   describe('upload xlsx', () => {
     test('ok', async () => {
       fireEvent.click(await screen.findByTestId('menubar-excel-trigger'));
-      const fileData = await fs.readFile(
-        path.join(import.meta.dirname, '../../../../scripts/origin.xlsx'),
-      );
+      const api = await loadExcelize();
+      const file = api.NewFile();
+      for (const name of ['Sheet2', 'Sheet3', 'Sheet4', 'Sheet5']) {
+        checkExcelize(file.NewSheet(name));
+      }
+      const { buffer, error } = file.WriteToBuffer();
+      expect(error).toBeNull();
       const input = await screen.findByTestId('menubar-import-input');
       await act(async () => {
-        fireEvent.change(input, { target: { files: [fileData] } });
+        fireEvent.change(input, { target: { files: [new Uint8Array(buffer as ArrayBuffer)] } });
         await vi.waitFor(
           () => {
             expect(screen.getByTestId('sheet-bar-list').childNodes.length).toBeGreaterThanOrEqual(

@@ -1,4 +1,4 @@
-import type { BorderType, ChartType } from '../types';
+import type { BorderType, ChartType, ShapeType } from '../types';
 
 export const DEFAULT_FONT_SIZE = 12;
 export const MUST_FONT_FAMILY = 'sans-serif';
@@ -637,6 +637,18 @@ export const CHART_TYPE_LIST: Array<{
     value: 'polarArea',
     label: 'polar-area-chart',
   },
+];
+
+export const SHAPE_TYPE_LIST: Array<{
+  value: ShapeType;
+  label: string;
+}> = [
+  { value: 'rect', label: 'shape-rectangle' },
+  { value: 'roundRect', label: 'shape-rounded-rectangle' },
+  { value: 'ellipse', label: 'shape-ellipse' },
+  { value: 'triangle', label: 'shape-triangle' },
+  { value: 'rightArrow', label: 'shape-arrow' },
+  { value: 'textBox', label: 'text-box' },
 ];
 
 export const NUMBER_FORMAT_LIST: Array<{

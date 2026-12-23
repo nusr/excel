@@ -25,7 +25,12 @@ import {
   useEditorStores,
 } from '../../containers/store';
 import { useEditorRoot } from '../hooks';
-import { InsertFloatingPicture, InsertChart } from '../FloatElement/Toolbar';
+import {
+  InsertFloatingPicture,
+  InsertChart,
+  InsertShape,
+  InsertTextBox,
+} from '../FloatElement/Toolbar';
 import i18n from '../../i18n';
 import { BorderToolBar } from './Border';
 import { isSupportFontFamily } from '../canvas/isSupportFontFamily';
@@ -1008,6 +1013,8 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
             </ToolbarGroup>
             <ToolbarGroup label={i18n.t('ribbon-group-illustrations')}>
               <InsertFloatingPicture />
+              <InsertShape />
+              <InsertTextBox />
             </ToolbarGroup>
             <ToolbarGroup label={i18n.t('ribbon-group-charts')}>
               <InsertChart />

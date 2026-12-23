@@ -1212,6 +1212,7 @@ export class Worksheet implements IWorksheet {
       currentSheetId,
       workbook: this.model.getSheetList(),
       tables: this.model.getTables(),
+      iteration: this.model.getRoot().get('workbookSettings').get('settings')?.iteration,
     };
     const expected: RequestFormulas = { ...data, worksheets: formulaCells };
     let answered = false;

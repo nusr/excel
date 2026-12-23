@@ -16,8 +16,10 @@ import type {
   DrawingElement,
   AutoFilterItem,
   TableItem,
+  PivotTableItem,
   ConditionalFormatRule,
   WorkbookProtection,
+  WorkbookSettings,
 } from './types/model';
 import type { ResultType } from './types/parser';
 import type { IRange } from './types/range';
@@ -38,10 +40,12 @@ export const SHARED_KEYS = [
   'drawings',
   'autoFilter',
   'tables',
+  'pivotTables',
   'conditionalFormats',
   'namedStyles',
   'workbookTheme',
   'workbookProtection',
+  'workbookSettings',
 ] as const;
 export type SharedKey = (typeof SHARED_KEYS)[number];
 const CELL_PREFIX = 'excel:cell:';
@@ -465,6 +469,12 @@ export class SharedRoot {
     for (const [key, item] of this.get('drawings')) this.bindDrawing(key, item.toJSON());
     for (const [key, rule] of this.get('conditionalFormats'))
       this.bindRange(`cf:${key}`, rule.range);
+    for (const [key, item] of this.get('pivotTables')) {
+      const src = item.get('source');
+      const tgt = item.get('target');
+      if (src) this.bindRange(`pivotSource:${key}`, src);
+      if (tgt) this.bindRange(`pivotTarget:${key}`, tgt);
+    }
     for (const [key, cell] of this.cells()) {
       const sparkline = cell.get('sparkline');
       if (sparkline) this.bindRange(`sparkline:${key}`, sparkline.source);
@@ -702,6 +712,7 @@ export class SharedRoot {
     const namedStyles = Object.fromEntries(this.get('namedStyles').entries());
     const workbookTheme = this.get('workbookTheme').get('theme');
     const workbookProtection: WorkbookProtection = this.get('workbookProtection').toJSON();
+    const workbookSettings: WorkbookSettings = this.get('workbookSettings').get('settings') ?? {};
     return {
       workbook,
       worksheets,
@@ -743,6 +754,11 @@ export class SharedRoot {
           .map((key) => [key, this.table(key)])
           .filter(([, value]) => value),
       ),
+      pivotTables: Object.fromEntries(
+        Array.from(this.get('pivotTables').keys())
+          .map((key) => [key, this.pivotTable(key)])
+          .filter(([, value]) => value),
+      ),
       conditionalFormats: Object.fromEntries(
         Array.from(this.get('conditionalFormats').entries())
           .map(([key, rule]) => [key, this.conditionalFormat(key, rule, indexOf)])
@@ -751,6 +767,7 @@ export class SharedRoot {
       ...(Object.keys(namedStyles).length ? { namedStyles } : {}),
       ...(workbookTheme ? { workbookTheme } : {}),
       ...(Object.keys(workbookProtection).length ? { workbookProtection } : {}),
+      ...(Object.keys(workbookSettings).length ? { workbookSettings } : {}),
     };
   }
   table(id: string): TableItem | undefined {
@@ -758,6 +775,16 @@ export class SharedRoot {
     if (!item || !this.get('workbook').has(item.range.sheetId)) return undefined;
     const range = this.range(`table:${id}`, item.range);
     return range ? { ...item, range } : undefined;
+  }
+  pivotTable(id: string): PivotTableItem | undefined {
+    const item = this.get('pivotTables').get(id)?.toJSON();
+    if (!item) return undefined;
+    const wb = this.get('workbook');
+    if (!wb.has(item.source.sheetId) || !wb.has(item.target.sheetId)) return undefined;
+    const source = this.range(`pivotSource:${id}`, item.source);
+    const target = this.range(`pivotTarget:${id}`, item.target);
+    if (!source || !target) return undefined;
+    return { ...item, source, target };
   }
   conditionalFormat(
     key: string,
@@ -829,6 +856,9 @@ export function hydrateDocument(doc: Doc, json: ModelJSON) {
     for (const [id, value] of Object.entries(json.tables ?? {})) {
       root.get('tables').set(id, new YMap(Object.entries(value)) as TypedMap<TableItem>);
     }
+    for (const [id, value] of Object.entries(json.pivotTables ?? {})) {
+      root.get('pivotTables').set(id, new YMap(Object.entries(value)) as TypedMap<PivotTableItem>);
+    }
     for (const [id, value] of Object.entries(json.conditionalFormats ?? {})) {
       root.get('conditionalFormats').set(id, { ...value, id });
     }
@@ -845,6 +875,9 @@ export function hydrateDocument(doc: Doc, json: ModelJSON) {
       workbookProtection.set('lockWindows', protection.lockWindows);
     if (protection?.protectionHash !== undefined)
       workbookProtection.set('protectionHash', protection.protectionHash);
+    if (json.workbookSettings) {
+      root.get('workbookSettings').set('settings', json.workbookSettings);
+    }
     for (const key of ['customHeight', 'customWidth'] as const) {
       for (const [id, value] of Object.entries(json[key] ?? {})) {
         const separator = id.lastIndexOf('_');

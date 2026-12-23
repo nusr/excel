@@ -60,6 +60,7 @@ describe('model.test.ts', () => {
       autoFilter: {},
       tables: {},
       conditionalFormats: {},
+      pivotTables: {},
     };
     expect(model.toJSON()).toEqual(result);
   });
@@ -95,6 +96,7 @@ describe('model.test.ts', () => {
       autoFilter: {},
       tables: {},
       conditionalFormats: {},
+      pivotTables: {},
     };
     model.fromJSON(json);
     const result: ModelJSON = {
@@ -128,6 +130,7 @@ describe('model.test.ts', () => {
       autoFilter: {},
       tables: {},
       conditionalFormats: {},
+      pivotTables: {},
     };
     expect(model.toJSON()).toEqual(result);
   });
@@ -147,6 +150,7 @@ describe('model.test.ts', () => {
       autoFilter: {},
       tables: {},
       conditionalFormats: {},
+      pivotTables: {},
     };
     expect(model.toJSON()).toEqual(result);
   });

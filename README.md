@@ -80,11 +80,13 @@ Excel-collab is a web-based spreadsheet application that supports real-time coll
 
 ### Key Features
 
-- **Real-time Collaboration**: Multiple users can edit the same spreadsheet simultaneously with conflict resolution
-- **Formula Calculation**: Excel-style formulas with cross-sheet references and FormulaJS-backed functions; colored reference outlines emphasize the argument at the caret while editing
-- **Rich Formatting**: Fonts, colors, borders, alignment, number formats, and more
-- **High Performance**: OffScreenCanvas rendering and Web Worker formula computation
-- **File Compatibility**: Import/export XLSX, XLSM, XLAM, XLTM, XLTX, and CSV
+- **Real-time Collaboration**: Multiple users can edit the same spreadsheet simultaneously with conflict resolution via CRDT (Yjs)
+- **Advanced Formula Engine**: Excel-style formulas with LET/LAMBDA local scoping, dynamic array spilling with `#SPILL!` detection, implicit intersection (`A1#`), reference intersection and union operators, cross-sheet references, structured table references, circular dependency detection, and FormulaJS-backed functions
+- **Office-style Ribbon UI**: Home/Insert/Data/Review/View tabs mirroring Excel for the web, regrouped context menus per target (cell/float/sheet), 14-language i18n
+- **Rich Formatting**: Fonts, colors, borders, alignment (including distributed, fill, and center-across-selection), number formats, themes (Office/Ocean/Forest), named styles, conditional formatting, and more
+- **Data Features**: Tables with structured references and total rows, pivot-ready sorted ranges, outlines, sparklines, charts, frozen/split panes, workbook protection
+- **High Performance**: OffScreenCanvas rendering, Web Worker formula computation, and smart diffing for efficient updates
+- **File Compatibility**: Import/export XLSX, XLSM, XLAM, XLTM, XLTX, CSV, JSON, and PDF
 
 Macro-enabled file extensions are supported as workbook formats, but VBA macros
 are neither executed nor preserved on export.
@@ -165,12 +167,7 @@ Formula String → Scanner → Parser → Interpreter → Result
 - Calls Excel functions with proper parameter handling
 - Manages circular dependency detection
 
-Formula support includes named ranges, cross-sheet references, structured table
-references, rectangular array constants, basic dynamic array spilling, and
-error propagation. Several advanced Excel reference types and dynamic array
-functions such as `FILTER` and `SEQUENCE` are not supported. See the
-[formula compatibility notes](./packages/excel-collab/README.md#formula-compatibility)
-for the supported syntax and limitations.
+Formula support includes LET/LAMBDA local scoping, named ranges, cross-sheet references, structured table references, rectangular array constants, dynamic array spilling with `#SPILL!` detection, implicit intersection (`A1#`), reference intersection (space) and union (comma) operators, and error propagation (`#REF!`, `#NAME?`, `#VALUE!`, `#NUM!`, `#SPILL!`, `#NULL!`). Several advanced Excel features such as dynamic array generating functions (`FILTER`, `SEQUENCE`), external workbook references, and iterative circular calculation are not supported. See the [formula compatibility notes](./packages/excel-collab/README.md#formula-compatibility) for the supported syntax and limitations.
 
 #### State Management
 
@@ -210,14 +207,19 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 
 ### Formulas
 
-- [x] FormulaJS-backed functions
-- [x] Rectangular array constants
-- [x] Basic dynamic array spilling for array constants and element-wise expressions
+- [x] FormulaJS-backed functions (400+ statistical, lookup, text, math, date, engineering)
+- [x] `LET` function for local variable names within a formula, with shadowing and nested scopes
+- [x] `LAMBDA` function for user-defined closures with parameter and scope capture
+- [x] Rectangular array constants (`{1,2;3,4}`) with element-wise operations
+- [x] Dynamic array spilling for array constants and element-wise expressions into adjacent empty cells; occupied or out-of-bounds destinations return `#SPILL!`
+- [x] Implicit intersection operator `A1#` spills results from the anchor cell and propagates errors
+- [x] Reference intersection (space between references, e.g. `A1:C3 B2:D4`) and union (comma in parentheses, e.g. `SUM((A1,B2,C3))`); intersection requires same-sheet ranges (`#NULL!` otherwise)
+- [x] `INDEX`, `OFFSET`, `INDIRECT` preserve two-dimensional range shape through range arguments
 - [x] Cross-sheet References
 - [x] Defined Names
-- [x] Structured Table References
-- [x] Circular Reference Detection
-- [x] Web Worker Formula Parsing
+- [x] Structured Table References (`Table1[Amount]`, `[@Amount]`, `#All`, `#Data`, `#Headers`, `#Totals`, `#This Row`)
+- [x] Circular Reference Detection (returns `#REF!`; iterative calculation not yet supported)
+- [x] Web Worker Formula Parsing and Evaluation
 
 ### Formatting
 
@@ -258,6 +260,8 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 - [x] Charts
 - [x] Polar Area Charts (exported to XLSX as filled radar charts, the closest Excel equivalent; restored on import)
 - [x] Floating Pictures
+- [x] Shapes and Text Boxes (rectangle, rounded rectangle, ellipse, triangle, arrow presets; fill, line, text, rotation; XLSX round-trip)
+- [x] SmartArt (imported as a static placeholder shape)
 - [x] Sparklines (line, column, win/loss; XLSX import/export)
 
 ### Sheet Management
@@ -273,8 +277,8 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 
 ### Import/Export
 
-- [x] Import XLSX (incl. validations, filters, conditional formats, pictures)
-- [x] Export XLSX, XLSM, XLAM, XLTM, XLTX (incl. charts & pictures)
+- [x] Import XLSX (incl. validations, filters, conditional formats, pictures, shapes)
+- [x] Export XLSX, XLSM, XLAM, XLTM, XLTX (incl. charts, shapes & pictures)
 - [x] Import CSV
 - [x] Export CSV
 - [x] Export PDF (visible worksheets; rasterized pages)
@@ -282,8 +286,8 @@ Built on **Yjs** for CRDT-based real-time collaboration:
 PDF export and Print Preview use each worksheet's page setup, print area, repeat
 rows, margins, and headers/footers. Pages paginate horizontally and vertically;
 the canvas also shows dashed page boundaries using those settings. Cell contents
-are rasterized, so cell text is not selectable. Charts and floating pictures are
-not included.
+are rasterized, so cell text is not selectable. Charts, floating pictures, and
+shapes are not included.
 
 ### Other Features
 

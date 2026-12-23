@@ -498,6 +498,7 @@ describe('controller.test.ts', () => {
         autoFilter: {},
         tables: {},
         conditionalFormats: {},
+        pivotTables: {},
       };
       expect(controller.toJSON()).toEqual(result);
     });
@@ -576,6 +577,7 @@ describe('controller.test.ts', () => {
         },
         autoFilter: {},
         conditionalFormats: {},
+        pivotTables: {},
       };
       controller.fromJSON(result);
       expect(controller.getCol(40).len).toEqual(300);

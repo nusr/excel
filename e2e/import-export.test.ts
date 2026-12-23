@@ -1,7 +1,25 @@
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+import { init } from 'excelize-wasm';
 import { test, expect, type Page } from '@playwright/test';
 import { gotoHomePage, sleep } from './util';
+
+let workbook: Promise<Buffer> | undefined;
+
+/** Builds a five-sheet workbook at runtime instead of a checked-in fixture. */
+function originWorkbook(): Promise<Buffer> {
+  workbook ??= (async () => {
+    const api = await init(require.resolve('excelize-wasm/excelize.wasm.gz'));
+    const file = api.NewFile();
+    for (const name of ['Sheet2', 'Sheet3', 'Sheet4', 'Sheet5']) {
+      const { error } = file.NewSheet(name);
+      if (error) throw new Error(error);
+    }
+    const { buffer, error } = file.WriteToBuffer();
+    if (error) throw new Error(error);
+    return Buffer.from(buffer as ArrayBuffer);
+  })();
+  return workbook;
+}
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => performance.setResourceTimingBufferSize(2000));
@@ -81,9 +99,11 @@ for (const transport of ['http-gzip', 'raw-gzip']) {
     }
     expect(await excelizeRequests(page)).toEqual([]);
     await page.getByTestId('menubar-excel-trigger').click();
-    await page
-      .getByTestId('menubar-import-input')
-      .setInputFiles(path.resolve('scripts/origin.xlsx'));
+    await page.getByTestId('menubar-import-input').setInputFiles({
+      name: 'origin.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: await originWorkbook(),
+    });
     await expect
       .poll(() => page.getByTestId('sheet-bar-list').evaluate((element) => element.children.length))
       .toBeGreaterThanOrEqual(5);
@@ -115,7 +135,11 @@ test('invalid workbook import notifies the user and allows retry', async ({ page
   });
   await expect(page.getByRole('alertdialog')).toContainText('Import failed:');
   await expect(input).toHaveValue('');
-  await input.setInputFiles(path.resolve('scripts/origin.xlsx'));
+  await input.setInputFiles({
+    name: 'origin.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: await originWorkbook(),
+  });
   await expect
     .poll(() => page.getByTestId('sheet-bar-list').evaluate((element) => element.children.length))
     .toBeGreaterThanOrEqual(5);
