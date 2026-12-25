@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { sleep, test, expect } from './util';
 
+// Exporting the model through the JSON menu is slow under CPU-rendered WebKit.
+test.beforeEach(({ browserName }) => {
+  test.slow(browserName === 'webkit', 'Slow CPU-rendered WebKit on CI');
+});
+
 type ExportedModel = {
   workbook: Record<string, { sheetId: string; sort: number }>;
   worksheets: Record<string, { value: unknown }>;
@@ -85,7 +90,7 @@ test('SEQUENCE spills into neighbouring cells and A1# addresses the whole range'
   await fillCell(page, 'A1', '=SEQUENCE(3,2)');
 
   await expect
-    .poll(() => readGrid(page, 3, 2))
+    .poll(() => readGrid(page, 3, 2), { intervals: [500, 1000, 2000] })
     .toEqual([
       [1, 2],
       [3, 4],
@@ -120,7 +125,7 @@ test('GROUPBY aggregates rows, detects headers and appends the grand total', asy
   await fillCell(page, 'E1', '=GROUPBY(A1:A5,C1:C5,SUM)');
 
   await expect
-    .poll(() => readGrid(page, 4, 2, 0, 4))
+    .poll(() => readGrid(page, 4, 2, 0, 4), { intervals: [500, 1000, 2000] })
     .toEqual([
       ['Region', 'Amount'],
       ['East', 40],
@@ -134,7 +139,7 @@ test('GROUPBY lays out a HSTACK aggregate vector column by column', async ({ pag
   await fillCell(page, 'E1', '=GROUPBY(A1:A5,C1:C5,HSTACK(SUM,COUNT),3)');
 
   await expect
-    .poll(() => readGrid(page, 5, 3, 0, 4))
+    .poll(() => readGrid(page, 5, 3, 0, 4), { intervals: [500, 1000, 2000] })
     .toEqual([
       ['Region', 'Amount', 'Amount'],
       ['', 'SUM', 'COUNT'],
@@ -149,7 +154,7 @@ test('PIVOTBY cross-tabulates row and column fields with totals', async ({ page 
   await fillCell(page, 'E1', '=PIVOTBY(A2:A5,B2:B5,C2:C5,SUM)');
 
   await expect
-    .poll(() => readGrid(page, 4, 4, 0, 4))
+    .poll(() => readGrid(page, 4, 4, 0, 4), { intervals: [500, 1000, 2000] })
     .toEqual([
       ['Row Labels', 'Jan', 'Feb', 'Total'],
       ['East', 10, 30, 40],
@@ -163,7 +168,7 @@ test('PIVOTBY relative_to hands the grand total to PERCENTOF', async ({ page }) 
   await fillCell(page, 'E1', '=PIVOTBY(A2:A5,B2:B5,C2:C5,PERCENTOF,0,1,0,1,0,,2)');
 
   await expect
-    .poll(() => readGrid(page, 4, 4, 0, 4))
+    .poll(() => readGrid(page, 4, 4, 0, 4), { intervals: [500, 1000, 2000] })
     .toEqual([
       ['Row Labels', 'Jan', 'Feb', 'Total'],
       ['East', 10 / 100, 30 / 100, 40 / 100],

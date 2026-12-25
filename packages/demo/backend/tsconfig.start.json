@@ -1,0 +1,12 @@
+{
+  // Used by `tsx` when starting the dev server straight from source: the
+  // workspace package exports point at lib/, which a fresh checkout has not
+  // built yet, so resolve the shared protocol module from source instead.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "excel-collab/protocol": ["../../excel-collab/src/protocol.ts"]
+    }
+  }
+}

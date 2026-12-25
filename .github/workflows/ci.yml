@@ -163,12 +163,15 @@ jobs:
         run: |
           echo "Checking if site is accessible..."
           commit_id="${{ github.sha }}"
-          max_retries=5
-          retry_interval=5
+          # GitHub Pages can take a few minutes to serve a fresh deployment, and
+          # the CDN may keep the previous index.html cached, so poll longer with
+          # a cache-busting query string.
+          max_retries=18
+          retry_interval=10
           for i in $(seq 1 $max_retries); do
             echo "Attempt $i/$max_retries: Waiting ${retry_interval}s for deployment to propagate..."
             sleep $retry_interval
-            response=$(curl -sL https://nusr.github.io/excel)
+            response=$(curl -sL --max-time 20 -H 'Cache-Control: no-cache' "https://nusr.github.io/excel/?t=$(date +%s)")
             if echo "$response" | grep -q "$commit_id"; then
               echo "✓ COMMIT_ID ($commit_id) successfully injected into HTML"
               echo "✓ Deployment successful!"

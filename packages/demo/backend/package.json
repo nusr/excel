@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "start": "tsx ./src/index.ts",
+    "start": "tsx --tsconfig tsconfig.start.json ./src/index.ts",
     "build": "tsc",
     "type-check": "npm run build",
     "test": "vitest run",

@@ -51,10 +51,15 @@ export default defineConfig({
     },
     { name: 'mobile-chrome', use: { ...devices['Pixel 5'] } },
   ],
+  // The e2e suite drives the app with its local (no-backend) storage provider, so
+  // only the frontend dev server is needed. Starting the backend as well made the
+  // suite depend on excel-collab's build output and on a `.env.development` race,
+  // which broke the CI run with "Cannot find module .../lib/protocol.cjs".
   webServer: isLocal
     ? {
-        command: 'yarn start',
+        command: 'yarn workspace frontend start',
         url: baseURL,
+        env: { VITE_BACKEND_URL: '', VITE_WEBSOCKET_URL: '' },
         reuseExistingServer: !isCI,
         timeout: 120 * 1000,
       }
