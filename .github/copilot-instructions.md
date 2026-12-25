@@ -8,6 +8,23 @@
 - `e2e/` contains Playwright browser tests; library and demo unit tests live near their source under `__tests__/`.
 - `packages/excel-collab/lib/` is generated build output. Change source under `src/`, not generated files.
 
+## Feature surface
+
+Implemented and user-facing capabilities live in `README.md`, `README_zh.md` and `packages/excel-collab/README.md`. Keep this section to the map below rather than duplicating those documents.
+
+Implemented:
+
+- Formula engine: `LET`/`LAMBDA` scoping plus the LAMBDA helpers (`MAP`, `REDUCE`, `SCAN`, `MAKEARRAY`, `BYROW`, `BYCOL`, `ISOMITTED`), dynamic array spilling (`#SPILL!`), implicit intersection `A1#`, reference intersection/union, iterative calculation, external workbook snapshots (cells, ranges, defined names and tables), `GROUPBY`/`PIVOTBY` with `HSTACK`/`VSTACK` aggregate vectors and `relative_to`, 21 dynamic array functions (`FILTER` … `TEXTAFTER`), and an Excel semantics layer in `formula/excelFunctions.ts` (scalar broadcast, implicit coercion, `DATEVALUE`/`TIMEVALUE`, wildcards, legacy aliases, `TEXT` through `numfmt`).
+- Data: tables with structured references, pivot tables (Insert tab / cell context menu; row/column/value fields, grouping, calculated fields, compact layout and grand totals; stored in the document and round-tripped through native XLSX pivot cache/pivot table parts, including page and caption filters), validations, filters, conditional formats, outlines, sparklines.
+- Visualization: charts including combo charts (per-series types) and polar-area charts (filled radar on export), shapes/text boxes with rich-text runs, SmartArt import placeholder. PDF export draws charts, pictures, shapes and text.
+- Import/export: XLSX/XLSM/XLAM/XLTM/XLTX, named styles and workbook themes round-trip (names, per-cell links, `theme:` references inside named styles, theme colours/fonts), `vbaProject` parts preserved byte-for-byte for macro-enabled formats, protection hashes verified for legacy, SHA-1/256/384/512, MD2/MD4/MD5, RIPEMD-160 and WHIRLPOOL.
+- Infrastructure: per-editor zustand stores (`core`, `activeCell`, `scroll`, `style`, `user`, `document`, `toast`, `context`), Yjs collaboration, worker-side formula evaluation and protection-hash verification.
+
+Known gaps (do not claim support for them):
+
+- VBA macros are never executed (preservation only, signatures not repaired); SmartArt is not editable; recalculation is single-threaded; pivot XLSX parts have not been validated in real Excel.
+- PDF export rasterizes every page to a PNG, so cell text is not selectable; charts, pictures and shapes are drawn, but they are part of the raster image.
+
 ## Working in this codebase
 
 - Follow the existing TypeScript and React patterns. TypeScript is strict, including unused-local and unused-parameter checks; preserve type safety rather than adding casts or weakening compiler settings.
@@ -92,7 +109,7 @@ When adding fuzz:
 
 ### 7. E2E browser tests (Playwright) — `e2e/*.test.ts`
 
-- 18 files covering canvas visuals, accessibility (`axe-core`), context-menu paths, copy-paste across scenarios, formula reference colored outlines, collaboration flows.
+- 21 files covering canvas visuals, accessibility (`axe-core`), context-menu paths, copy-paste across scenarios, formula reference colored outlines, collaboration flows, pivot tables (dialog, grouping, calculated fields, XLSX round-trip), dynamic arrays (`SEQUENCE` / `A1#` / `DROP` / `#CALC!`, `GROUPBY` / `PIVOTBY`), and shape rich-text editing with XLSX round-trip.
 - **Isolation contract**: every test opens `?mode=e2e#e2e-<uuid>` (generated per test, not per run). `mode=e2e` disables template data write. **Do not** share a fixed-guid workbook across tests — prior runs' leftover CSV/float content causes flaky failures.
 - Use `CI=` to reuse a running dev server; otherwise CI runs its own.
 

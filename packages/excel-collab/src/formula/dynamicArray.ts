@@ -301,3 +301,441 @@ export function SORTBY(array?: unknown, ...args: unknown[]): Matrix {
     ? order.map((index) => source[index])
     : source.map((row) => order.map((index) => row[index]));
 }
+
+/** Cells inserted by `HSTACK` / `VSTACK` when shapes differ. Errors inside arrays are re-thrown
+ * by the interpreter, so the Excel `#N/A` padding is represented as its text form. */
+const PAD: ResultType = '#N/A';
+
+/** Stable key used by `UNIQUE`; text compares case-insensitively, like Excel equality. */
+function uniqueKey(values: unknown[]): string {
+  return values
+    .map((value) => {
+      if (value instanceof Error) throw value;
+      if (value === null || value === undefined) return 'z:';
+      if (typeof value === 'number') return `n:${value}`;
+      if (typeof value === 'boolean') return `b:${value}`;
+      return `s:${String(value).toLowerCase()}`;
+    })
+    .join('\u0001');
+}
+
+/** `UNIQUE(array, [by_col], [exactly_once])` */
+export function UNIQUE(array?: unknown, byCol?: unknown, exactlyOnce?: unknown): Matrix {
+  if (array === undefined) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const rowCount = source.length;
+  const colCount = source[0]?.length ?? 0;
+  const byColumn = byCol === undefined ? false : toBoolean(byCol);
+  const once = exactlyOnce === undefined ? false : toBoolean(exactlyOnce);
+  const length = byColumn ? colCount : rowCount;
+  const keyAt = (index: number) =>
+    uniqueKey(byColumn ? source.map((row) => row[index]) : source[index]);
+
+  const counts = new Map<string, number>();
+  for (let index = 0; index < length; index++) {
+    const key = keyAt(index);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const seen = new Set<string>();
+  const picked: number[] = [];
+  for (let index = 0; index < length; index++) {
+    const key = keyAt(index);
+    if (once) {
+      if (counts.get(key) === 1) picked.push(index);
+    } else if (!seen.has(key)) {
+      seen.add(key);
+      picked.push(index);
+    }
+  }
+
+  return byColumn
+    ? source.map((row) => picked.map((index) => row[index]))
+    : picked.map((index) => source[index]);
+}
+
+/** `SORT(array, [sort_index], [sort_order], [by_col])` */
+export function SORT(
+  array?: unknown,
+  sortIndex?: unknown,
+  sortOrder?: unknown,
+  byCol?: unknown,
+): Matrix {
+  if (array === undefined) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const rowCount = source.length;
+  const colCount = source[0]?.length ?? 0;
+  const byColumn = byCol === undefined ? false : toBoolean(byCol);
+  const index = sortIndex === undefined ? 1 : toInteger(sortIndex);
+  const order = sortOrder === undefined ? 1 : toInteger(sortOrder);
+  if (order !== 1 && order !== -1) throw error('#VALUE!');
+  // When sorting rows, `sort_index` is a column number; when sorting columns, a row number.
+  if (index < 1 || index > (byColumn ? rowCount : colCount)) throw error('#VALUE!');
+
+  const length = byColumn ? colCount : rowCount;
+  const keyAt = byColumn
+    ? (position: number) => source[index - 1][position]
+    : (position: number) => source[position][index - 1];
+  const sorted = Array.from({ length }, (_, position) => position).sort((left, right) => {
+    const compared = compareComparable(comparableOf(keyAt(left)), comparableOf(keyAt(right)));
+    if (compared !== 0) return order === -1 ? -compared : compared;
+    return left - right;
+  });
+
+  return byColumn
+    ? source.map((row) => sorted.map((position) => row[position]))
+    : sorted.map((position) => source[position]);
+}
+
+/** Positive counts keep from the start, negative from the end, and over-length counts clamp. */
+function windowOf(count: number, total: number): { start: number; size: number } {
+  const size = Math.min(Math.abs(count), total);
+  return { start: count < 0 ? total - size : 0, size };
+}
+
+/** `TAKE(array, rows, [columns])` */
+export function TAKE(array?: unknown, rows?: unknown, columns?: unknown): Matrix {
+  if (array === undefined || rows === undefined) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const rowCount = source.length;
+  const colCount = source[0]?.length ?? 0;
+  const rowWant = toInteger(rows);
+  const colWant = columns === undefined ? colCount : toInteger(columns);
+  if (rowWant === 0 || colWant === 0) throw error('#VALUE!');
+  const rowWindow = windowOf(rowWant, rowCount);
+  const colWindow = windowOf(colWant, colCount);
+  return source
+    .slice(rowWindow.start, rowWindow.start + rowWindow.size)
+    .map((row) => row.slice(colWindow.start, colWindow.start + colWindow.size));
+}
+
+/** `DROP(array, rows, [columns])` — dropping every row or column is Excel's `#CALC!`. */
+export function DROP(array?: unknown, rows?: unknown, columns?: unknown): Matrix {
+  if (array === undefined || rows === undefined) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const rowCount = source.length;
+  const colCount = source[0]?.length ?? 0;
+  const rowDrop = toInteger(rows);
+  const colDrop = columns === undefined ? 0 : toInteger(columns);
+  const rowStart = rowDrop >= 0 ? Math.min(rowDrop, rowCount) : 0;
+  const rowEnd = rowDrop >= 0 ? rowCount : Math.max(rowCount + rowDrop, 0);
+  const colStart = colDrop >= 0 ? Math.min(colDrop, colCount) : 0;
+  const colEnd = colDrop >= 0 ? colCount : Math.max(colCount + colDrop, 0);
+  if (rowEnd <= rowStart || colEnd <= colStart) throw error('#CALC!');
+  return source.slice(rowStart, rowEnd).map((row) => row.slice(colStart, colEnd));
+}
+
+/** `HSTACK(array1, …)` — shorter arrays are padded with `#N/A`. */
+export function HSTACK(...arrays: unknown[]): Matrix {
+  if (arrays.length === 0) throw error('#VALUE!');
+  const matrices = arrays.map((item) => {
+    if (item === undefined) throw error('#VALUE!');
+    return toMatrix(item);
+  });
+  const height = Math.max(...matrices.map((matrix) => matrix.length));
+  return Array.from({ length: height }, (_, row) =>
+    matrices.flatMap((matrix) => {
+      const source = matrix[row];
+      if (!source) return Array.from({ length: matrix[0].length }, () => PAD);
+      return source;
+    }),
+  );
+}
+
+/** `VSTACK(array1, …)` — narrower rows are padded with `#N/A`. */
+export function VSTACK(...arrays: unknown[]): Matrix {
+  if (arrays.length === 0) throw error('#VALUE!');
+  const matrices = arrays.map((item) => {
+    if (item === undefined) throw error('#VALUE!');
+    return toMatrix(item);
+  });
+  const width = Math.max(...matrices.map((matrix) => matrix[0].length));
+  return matrices.flatMap((matrix) =>
+    matrix.map((row) =>
+      row.length === width
+        ? row
+        : [...row, ...Array.from({ length: width - row.length }, () => PAD)],
+    ),
+  );
+}
+
+function toDelimiters(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  const list = Array.isArray(value) ? value : [value];
+  return list
+    .map((item) => (item === undefined || item === null ? '' : String(item)))
+    .filter((item) => item !== '');
+}
+
+/** Longer delimiters win, so `["ab", "a"]` splits on `ab` first. */
+function splitBy(text: string, delimiters: string[], ignoreCase: boolean): string[] {
+  const source = [...delimiters]
+    .sort((left, right) => right.length - left.length)
+    .map(escapeRegExp)
+    .join('|');
+  return text.split(new RegExp(source, ignoreCase ? 'i' : ''));
+}
+
+/**
+ * `TEXTSPLIT(text, col_delimiter, [row_delimiter], [ignore_empty], [match_mode], [pad_with])`
+ * `match_mode` 0 is case-sensitive (default) and 1 is case-insensitive; `pad_with` defaults
+ * to `#N/A` because errors cannot be stored inside array results.
+ */
+export function TEXTSPLIT(
+  text?: unknown,
+  colDelimiter?: unknown,
+  rowDelimiter?: unknown,
+  ignoreEmpty?: unknown,
+  matchMode?: unknown,
+  padWith?: unknown,
+): Matrix {
+  if (text === undefined) throw error('#VALUE!');
+  const columns = toDelimiters(colDelimiter);
+  const rows = toDelimiters(rowDelimiter);
+  if (columns.length === 0 && rows.length === 0) throw error('#VALUE!');
+  const mode = matchMode === undefined ? 0 : toInteger(matchMode);
+  if (mode !== 0 && mode !== 1) throw error('#VALUE!');
+  const ignoreCase = mode === 1;
+  const skipEmpty = ignoreEmpty === undefined ? false : toBoolean(ignoreEmpty);
+  const pad: ResultType =
+    typeof padWith === 'string' || typeof padWith === 'number' || typeof padWith === 'boolean'
+      ? padWith
+      : PAD;
+
+  const source = typeof text === 'string' ? text : String(text);
+  const rawRows = rows.length === 0 ? [source] : splitBy(source, rows, ignoreCase);
+  const grid = rawRows
+    .filter((row) => !skipEmpty || row !== '')
+    .map((row) => {
+      const fields = columns.length === 0 ? [row] : splitBy(row, columns, ignoreCase);
+      return skipEmpty ? fields.filter((field) => field !== '') : fields;
+    })
+    .filter((row) => row.length > 0);
+  if (grid.length === 0) return [['']];
+  const width = Math.max(...grid.map((row) => row.length));
+  return grid.map((row) =>
+    row.length === width ? row : [...row, ...Array.from({ length: width - row.length }, () => pad)],
+  );
+}
+
+/** Padding value for `EXPAND` / `WRAPROWS` / `WRAPCOLS`; non-scalar arguments fall back to `#N/A`. */
+function padValue(value: unknown): ResultType {
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? value
+    : PAD;
+}
+
+/** `ignore` for `TOCOL` / `TOROW`: 1 blanks, 2 errors, 3 both. */
+function flattenMatrix(source: Matrix, byColumn: boolean, ignore: number): ResultType[] {
+  const rowCount = source.length;
+  const colCount = Math.max(...source.map((row) => row.length));
+  const values: ResultType[] = [];
+  const push = (value: unknown) => {
+    const isError = value instanceof Error;
+    if (isError && (ignore === 2 || ignore === 3)) return;
+    if (!isError && (value === null || value === undefined || value === '')) {
+      if (ignore === 1 || ignore === 3) return;
+    }
+    values.push(value as ResultType);
+  };
+  if (byColumn) {
+    for (let col = 0; col < colCount; col++) {
+      for (let row = 0; row < rowCount; row++) push(source[row][col]);
+    }
+  } else {
+    for (let row = 0; row < rowCount; row++) {
+      for (let col = 0; col < colCount; col++) push(source[row][col]);
+    }
+  }
+  return values;
+}
+
+/** `TOCOL(array, [ignore], [scan_by_column])`; an empty result is `#CALC!`. */
+export function TOCOL(array?: unknown, ignore?: unknown, scanByColumn?: unknown): Matrix {
+  if (array === undefined) throw error('#VALUE!');
+  const mode = ignore === undefined ? 0 : toInteger(ignore);
+  if (![0, 1, 2, 3].includes(mode)) throw error('#VALUE!');
+  const byColumn = scanByColumn === undefined ? false : toBoolean(scanByColumn);
+  const values = flattenMatrix(toMatrix(array), byColumn, mode);
+  if (values.length === 0) throw error('#CALC!');
+  return values.map((value) => [value]);
+}
+
+/** `TOROW(array, [ignore], [scan_by_column])` */
+export function TOROW(array?: unknown, ignore?: unknown, scanByColumn?: unknown): Matrix {
+  if (array === undefined) throw error('#VALUE!');
+  const mode = ignore === undefined ? 0 : toInteger(ignore);
+  if (![0, 1, 2, 3].includes(mode)) throw error('#VALUE!');
+  const byColumn = scanByColumn === undefined ? false : toBoolean(scanByColumn);
+  const values = flattenMatrix(toMatrix(array), byColumn, mode);
+  if (values.length === 0) throw error('#CALC!');
+  return [values];
+}
+
+/** Resolves a 1-based index that may be negative (counted from the end). */
+function positionOf(value: unknown, total: number): number {
+  const index = toInteger(value);
+  const resolved = index < 0 ? total + index : index - 1;
+  if (index === 0 || resolved < 0 || resolved >= total) throw error('#VALUE!');
+  return resolved;
+}
+
+/** `CHOOSEROWS(array, row_num1, …)` */
+export function CHOOSEROWS(array?: unknown, ...rows: unknown[]): Matrix {
+  if (array === undefined || rows.length === 0) throw error('#VALUE!');
+  const source = toMatrix(array);
+  return rows.map((item) => source[positionOf(item, source.length)]);
+}
+
+/** `CHOOSECOLS(array, col_num1, …)` */
+export function CHOOSECOLS(array?: unknown, ...columns: unknown[]): Matrix {
+  if (array === undefined || columns.length === 0) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const width = source[0].length;
+  const indices = columns.map((item) => positionOf(item, width));
+  return source.map((row) => indices.map((index) => row[index]));
+}
+
+/** `EXPAND(array, rows, [columns], [pad_with])` */
+export function EXPAND(
+  array?: unknown,
+  rows?: unknown,
+  columns?: unknown,
+  padWith?: unknown,
+): Matrix {
+  if (array === undefined || rows === undefined) throw error('#VALUE!');
+  const source = toMatrix(array);
+  const rowCount = toInteger(rows);
+  const colCount = columns === undefined ? source[0].length : toInteger(columns);
+  if (rowCount < source.length || colCount < source[0].length) throw error('#VALUE!');
+  const pad = padValue(padWith);
+  return Array.from({ length: rowCount }, (_, row) =>
+    Array.from({ length: colCount }, (_, col) =>
+      row < source.length && col < source[row].length ? source[row][col] : pad,
+    ),
+  );
+}
+
+/** A `WRAPROWS` / `WRAPCOLS` source must be a single row or a single column. */
+function vectorValues(value: unknown): ResultType[] {
+  const source = toMatrix(value);
+  if (source.length > 1 && source[0].length > 1) throw error('#VALUE!');
+  return source.flat();
+}
+
+/** `WRAPROWS(vector, wrap_count, [pad_with])` */
+export function WRAPROWS(vector?: unknown, wrapCount?: unknown, padWith?: unknown): Matrix {
+  if (vector === undefined || wrapCount === undefined) throw error('#VALUE!');
+  const values = vectorValues(vector);
+  const size = toInteger(wrapCount);
+  if (size < 1) throw error('#VALUE!');
+  const pad = padValue(padWith);
+  const result: Matrix = [];
+  for (let start = 0; start < values.length; start += size) {
+    const row = values.slice(start, start + size);
+    while (row.length < size) row.push(pad);
+    result.push(row);
+  }
+  return result;
+}
+
+/** `WRAPCOLS(vector, wrap_count, [pad_with])` */
+export function WRAPCOLS(vector?: unknown, wrapCount?: unknown, padWith?: unknown): Matrix {
+  if (vector === undefined || wrapCount === undefined) throw error('#VALUE!');
+  const values = vectorValues(vector);
+  const size = toInteger(wrapCount);
+  if (size < 1) throw error('#VALUE!');
+  const pad = padValue(padWith);
+  const columns: Matrix = [];
+  for (let start = 0; start < values.length; start += size) {
+    const column = values.slice(start, start + size);
+    while (column.length < size) column.push(pad);
+    columns.push(column);
+  }
+  return Array.from({ length: size }, (_, row) => columns.map((column) => column[row]));
+}
+
+type Occurrence = { index: number; length: number };
+
+/** Finds every occurrence of the earliest delimiter, advancing past each match. */
+function occurrencesOf(source: string, delimiters: string[], ignoreCase: boolean): Occurrence[] {
+  const haystack = ignoreCase ? source.toLowerCase() : source;
+  const needles = delimiters.map((item) => (ignoreCase ? item.toLowerCase() : item));
+  const found: Occurrence[] = [];
+  let position = 0;
+  while (position <= haystack.length) {
+    let best: Occurrence | undefined;
+    for (const needle of needles) {
+      const index = haystack.indexOf(needle, position);
+      if (index < 0) continue;
+      if (!best || index < best.index || (index === best.index && needle.length > best.length)) {
+        best = { index, length: needle.length };
+      }
+    }
+    if (!best) break;
+    found.push(best);
+    position = best.index + best.length;
+  }
+  return found;
+}
+
+/** Shared implementation of `TEXTBEFORE` / `TEXTAFTER`. */
+function textAround(
+  text: unknown,
+  delimiter: unknown,
+  instance: unknown,
+  matchMode: unknown,
+  matchEnd: unknown,
+  ifNotFound: unknown,
+  part: 'before' | 'after',
+): ResultType {
+  if (text === undefined || delimiter === undefined) throw error('#VALUE!');
+  const delimiters = toDelimiters(delimiter);
+  if (delimiters.length === 0) throw error('#VALUE!');
+  const mode = matchMode === undefined ? 0 : toInteger(matchMode);
+  if (mode !== 0 && mode !== 1) throw error('#VALUE!');
+  const occurrenceIndex = instance === undefined ? 1 : toInteger(instance);
+  if (occurrenceIndex === 0) throw error('#VALUE!');
+  const atEnd = matchEnd === undefined ? false : toBoolean(matchEnd);
+  const source = typeof text === 'string' ? text : String(text);
+  const occurrences = occurrencesOf(source, delimiters, mode === 1);
+  const target =
+    occurrenceIndex > 0
+      ? occurrences[occurrenceIndex - 1]
+      : occurrences[occurrences.length + occurrenceIndex];
+  if (!target) {
+    if (atEnd) return part === 'before' ? source : '';
+    if (ifNotFound === undefined) throw error('#N/A');
+    return ifNotFound as ResultType;
+  }
+  return part === 'before'
+    ? source.slice(0, target.index)
+    : source.slice(target.index + target.length);
+}
+
+/**
+ * `TEXTBEFORE(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])`
+ * Negative `instance_num` counts from the end; `match_mode` 1 is case-insensitive.
+ */
+export function TEXTBEFORE(
+  text?: unknown,
+  delimiter?: unknown,
+  instance?: unknown,
+  matchMode?: unknown,
+  matchEnd?: unknown,
+  ifNotFound?: unknown,
+): ResultType {
+  return textAround(text, delimiter, instance, matchMode, matchEnd, ifNotFound, 'before');
+}
+
+/** `TEXTAFTER(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])` */
+export function TEXTAFTER(
+  text?: unknown,
+  delimiter?: unknown,
+  instance?: unknown,
+  matchMode?: unknown,
+  matchEnd?: unknown,
+  ifNotFound?: unknown,
+): ResultType {
+  return textAround(text, delimiter, instance, matchMode, matchEnd, ifNotFound, 'after');
+}

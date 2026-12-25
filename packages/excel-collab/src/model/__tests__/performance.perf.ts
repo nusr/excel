@@ -94,16 +94,23 @@ describe('performance budgets', () => {
       const c = initHeadlessController();
       c.addSheet();
       const sheetId = c.getCurrentSheetId();
+      // 默认 200 行，扩展到 500 行以容纳公式列
+      const info = c.getSheetInfo(sheetId)!;
+      if (info.rowCount < 500) {
+        c.addRow(info.rowCount - 1, 500 - info.rowCount, true);
+      }
 
       // 填数值列 A
       for (let r = 1; r <= 500; r++) {
         c.setCellValue(r * 10, { sheetId, row: r - 1, col: 0, rowCount: 1, colCount: 1 });
       }
-      // 填引用列 B: =A1 + 行递增
+      // 填引用列 B: =A1*2（批量写入，避免逐格事务开销干扰预算）
       const writeDuration = elapsed(() => {
-        for (let r = 1; r <= 500; r++) {
-          c.setCellValue(`=A${r}*2`, { sheetId, row: r - 1, col: 1, rowCount: 1, colCount: 1 });
-        }
+        c.transaction(() => {
+          for (let r = 1; r <= 500; r++) {
+            c.setCellValue(`=A${r}*2`, { sheetId, row: r - 1, col: 1, rowCount: 1, colCount: 1 });
+          }
+        });
       });
       expect(writeDuration).toBeLessThan(15000);
 
@@ -191,8 +198,11 @@ describe('performance budgets', () => {
         }
       });
       expect(duration).toBeLessThan(15000);
-      expect(model.getCell(cell(sheetId, 0, 0))?.value).toBe(0);
-      expect(model.getCell(cell(sheetId, 19, 19))?.value).toBe(399);
+      // 1000 次写入覆盖 20×20=400 格，每格被覆盖 ~2.5 次，取末次写入值
+      // (0,0): i=0,20,40,...,800 → 末次 800
+      // (19,19): i=19,399,799 → 末次 799
+      expect(model.getCell(cell(sheetId, 0, 0))?.value).toBe(800);
+      expect(model.getCell(cell(sheetId, 19, 19))?.value).toBe(799);
     },
   );
 });

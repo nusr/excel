@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
-import { ExcelEditor, StateContext } from '../containers';
+import { ExcelEditor, StateContext, createTestContextStore } from '../containers';
 import { getEditorStores } from '../containers/store';
 import { CommentDialog } from '../containers/canvas/dialogs/CommentDialog';
 import { initHeadlessController } from '../controller/headless';
@@ -34,9 +34,9 @@ test('mentioning a collaborator stores the name and publishes a notice', () => {
   user.setClientId(7);
   user.setUsers([{ clientId: 42, range }]);
   render(
-    <StateContext value={{ controller, awareness }}>
+    <StateContext.Provider value={createTestContextStore(controller, { awareness })}>
       <CommentDialog range={range} onClose={() => {}} />
-    </StateContext>,
+    </StateContext.Provider>,
   );
   fireEvent.click(screen.getByTestId('comment-mention'));
   const input = screen.getByTestId('comment-input') as HTMLTextAreaElement;
@@ -66,15 +66,14 @@ test('external directory mentions emit a host notification without exposing it t
   const notification = vi.fn();
   controller.on('mention', notification);
   render(
-    <StateContext
-      value={{
-        controller,
+    <StateContext.Provider
+      value={createTestContextStore(controller, {
         awareness,
         mentionDirectory: [{ id: 'ops-1', name: 'Ops Team', email: 'ops@example.test' }],
-      }}
+      })}
     >
       <CommentDialog range={range} onClose={() => {}} />
-    </StateContext>,
+    </StateContext.Provider>,
   );
   fireEvent.click(screen.getByRole('button', { name: '@Ops Team' }));
   const input = screen.getByTestId('comment-input') as HTMLTextAreaElement;
@@ -100,9 +99,9 @@ test('a notice addressed to this client shows a toast once', () => {
   controller.on('toastMessage', toast);
   act(() => {
     render(
-      <StateContext value={{ controller, awareness }}>
+      <StateContext.Provider value={createTestContextStore(controller, { awareness })}>
         <ExcelEditor />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   });
   const self = controller.getHooks().doc.clientID;
@@ -135,9 +134,9 @@ test('mentions written while away are reported once when the editor loads', () =
   controller.on('toastMessage', toast);
   const mount = () =>
     render(
-      <StateContext value={{ controller, userName: 'Bob' }}>
+      <StateContext.Provider value={createTestContextStore(controller, { userName: 'Bob' })}>
         <ExcelEditor />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   let view!: ReturnType<typeof render>;
   act(() => {

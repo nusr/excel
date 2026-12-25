@@ -631,6 +631,7 @@ describe('round trips of batch-3 features', () => {
         shapeLineWidth: 1,
         shapeTextColor: '#FFFFFF',
         shapeFontSize: 12,
+        shapeTextSpacing: 1.5,
         imageAngle: 15,
         sheetId,
         fromRow: 2,
@@ -666,6 +667,7 @@ describe('round trips of batch-3 features', () => {
     expect(drawingXml).toContain('Hello');
     expect(drawingXml).toContain('Caption');
     expect(drawingXml).toContain('rot="900000"');
+    expect(drawingXml).toContain('spc="150"');
     const model = await importExcel(data);
     const drawings = Object.values(model.drawings);
     expect(drawings).toHaveLength(2);
@@ -675,6 +677,7 @@ describe('round trips of batch-3 features', () => {
       title: 'Box',
       shapeFillColor: '#5B9BD5',
       shapeLineColor: '#41719C',
+      shapeTextSpacing: 1.5,
       imageAngle: 15,
       fromRow: 2,
       fromCol: 1,
@@ -683,6 +686,44 @@ describe('round trips of batch-3 features', () => {
       type: 'shape',
       shapeType: 'textBox',
     });
+  });
+
+  test('rich-text runs round-trip through the XLSX shape', async () => {
+    const controller = initHeadlessController();
+    controller.addSheet();
+    const sheetId = controller.getCurrentSheetId();
+    controller.addDrawing({
+      uuid: 'rich-shape',
+      title: 'Rich',
+      type: 'shape',
+      shapeType: 'rect',
+      shapeText: 'Red Green',
+      shapeTextColor: '#FF0000',
+      shapeTextRuns: [
+        { text: 'Red ', color: '#FF0000' },
+        { text: 'Green', color: '#00FF00' },
+      ],
+      sheetId,
+      fromRow: 1,
+      fromCol: 1,
+      marginX: 0,
+      marginY: 0,
+      width: 120,
+      height: 60,
+      originWidth: 120,
+      originHeight: 60,
+    });
+    const data = await convertToXLSXData(controller);
+    const files = unzipSync(data);
+    const drawingXml = new TextDecoder().decode(files['xl/drawings/drawing1.xml']);
+    expect(drawingXml).toContain('Red');
+    expect(drawingXml).toContain('Green');
+    const model = await importExcel(data);
+    const drawing = Object.values(model.drawings).find((item) => item.title === 'Rich');
+    expect(drawing?.shapeTextRuns).toEqual([
+      { text: 'Red ', color: '#FF0000' },
+      { text: 'Green', color: '#00FF00' },
+    ]);
   });
 
   test('polar area charts round-trip as filled radar charts', async () => {

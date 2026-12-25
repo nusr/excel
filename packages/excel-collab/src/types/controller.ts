@@ -209,6 +209,24 @@ export interface IController extends IBaseModel, IEventEmitter<ControllerEventEm
   /** Whether a manual entry satisfies the cell's data validation. */
   validateCellInput(range: IRange, value: string): Promise<boolean>;
 
+  /**
+   * Registers an externally linked workbook so formulas such as `=[Book2.xlsx]Sheet1!A1` resolve.
+   *
+   * The workbook is kept as a **read-only value snapshot**: cell values are copied as Excel last
+   * saved them and formulas inside it are never recalculated. Names are matched
+   * case-insensitively and a leading path is ignored. The snapshot lives only in memory — it is
+   * not persisted with the document nor shared with collaborators.
+   *
+   * @param name - The workbook name, e.g. `Book2.xlsx`.
+   * @param data - The XLSX bytes.
+   * @returns `false` when the bytes cannot be read as a spreadsheet.
+   */
+  addExternalWorkbook(name: string, data: ArrayBuffer): Promise<boolean>;
+  /** Unregisters an external workbook; references to it resolve to `#REF!` again. */
+  removeExternalWorkbook(name: string): void;
+  /** Names of the registered external workbooks, in registration order. */
+  getExternalWorkbookNames(): string[];
+
   /** View zoom factor (1 = 100%). Scales row heights, column widths and text; not persisted. */
   getZoom(): number;
   setZoom(zoom: number): void;

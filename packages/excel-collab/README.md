@@ -16,8 +16,9 @@ XLSM, XLAM, XLTM, XLTX and CSV; downloads support XLSX, XLSM, XLAM, XLTM,
 XLTX, CSV, JSON and PDF.
 CSV/JSON operations do not load WASM. Legacy SheetJS-only formats such as XLS,
 XLSB, ODS and DBF are not supported.
-Macro-enabled extensions are accepted as workbook formats, but VBA macros are
-not executed or preserved when exporting a newly generated workbook.
+Macro-enabled workbooks keep their `vbaProject` part when they are imported and
+exported again as XLSM/XLAM/XLTM; macros are never executed, and exporting to
+XLSX or XLTX writes a macro-free package.
 CSV downloads use UTF-8 with a BOM and CRLF record separators. Formula-like text
 is prefixed to reduce the risk of spreadsheet formula injection.
 Flash Fill (Ctrl/Cmd+E) infers word-token ordering, prefixes or suffixes, case
@@ -26,17 +27,30 @@ column and its adjacent input column. It fills blank output cells only and
 leaves the selection unchanged when the pattern is ambiguous.
 Sparklines (line, column and win/loss) can be inserted from the context menu
 and are supported by XLSX import/export. Charts round-trip through XLSX with
-axis, legend and data-label options; Excel has no native polar-area chart, so
+axis, legend and data-label options; combo charts keep a chart type per series
+and export as grouped plot areas; Excel has no native polar-area chart, so
 polar-area charts export as filled radar charts and restore on import.
 Shapes and text boxes (rectangle, rounded rectangle, ellipse, triangle and
-arrow presets) support fill, line, text and rotation, and round-trip through
-XLSX; SmartArt is imported as a static placeholder.
+arrow presets) support fill, line, text, character spacing and rotation, and
+round-trip through XLSX; SmartArt is imported as a static placeholder.
 PDF export and Print Preview include
 visible worksheets and honor per-sheet paper size, orientation, scale or fit,
 margins, print area, repeated rows, and headers/footers. Pages paginate in both
 directions, and the canvas displays dashed page boundaries using those
-settings; cell contents are rasterized, so cell text is not selectable. Charts,
-floating pictures and shapes are not included.
+settings; cell contents are rasterized, so cell text is not selectable.
+Floating pictures, shapes and text boxes are painted over the cell grid with
+their fill, outline, rotation and text, resolving picture sources through the
+collaboration provider. Charts are drawn on the page as well — column, stacked
+column, line, area, stacked area, scatter/bubble, pie/doughnut/polar-area and
+radar — with series colours, axis titles and ranges, legend and title, value axis
+labels along the radar's upward spoke, and combo charts keep their per-series
+types. Shape text wraps per word or CJK character
+and shrinks to fit when it overflows; character spacing (`a:rPr@spc`, kept in
+`shapeTextSpacing` as points) is painted by placing each character by hand and
+counts towards the wrap width, so the layout matches the editor and the XLSX.
+Rich-text runs (`shapeTextRuns`, per-run colour) round-trip through the editor,
+XLSX import and export, are painted with their own colours in the PDF, and can be
+split and recoloured per run in the shape settings dialog.
 Conditional formatting includes cell-value rules, color scales, data bars, top
 or bottom values, average and standard-deviation rules, duplicate or unique
 values, formula rules and icon sets. Split panes can be created from the cell
@@ -49,10 +63,28 @@ Named cell styles and workbook themes are shared and serialized with the model.
 The toolbar is organized into Office-web-style ribbon tabs (Home, Insert, Data,
 Review, View) and includes built-in styles and Office/Ocean/Forest themes;
 custom styles and themes are available through the controller API. On narrow
-screens, the toolbar scrolls horizontally. XLSX import/export
-preserves resolved cell appearance but flattens named-style and theme identity.
+screens, the toolbar scrolls horizontally. XLSX import/export preserves named
+style names, per-cell named-style links, theme references inside named styles
+(colours and major/minor fonts) and the workbook theme (name, colours,
+major/minor fonts), so they survive a round trip.
 Theme changes affect theme-referenced styles, not unformatted cells or explicit
 cell formatting, which takes precedence.
+Pivot tables are created from the Insert tab or the cell context menu: pick the
+source range, a target cell and row / column / value fields with per-field
+aggregations (sum, count, counta, average, min, max); grand totals are optional,
+row groups can be sorted ascending or descending by any value field or by a row
+label, row labels can be laid out tabular, outline or compact, calculated fields
+can be defined with a formula over field names (for example `Sales*Qty`) and used
+like any other field, row and column fields can be bucketed by year, quarter,
+month, day or fixed-width numeric intervals, compact layout shows per-level
+subtotal rows indented with the cell indent format, and refresh is available
+from the controller API. Pivot definitions are stored
+in the document, shared with collaborators, and written to XLSX as native pivot
+cache and pivot table parts, including filter fields, the value sort
+(`sortType` plus `autoSortScope` on the outermost row field), the layout
+(`compact` / `outline` flags), calculated fields (`formula` plus
+`databaseField="0"` on the cache field, with their record values written to the
+cache) and field grouping (`fieldGroup` / `rangePr` on the cache field).
 Tables support creation, conversion to ranges, shared metadata, banded styling,
 adjacent-write expansion, independent filters, total rows with
 SUM/COUNT/AVERAGE/MAX/MIN, and XLSX round trips. Formulas support structured
@@ -130,6 +162,58 @@ createRoot(document.getElementById('root')!).render(
 
 ```bash
 npm run dev
+```
+
+## Controller and State
+
+`<Excel>` renders a complete editor. To drive it programmatically, read the
+controller from the editor context store:
+
+```tsx
+import { useExcel, useCoreStore, useActiveCell } from 'excel-collab';
+
+// Called by a component rendered inside <Excel>
+const controller = useExcel((state) => state.controller);
+const currentSheetId = useCoreStore((state) => state.currentSheetId);
+const { row, col } = useActiveCell((state) => state);
+```
+
+Each editor owns an isolated set of zustand stores — `core`, `activeCell`,
+`scroll`, `style`, `user`, `document` and `toast` for UI state, plus a `context`
+store holding the controller and collaboration dependencies — so several editors
+can share a page. Outside React, use `getEditorStores(controller)` to read or
+update the same stores, for example
+`getEditorStores(controller).core.getState().sheetList`.
+
+To host the worker yourself (for example under a strict Content Security
+Policy), build one from `excel-collab/worker`, create the controller with
+`initController`, and wrap it in a context store:
+
+```tsx
+import { ExcelEditor, StateContext, createContextStore, initController, Doc } from 'excel-collab';
+
+const controller = initController({
+  worker: new Worker(new URL('./my-worker.ts', import.meta.url), { type: 'module' }),
+  doc: new Doc(),
+});
+controller.addFirstSheet();
+
+<StateContext.Provider value={createContextStore({ controller })}>
+  <ExcelEditor />
+</StateContext.Provider>;
+```
+
+Destroy the controller, Worker and Doc yourself when they are no longer needed.
+
+External workbook references resolve from read-only value snapshots registered
+on the controller (case- and path-insensitive names). Cells, ranges, defined
+names and table references all resolve — `[Book.xlsx]Sheet1!A1`,
+`[Book.xlsx]Sheet1!A1:B2`, `[Book.xlsx]TaxRate`, `[Book.xlsx]Sales[Amount]`:
+
+```ts
+await controller.addExternalWorkbook('Book2.xlsx', fileArrayBuffer);
+controller.getExternalWorkbookNames(); // ['Book2.xlsx']
+controller.removeExternalWorkbook('Book2.xlsx');
 ```
 
 ## Collaboration
@@ -244,12 +328,50 @@ The engine is compatible with FormulaJS's 400+ functions covering statistical,
 lookup, text, math, date, and engineering categories; dotted names such as
 `NORM.DIST` are recognized. Date-valued results convert to Excel date serials.
 
+The Excel compatibility layer in `formula/excelFunctions.ts` broadcasts scalar
+functions over range arguments (1×1 results unwrap, shape mismatches return
+`#VALUE!`), applies implicit text coercion in arithmetic and aggregates
+(thousands separators, percent, currency and date text), parses
+`DATEVALUE`/`TIMEVALUE` without time zones, matches `*`, `?` and `~` wildcards
+case-insensitively in `VLOOKUP`/`HLOOKUP` and `COUNTIF(S)`/`SUMIF(S)`/
+`AVERAGEIF(S)`/`MAXIFS`/`MINIFS`, adds legacy aliases (`STDEV`, `VAR`, `MODE`,
+`RANK`, `PERCENTILE`, `QUARTILE`, `PERCENTRANK`, `COVARIANCE`), and renders
+`TEXT` through the number-format engine.
+
 Calculations operate within the worksheet dimensions and FormulaJS semantics;
 this is not a complete implementation of every Excel function/coercion rule.
 
-Not supported: dynamic array generating functions (`FILTER`, `SEQUENCE`,
-`UNIQUE`, `RANDARRAY`), external workbook references (`[Book.xlsx]Sheet1!A1`),
-iterative circular calculation, VBA macros, and multi-threaded calc chains.
+Dynamic array functions include `FILTER`, `SEQUENCE`, `RANDARRAY`, `SORTBY`,
+`XLOOKUP`, `UNIQUE`, `SORT`, `TEXTSPLIT`, `HSTACK`, `VSTACK`, `TAKE`, `DROP`,
+`TOCOL`, `TOROW`, `CHOOSEROWS`, `CHOOSECOLS`, `EXPAND`, `WRAPROWS`, `WRAPCOLS`,
+`TEXTBEFORE` and `TEXTAFTER`.
+
+External workbook references resolve through a registered read-only value
+snapshot: cells and ranges (`[Book.xlsx]Sheet1!A1`, `[Book.xlsx]Sheet1!A1:B2`),
+defined names (`[Book.xlsx]TaxRate`) and table references
+(`[Book.xlsx]Sales[Amount]`, plus the `[#All]`, `[#Data]`, `[#Headers]`,
+`[#Totals]` and `[@Column]` sections, where the totals row is read from the
+table part and its data sections stop above it). The snapshot carries values
+only: a totals row resolves to the values the source package stored, nothing is
+recalculated. Iterative circular calculation is available through the workbook
+settings. LAMBDA helpers (`MAP`, `REDUCE`, `SCAN`, `MAKEARRAY`, `BYROW`, `BYCOL`,
+`ISOMITTED`) are supported, as are `GROUPBY` and `PIVOTBY` (field headers,
+sorting and filtering, a signed total depth — `1` grand total, `2`, `3`, … add
+subtotals for each further key column, and a negative value puts the totals and
+subtotals on top / on the left, on either axis — an `HSTACK(SUM,COUNT,…)` or
+`VSTACK(SUM,AVERAGE,…)` vector in `function` that lays several aggregates out
+column-wise or row-wise per value field, and `field_relationship` 0 (hierarchy)
+or 1 (table, where every row field sorts independently and subtotals drop out
+because they need a hierarchy)).
+`PIVOTBY`'s `relative_to` takes 0–4 —
+column totals (default), row totals, grand totals, parent column total and parent
+row total — and hands that set to a two-argument aggregate such as `PERCENTOF`
+(`LAMBDA(subset,totalset,SUM(subset)/SUM(totalset))` works the same way).
+Row-wise aggregation vectors (`VSTACK(...)`) stack the aggregates into rows with a
+leading column that names each one, and support a single value column (a
+multi-column `values` range has no unambiguous reading and reports `#VALUE!`). Not supported: VBA macro execution (macro parts are preserved
+byte-for-byte for macro-enabled formats), SmartArt structure editing (imported as
+static placeholder shapes) and multi-threaded calc chains.
 
 When calling `parseFormula` with a shared cache, use that cache only for one
 immutable calculation snapshot. Cache entries are isolated by data source,

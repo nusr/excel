@@ -3,7 +3,7 @@ import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import Modal, { type ModalProps } from '../index';
-import { StateContext } from '../../../store';
+import { StateContext, createTestContextStore } from '../../../store';
 import { initHeadlessController } from '../../../../controller/headless';
 
 function renderComponent(props: Partial<ModalProps> = {}, addFilter = false) {
@@ -43,9 +43,9 @@ function renderComponent(props: Partial<ModalProps> = {}, addFilter = false) {
   }
   act(() => {
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <Modal {...defaultProps} {...props} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   });
   return { controller };
@@ -77,9 +77,9 @@ describe('Canvas Modal', () => {
     });
     // Reopening the popup must not turn "no values" back into "all values".
     const view = render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <Modal type="filter" x={0} y={0} row={0} col={0} hide={vi.fn()} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     const boxes = view.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(boxes.length).toBeGreaterThan(1);

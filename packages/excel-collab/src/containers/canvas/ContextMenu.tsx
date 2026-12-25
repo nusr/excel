@@ -16,6 +16,7 @@ import { ConditionalFormatDialog } from './dialogs/ConditionalFormatDialog';
 import { CommentDialog } from './dialogs/CommentDialog';
 import { TextToColumnsDialog } from './dialogs/TextToColumnsDialog';
 import { SparklineDialog } from './dialogs/SparklineDialog';
+import { PivotTableDialog } from './dialogs/PivotTableDialog';
 import { RootMenuTriggerStateContext } from 'react-aria-components/Menu';
 
 enum ClickPosition {
@@ -400,6 +401,13 @@ export const ContextMenu = memo(({ position: menuPosition }: ContextMenuProps) =
               </MenuItem>
             )}
             <MenuItem
+              data-testid="context-menu-pivot-table"
+              textValue={i18n.t('pivot-table')}
+              onAction={() => openMetaDialog('pivotTable')}
+            >
+              {i18n.t('pivot-table')}
+            </MenuItem>
+            <MenuItem
               data-testid="context-menu-flash-fill"
               textValue={i18n.t('flash-fill')}
               onPress={() => {
@@ -746,6 +754,7 @@ export const ContextMenu = memo(({ position: menuPosition }: ContextMenuProps) =
       {metaDialog === 'sparkline' && (
         <SparklineDialog target={activeCell} initial={cell?.sparkline} onClose={closeDialog} />
       )}
+      {metaDialog === 'pivotTable' && <PivotTableDialog onClose={closeDialog} />}
     </Fragment>
   );
 });

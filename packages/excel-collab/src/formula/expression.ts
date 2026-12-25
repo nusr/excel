@@ -109,28 +109,32 @@ export class CellExpression implements Expression {
   }
   toString(): string {
     const t = this.value.toString().toUpperCase();
+    const prefix = this.workbook ?? '';
     if (this.sheetName) {
       let name = this.sheetName.toString();
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
         name = `'${name.replace(/'/g, "''")}'`;
       }
-      return `${name}!${t}`;
+      return `${prefix}${name}!${t}`;
     } else {
-      return t;
+      return `${prefix}${t}`;
     }
   }
 }
 
 export class StructuredReferenceExpression implements Expression {
   readonly value: Token;
-  constructor(value: Token) {
+  /** External workbook prefix (e.g. `"[Book.xlsx]"`) or undefined for same-book tables. */
+  readonly workbook: string | undefined;
+  constructor(value: Token, workbook?: string) {
     this.value = value;
+    this.workbook = workbook;
   }
   accept(visitor: Visitor) {
     return visitor.visitStructuredReference(this);
   }
   toString(): string {
-    return this.value.toString();
+    return `${this.workbook ?? ''}${this.value.toString()}`;
   }
 }
 

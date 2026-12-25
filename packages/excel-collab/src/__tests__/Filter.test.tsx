@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 import { IController } from '../types';
 import { renderComponent, chooseSelectOption, activateRibbonTab } from './util';
 import { initHeadlessController } from '../controller/headless';
-import { StateContext } from '../containers';
+import { StateContext, createTestContextStore } from '../containers';
 import { FilterModal } from '../containers/canvas/modal/Filter';
 import { getFilterCriteria } from '../util';
 import './global.mock';
@@ -80,9 +80,9 @@ describe('Excel filter panel', () => {
   afterEach(() => controller.destroy());
   const show = (col = 0) =>
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <FilterModal type="filter" row={0} col={col} x={0} y={0} hide={hide} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   test('searches values, shows counts and applies matching results only', () => {
     show();

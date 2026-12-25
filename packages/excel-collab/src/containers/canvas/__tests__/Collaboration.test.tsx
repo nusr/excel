@@ -1,6 +1,6 @@
 import { render, act, screen } from '@testing-library/react';
 import { Collaboration } from '../Collaboration';
-import { StateContext, getEditorStores } from '../../store';
+import { StateContext, createTestContextStore, getEditorStores } from '../../store';
 import { initHeadlessController } from '../../../controller/headless';
 import type { UserItem, IController } from '../../../types';
 import '@testing-library/jest-dom/vitest';
@@ -9,13 +9,9 @@ function renderComponent() {
   const controller = initHeadlessController();
   act(() => {
     render(
-      <StateContext
-        value={{
-          controller,
-        }}
-      >
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <Collaboration />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     controller.addFirstSheet();
     controller.setCanvasSize({ top: 144, left: 0, width: 1300, height: 500 });

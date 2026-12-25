@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { StateContext } from '../containers';
+import { StateContext, createTestContextStore } from '../containers';
 import { initHeadlessController } from '../controller/headless';
 import { SortDialog } from '../containers/canvas/dialogs/SortDialog';
 import { SeriesDialog } from '../containers/canvas/dialogs/SeriesDialog';
@@ -31,9 +31,9 @@ describe('low-coverage dialog branches', () => {
       style: { fillColor: '#FFC7CE', fontColor: '#9C0006' },
     });
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <ConditionalFormatDialog range={range} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     expect(screen.getByTestId('conditional-format-rules')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('dialog-confirm-button'));
@@ -57,9 +57,9 @@ describe('low-coverage dialog branches', () => {
       },
     );
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <SortDialog onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     fireEvent.click(screen.getByTestId('sort-has-header'));
     fireEvent.click(screen.getByTestId('sort-add-level'));
@@ -73,9 +73,9 @@ describe('low-coverage dialog branches', () => {
     const { controller, sheetId } = setupController();
     const range = { sheetId, row: 0, col: 0, rowCount: 3, colCount: 1 };
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <SeriesDialog range={range} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     fireEvent.change(screen.getByTestId('series-step'), { target: { value: 'nope' } });
     fireEvent.click(screen.getByTestId('dialog-confirm-button'));
@@ -89,9 +89,9 @@ describe('low-coverage dialog branches', () => {
     const { controller, sheetId } = setupController();
     const target = { sheetId, row: 0, col: 2, rowCount: 1, colCount: 1 };
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <SparklineDialog target={target} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     fireEvent.click(screen.getByTestId('dialog-confirm-button'));
     fireEvent.change(screen.getByTestId('sparkline-source'), { target: { value: 'A1:A3' } });
@@ -106,9 +106,9 @@ describe('low-coverage dialog branches', () => {
     const range = { sheetId, row: 0, col: 0, rowCount: 3, colCount: 1 };
     controller.setCell([['a,b'], ['c,d']], [], range);
     const { rerender } = render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <TextToColumnsDialog range={range} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     fireEvent.change(screen.getByTestId('text-to-columns-delimiters'), {
       target: { value: ',;' },
@@ -117,9 +117,9 @@ describe('low-coverage dialog branches', () => {
     fireEvent.click(screen.getByTestId('dialog-confirm-button'));
 
     rerender(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <TextToColumnsDialog range={range} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     controller.destroy();
   });
@@ -133,7 +133,7 @@ describe('low-coverage dialog branches', () => {
     const { controller, sheetId } = setupController();
     const range = { sheetId, row: 0, col: 0, rowCount: 1, colCount: 1 };
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <ValidationDialog
           range={range}
           initial={
@@ -147,7 +147,7 @@ describe('low-coverage dialog branches', () => {
           }
           onClose={() => {}}
         />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     fireEvent.click(screen.getByTestId('dialog-confirm-button'));
     controller.destroy();
@@ -163,14 +163,13 @@ describe('low-coverage dialog branches', () => {
       range,
     );
     render(
-      <StateContext
-        value={{
-          controller,
+      <StateContext.Provider
+        value={createTestContextStore(controller, {
           mentionDirectory: [{ id: 'bob', name: 'Bob', email: 'bob@example.com' }],
-        }}
+        })}
       >
         <CommentDialog range={range} onClose={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     expect(screen.getByTestId('comment-item')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('comment-edit'));
@@ -190,9 +189,9 @@ describe('low-coverage dialog branches', () => {
       { sheetId, row: 0, col: 0, rowCount: 1, colCount: 1 },
     );
     render(
-      <StateContext value={{ controller }}>
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <ValidationModal type="validation" row={0} col={0} x={0} y={0} hide={() => {}} />
-      </StateContext>,
+      </StateContext.Provider>,
     );
     expect(screen.getByTestId('validation-modal')).toBeInTheDocument();
     const options = screen.queryAllByTestId('validation-option');

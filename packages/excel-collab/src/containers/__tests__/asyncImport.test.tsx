@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import MenuBar from '../MenuBar';
-import { StateContext } from '../store';
+import { StateContext, createTestContextStore } from '../store';
 import { initHeadlessController } from '../../controller/headless';
 import type { ModelJSON } from '../../types';
 import '../../__tests__/global.mock';
@@ -32,7 +32,7 @@ test('a slow previous import cannot replace a newer workbook', async () => {
   const second = deferred();
   importExcel.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
   const view = render(
-    <StateContext.Provider value={{ controller }}>
+    <StateContext.Provider value={createTestContextStore(controller)}>
       <MenuBar />
     </StateContext.Provider>,
   );
@@ -59,7 +59,7 @@ test('an import finishing after unmount cannot mutate the controller', async () 
   const pending = deferred();
   importExcel.mockReturnValueOnce(pending.promise);
   const view = render(
-    <StateContext.Provider value={{ controller }}>
+    <StateContext.Provider value={createTestContextStore(controller)}>
       <MenuBar />
     </StateContext.Provider>,
   );

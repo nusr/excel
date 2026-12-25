@@ -1,4 +1,4 @@
-import { ResultType } from './parser';
+import { ResultType, ExternalWorkbookSnapshot } from './parser';
 import { IRange } from './range';
 import type { ModelRoot, ModelJSON } from './yjs';
 import type { YEvent } from 'yjs';
@@ -169,6 +169,47 @@ export type WorkbookProtection = {
   lockWindows?: boolean;
   protectionHash?: string;
 };
+/**
+ * Raw VBA parts captured from an imported macro-enabled package. They are carried verbatim and
+ * never inspected or executed, so a macro-enabled workbook keeps its macros across a round trip.
+ */
+export type VbaProjectParts = {
+  /** `xl/vbaProject.bin` exactly as it was read. */
+  project: Uint8Array;
+  /** `xl/vbaProjectSignature.bin`, when the source package carried a VBA signature. */
+  signature?: Uint8Array;
+};
+/** One part of an imported SmartArt diagram, carried verbatim so export can write it back. */
+export type SmartArtPart = {
+  /** Path of the part inside `xl/diagrams/`, e.g. `data1.xml` or `_rels/data1.xml.rels`. */
+  name: string;
+  /** Diagram role, or `other` for the relationship and pre-rendered drawing parts. */
+  kind: 'data' | 'layout' | 'quickStyle' | 'colors' | 'other';
+  bytes: Uint8Array;
+  /** Content type the source package declared for the part, when it declared one. */
+  contentType?: string;
+};
+
+/** The four `dgm:relIds` roles a SmartArt `graphicFrame` refers to. */
+export type SmartArtRole = 'data' | 'layout' | 'quickStyle' | 'colors';
+
+/**
+ * Raw SmartArt source captured from an imported sheet. Editing a diagram is not supported, so the
+ * placeholder stays a static shape, but the diagram parts, the drawing relationship ids and the
+ * `graphicFrame` are carried along so export can restore the original object.
+ */
+export type SmartArtSource = {
+  /** uuid of the placeholder drawing element the diagram was imported as. */
+  uuid: string;
+  /** `<xdr:graphicFrame>` markup (namespace declarations included); export recomputes its xfrm. */
+  frame: string;
+  /** `dgm:relIds` ids the source `graphicFrame` used, per diagram role. */
+  relationshipIds: Partial<Record<SmartArtRole, string>>;
+  parts: SmartArtPart[];
+};
+
+/** Captured SmartArt sources, keyed by the sheet id their placeholders live on. */
+export type SmartArtState = Record<string, SmartArtSource[]>;
 export type IterationSettings = {
   /** When true, circular references are resolved by repeated Gauss-Seidel relaxation instead of #REF!. */
   enabled: boolean;
@@ -450,6 +491,9 @@ export type DrawingElement = {
   shapeFontSize?: number; // points
   shapeFontBold?: boolean;
   shapeFontItalic?: boolean;
+  shapeTextSpacing?: number; // points between characters (`a:rPr@spc` / 100)
+  /** Rich-text runs of the shape text; a missing color inherits `shapeTextColor`. */
+  shapeTextRuns?: Array<{ text: string; color?: string }>;
 };
 export type WorksheetData = ModelCellValue[];
 
@@ -538,10 +582,40 @@ export type TableTotalFunction = 'sum' | 'count' | 'average' | 'max' | 'min';
 /** Aggregate function used by a pivot value field. */
 export type PivotAggregate = 'sum' | 'count' | 'counta' | 'average' | 'max' | 'min';
 
+/**
+ * How the row labels are laid out:
+ * - `tabular`: one column per row field, every row repeats all labels (the default).
+ * - `outline`: one column per row field, a label only on the first row of its group.
+ * - `compact`: one label column, the deepest label indented by two spaces per level.
+ */
+export type PivotLayout = 'tabular' | 'outline' | 'compact';
+
+/**
+ * A pivot calculated field: an item formula over the source column names (`Sales*Qty`). It adds a
+ * virtual source column right after the real ones, so its index is `source.colCount + position`.
+ */
+export type PivotCalculatedField = {
+  name: string;
+  formula: string;
+};
+
+/** Bucket widths available for a date field (`groupBy` in OOXML uses the plurals). */
+export type PivotDateUnit = 'year' | 'quarter' | 'month' | 'day';
+
+/**
+ * How a pivot field buckets its cells before grouping: dates by year / quarter / month / day,
+ * numbers into fixed-width intervals (`0-99`, `100-199`, …).
+ */
+export type PivotFieldGrouping =
+  | { type: 'date'; unit: PivotDateUnit }
+  | { type: 'number'; size: number; start?: number };
+
 /** A single grouping field (row / column / filter). */
 export type PivotGroupField = {
   /** 0-based column index in the source range. */
   col: number;
+  /** Buckets the cells before grouping; ungrouped when omitted. */
+  grouping?: PivotFieldGrouping;
 };
 
 /** A value field to aggregate; `agg` selects the aggregation. */
@@ -571,6 +645,16 @@ export type PivotTableItem = {
   valueFields: PivotValueField[];
   filterFields?: PivotFilter[];
   showGrandTotals?: boolean;
+  /**
+   * Sorts the row groups. With `by: 'value'` (the default) `field` indexes `valueFields` and the
+   * sort key is that value field's total across every column group; with `by: 'label'` `field`
+   * indexes `rowFields` and the groups are ordered by that level's label.
+   */
+  sortBy?: { field: number; order: 'asc' | 'desc'; by?: 'value' | 'label' };
+  /** Row label layout; `tabular` when omitted. */
+  layout?: PivotLayout;
+  /** Computed source columns, selectable as value fields after the real columns. */
+  calculatedFields?: PivotCalculatedField[];
   /** When true, auto-refreshes after formula recalculation. Default true. */
   refreshOnCalc?: boolean;
 };
@@ -1400,6 +1484,40 @@ export interface IModel
   deleteConditionalFormat(id: string): void;
 
   computeFormulas(): Promise<boolean>;
+
+  /**
+   * Registers (or, with `undefined`, removes) the read-only value snapshot of an externally
+   * linked workbook. Snapshots are runtime-only: they are neither persisted nor shared and are
+   * only used to resolve `[Book.xlsx]Sheet1!A1` style references.
+   *
+   * @param name - The workbook name as registered, e.g. `Book2.xlsx`.
+   * @param snapshot - Sheet → cell (`"row:col"`, 0-based) → value.
+   */
+  setExternalWorkbook(name: string, snapshot: ExternalWorkbookSnapshot | undefined): void;
+
+  /** Registered external workbook snapshots, keyed by normalised (lower-cased file) name. */
+  getExternalWorkbooks(): Record<string, ExternalWorkbookSnapshot>;
+
+  /** Names of the registered external workbooks, in registration order. */
+  getExternalWorkbookNames(): string[];
+
+  /**
+   * Stores (or, with `undefined`, clears) the VBA parts of a macro-enabled source package.
+   * They are runtime-only: never persisted, never shared, and never executed.
+   */
+  setVbaProject(parts: VbaProjectParts | undefined): void;
+
+  /** VBA parts to write back on export; `undefined` for a macro-free workbook. */
+  getVbaProject(): VbaProjectParts | undefined;
+
+  /**
+   * Stores (or, with `undefined`, clears) the SmartArt sources of the imported sheets. Like the
+   * VBA parts they are runtime-only: never persisted, never shared.
+   */
+  setSmartArt(sources: SmartArtState | undefined): void;
+
+  /** SmartArt sources to restore on export, keyed by sheet id. */
+  getSmartArt(): SmartArtState | undefined;
 
   /**
    * Gets the root of the model.

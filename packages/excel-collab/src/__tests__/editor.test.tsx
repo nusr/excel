@@ -21,6 +21,7 @@ vi.mock('../worker?worker&inline', () => ({
 }));
 vi.mock('../containers', async () => {
   const { createContext, useEffect } = await import('react');
+  const { createStore } = await import('zustand/vanilla');
   return {
     ExcelEditor: () => {
       useEffect(() => {
@@ -29,6 +30,7 @@ vi.mock('../containers', async () => {
       return null;
     },
     StateContext: createContext(undefined),
+    createContextStore: (initial: unknown) => createStore(() => initial),
   };
 });
 

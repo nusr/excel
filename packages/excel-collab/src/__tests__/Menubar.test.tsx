@@ -1,4 +1,4 @@
-import { ExcelEditor, StateContext } from '../containers';
+import { ExcelEditor, StateContext, createTestContextStore } from '../containers';
 import { screen, render, fireEvent, act, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import './global.mock';
@@ -79,13 +79,9 @@ test('change i18n', async () => {
   controller.addFirstSheet();
   act(() => {
     render(
-      <StateContext
-        value={{
-          controller,
-        }}
-      >
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <ExcelEditor />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   });
   act(() => controller.setCellValue('kept', controller.getActiveRange().range));

@@ -1,4 +1,6 @@
 yarn build
+yarn coverage
+yarn test:perf
 yarn type-check
 yarn check:dependencies
 yarn check:bundle

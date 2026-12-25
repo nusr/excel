@@ -52,6 +52,124 @@ describe('FloatElement.test.ts', () => {
         i18n.t('text-box'),
       );
     });
+    test('a shape keeps its character spacing on screen', async () => {
+      const sheetId = controller.getCurrentSheetId();
+      controller.addDrawing({
+        uuid: 'spaced-shape',
+        title: 'Spaced',
+        type: 'shape',
+        shapeType: 'rect',
+        shapeText: 'Wide',
+        shapeTextSpacing: 1.5,
+        sheetId,
+        fromRow: 0,
+        fromCol: 0,
+        marginX: 0,
+        marginY: 0,
+        width: 120,
+        height: 60,
+        originWidth: 120,
+        originHeight: 60,
+      });
+
+      // Points become CSS pixels the same way the font size does, so 1.5pt renders as 2px.
+      expect(await screen.findByTestId('float-element-shape-text')).toHaveStyle({
+        letterSpacing: '2px',
+      });
+    });
+    test('a shape paints each rich-text run with its own color', async () => {
+      const sheetId = controller.getCurrentSheetId();
+      controller.addDrawing({
+        uuid: 'rich-shape',
+        title: 'Rich',
+        type: 'shape',
+        shapeType: 'rect',
+        shapeText: 'Red Green',
+        shapeTextColor: '#FF0000',
+        shapeTextRuns: [
+          { text: 'Red ', color: '#FF0000' },
+          { text: 'Green', color: '#00FF00' },
+        ],
+        sheetId,
+        fromRow: 0,
+        fromCol: 0,
+        marginX: 0,
+        marginY: 0,
+        width: 120,
+        height: 60,
+        originWidth: 120,
+        originHeight: 60,
+      });
+
+      const text = await screen.findByTestId('float-element-shape-text');
+      expect(text).toHaveTextContent('Red Green');
+      const runs = text.querySelectorAll('span');
+      expect(runs).toHaveLength(2);
+      expect(runs[0]).toHaveStyle({ color: '#FF0000' });
+      expect(runs[1]).toHaveStyle({ color: '#00FF00' });
+    });
+    test('shape settings split the text into coloured runs', async () => {
+      type('1');
+      fireEvent.click(screen.getByTestId('toolbar-text-box'));
+      fireEvent.contextMenu(await screen.findByTestId('float-element'), {
+        clientY: 20,
+        clientX: 20,
+      });
+      fireEvent.click(screen.getByTestId('float-element-context-menu-shape-settings'));
+      fireEvent.change(screen.getByTestId('dialog-shape-text').querySelector('input')!, {
+        target: { value: 'Hi' },
+      });
+      fireEvent.click(screen.getByTestId('dialog-shape-add-run'));
+      fireEvent.change(screen.getByTestId('dialog-shape-run-text-1').querySelector('input')!, {
+        target: { value: 'World' },
+      });
+      fireEvent.click(screen.getByTestId('dialog-confirm-button'));
+
+      const text = await screen.findByTestId('float-element-shape-text');
+      expect(text).toHaveTextContent('HiWorld');
+      expect(text.querySelectorAll('span')).toHaveLength(2);
+    });
+    test('shape settings edit the runs of an imported rich-text shape', async () => {
+      const sheetId = controller.getCurrentSheetId();
+      controller.addDrawing({
+        uuid: 'rich-edit',
+        title: 'Rich',
+        type: 'shape',
+        shapeType: 'rect',
+        shapeText: 'Red Green',
+        shapeTextColor: '#FF0000',
+        shapeTextRuns: [
+          { text: 'Red ', color: '#FF0000' },
+          { text: 'Green', color: '#00FF00' },
+        ],
+        sheetId,
+        fromRow: 0,
+        fromCol: 0,
+        marginX: 0,
+        marginY: 0,
+        width: 120,
+        height: 60,
+        originWidth: 120,
+        originHeight: 60,
+      });
+      fireEvent.contextMenu(await screen.findByTestId('float-element'), {
+        clientY: 20,
+        clientX: 20,
+      });
+      fireEvent.click(screen.getByTestId('float-element-context-menu-shape-settings'));
+      expect(screen.getByTestId('dialog-shape-run-text-0').querySelector('input')!.value).toBe(
+        'Red ',
+      );
+      expect(screen.getByTestId('dialog-shape-run-text-1').querySelector('input')!.value).toBe(
+        'Green',
+      );
+      fireEvent.change(screen.getByTestId('dialog-shape-run-text-1').querySelector('input')!, {
+        target: { value: 'Blue' },
+      });
+      fireEvent.click(screen.getByTestId('dialog-confirm-button'));
+
+      expect(await screen.findByTestId('float-element-shape-text')).toHaveTextContent('Red Blue');
+    });
     test('shape settings update the text', async () => {
       type('1');
       fireEvent.click(screen.getByTestId('toolbar-text-box'));

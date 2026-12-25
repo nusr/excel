@@ -203,6 +203,41 @@ export enum TokenType {
   EOF,
 }
 
+/** A 0-based rectangle inside an external workbook, tagged with the sheet name it lives on. */
+export type ExternalArea = {
+  sheet: string;
+  row: number;
+  col: number;
+  rowCount: number;
+  colCount: number;
+};
+
+/** A defined name read from an external workbook: the area it points at. */
+export type ExternalNameSnapshot = ExternalArea;
+
+/**
+ * A table read from an external workbook. Column names come from the header row, and `rowCount`
+ * covers the whole table so `[#All]` / `[#Headers]` resolve the way they do for local tables.
+ */
+export type ExternalTableSnapshot = ExternalArea & {
+  columns: string[];
+  headerRow: boolean;
+  totalRow: boolean;
+};
+
+/**
+ * Read-only value snapshot of an externally linked workbook, used to resolve references like
+ * `[Book.xlsx]Sheet1!A1`, `[Book.xlsx]TaxRate` and `[Book.xlsx]Table1[Amount]`. Sheets are keyed
+ * by name and cells by their 0-based `"row:col"` coordinate; values are the ones the workbook
+ * carried when it was imported (formulas inside the snapshot are not recalculated). Defined names
+ * and tables are keyed by their lower-cased name.
+ */
+export type ExternalWorkbookSnapshot = {
+  sheets: Record<string, Record<string, ResultType>>;
+  definedNames?: Record<string, ExternalNameSnapshot>;
+  tables?: Record<string, ExternalTableSnapshot>;
+};
+
 /**
  * Interface representing a map of cell data operations.
  */
@@ -283,6 +318,12 @@ export interface CellDataMap {
     sheetName: string,
     cellRef: string,
   ) => ResultType | ResultType[][] | IRange | undefined;
+
+  /**
+   * Optional accessor for the whole snapshot of an external workbook, used to resolve its defined
+   * names and structured references. Return undefined for an unknown workbook.
+   */
+  getExternalWorkbook?: (workbook: string) => ExternalWorkbookSnapshot | undefined;
 }
 
 /**

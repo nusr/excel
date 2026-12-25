@@ -1,5 +1,10 @@
 import { MAIN_CANVAS, test, expect, decodeImageData } from './util';
 
+test.skip(
+  ({ browserName, isMobile }) => browserName !== 'chromium' || isMobile,
+  'Pixel-based formula reference outlines are checked on desktop Chromium',
+);
+
 test('formula reference outlines follow the active argument and disappear on cancel', async ({
   page,
 }) => {

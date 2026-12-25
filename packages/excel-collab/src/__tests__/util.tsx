@@ -1,6 +1,6 @@
 import { screen, fireEvent, render, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ExcelEditor, StateContext } from '../containers';
+import { ExcelEditor, StateContext, createTestContextStore } from '../containers';
 import { initHeadlessController } from '../controller/headless';
 import { getEditorStores, type RibbonTab } from '../containers/store';
 import type { IController } from '../types';
@@ -50,13 +50,9 @@ export async function renderComponent() {
   controller.addFirstSheet();
   act(() => {
     render(
-      <StateContext
-        value={{
-          controller,
-        }}
-      >
+      <StateContext.Provider value={createTestContextStore(controller)}>
         <ExcelEditor />
-      </StateContext>,
+      </StateContext.Provider>,
     );
   });
   controller.setCanvasSize({ top: 144, left: 0, width: 1300, height: 500 });

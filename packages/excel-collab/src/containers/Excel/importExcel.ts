@@ -5,6 +5,7 @@ import type {
   DataValidationItem,
   OutlineGroup,
   PageSetup,
+  PivotGroupField,
   TableItem,
   ValidationOperator,
 } from '../../types';
@@ -27,6 +28,7 @@ import {
   parseConditionalFormats,
   parseProtectionPassword,
 } from './sheetXml';
+import { readPivotTables, type ParsedPivotTable, type PivotFieldGroupingSpec } from './pivotXml';
 import { v4 } from 'uuid';
 import Papa from 'papaparse';
 
@@ -107,6 +109,7 @@ function readCell(
   sheet: string,
   axis: string,
   mergedFollower: boolean,
+  styleNames: Record<number, string>,
 ): ModelCellType | undefined {
   const raw = mergedFollower
     ? ''
@@ -140,6 +143,9 @@ function readCell(
     value,
     ...hyperlink,
     ...(styleId ? fromExcelizeStyle(checkExcelize(file.GetStyle(styleId)).style) : {}),
+    // The resolved formatting above stays as Excelize read it; `styleName` only re-attaches the
+    // named style the cell was written with.
+    ...(styleNames[styleId] ? { styleName: styleNames[styleId] } : {}),
     ...(formula
       ? {
           formula: formula.startsWith(FORMULA_PREFIX) ? formula : FORMULA_PREFIX + formula,
@@ -241,6 +247,15 @@ export function convertWorkbookToModel(
   const result = emptyModel();
   const workbookProtection = extras?.workbookProtection();
   if (workbookProtection) result.workbookProtection = workbookProtection;
+  const workbookTheme = extras?.workbookTheme();
+  if (workbookTheme) result.workbookTheme = workbookTheme;
+  const namedStyles = extras?.namedStyles();
+  if (namedStyles?.namedStyles.length) {
+    result.namedStyles = Object.fromEntries(
+      namedStyles.namedStyles.map((style) => [style.name.toLowerCase(), style]),
+    );
+  }
+  const styleNames = namedStyles?.styleNames ?? {};
   const names = file.GetSheetList().list;
   const nameToId = Object.fromEntries(names.map((name, index) => [name, String(index + 1)]));
   names.forEach((name, index) => {
@@ -357,7 +372,14 @@ export function convertWorkbookToModel(
             col <= range.endCol &&
             (row !== range.row || col !== range.col),
         );
-        const cell = readCell(file, api, name, `${intToColumnName(col)}${row + 1}`, mergedFollower);
+        const cell = readCell(
+          file,
+          api,
+          name,
+          `${intToColumnName(col)}${row + 1}`,
+          mergedFollower,
+          styleNames,
+        );
         if (cell) result.worksheets[getWorksheetKey(sheetId, row, col)] = cell;
       }
     }
@@ -483,9 +505,25 @@ export function convertWorkbookToModel(
       const uuid = v4();
       result.drawings[uuid] = { ...drawing, uuid };
     }
-    for (const drawing of extras?.shapes(name, sheetId) ?? []) {
+    const shapes = extras?.shapes(name, sheetId) ?? [];
+    const shapeIds: string[] = [];
+    for (const drawing of shapes) {
       const uuid = v4();
+      shapeIds.push(uuid);
       result.drawings[uuid] = { ...drawing, uuid };
+    }
+    // SmartArt parts stay runtime-only: they ride along with the model JSON so export can write
+    // the original diagram back, but `toJSON` never returns them.
+    for (const capture of extras?.smartArt(name, sheetId) ?? []) {
+      const uuid = shapeIds[capture.placeholderIndex];
+      if (!uuid) continue;
+      result.smartArt ??= {};
+      (result.smartArt[sheetId] ??= []).push({
+        uuid,
+        frame: capture.frame,
+        relationshipIds: capture.relationshipIds,
+        parts: capture.parts,
+      });
     }
     result.tables ??= {};
     for (const table of checkExcelize(file.GetTables(name)).tables) {
@@ -621,6 +659,50 @@ export function convertWorkbookToModel(
   return result;
 }
 
+function quoteSheetName(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Turns the pivot parts of the package into `PivotTableItem`s so the model registers them on
+ * `fromJSON`. Tables that reference a missing sheet or have no value field are dropped.
+ */
+function restorePivotTables(model: ModelJSON, parsed: ParsedPivotTable[]): void {
+  const sheetIds = new Map(
+    Object.values(model.workbook).map((sheet) => [sheet.name, sheet.sheetId] as const),
+  );
+  const resolve = (name: string) => sheetIds.get(name) ?? '';
+  for (const table of parsed) {
+    const sourceSheetId = resolve(table.sourceSheetName);
+    const targetSheetId = resolve(table.sheetName);
+    if (!sourceSheetId || !targetSheetId || table.valueFields.length === 0) continue;
+    const source = parseReference(
+      `${quoteSheetName(table.sourceSheetName)}!${table.sourceRef}`,
+      resolve,
+    );
+    const target = parseReference(`${quoteSheetName(table.sheetName)}!${table.targetRef}`, resolve);
+    if (!source || !target || source.rowCount < 1 || source.colCount < 1) continue;
+    const id = v4();
+    model.pivotTables ??= {};
+    model.pivotTables[id] = {
+      id,
+      name: table.name,
+      source: source.toIRange(),
+      target: target.toIRange(),
+      headerRow: table.headerRow,
+      rowFields: table.rowFields.map((col) => axisField(col, table.groupings ?? [])),
+      colFields: table.colFields.map((col) => axisField(col, table.groupings ?? [])),
+      valueFields: table.valueFields,
+      ...(table.filterFields?.length ? { filterFields: table.filterFields } : {}),
+      showGrandTotals: table.showGrandTotals,
+      ...(table.sortBy ? { sortBy: table.sortBy } : {}),
+      ...(table.layout ? { layout: table.layout } : {}),
+      ...(table.calculatedFields?.length ? { calculatedFields: table.calculatedFields } : {}),
+      refreshOnCalc: true,
+    };
+  }
+}
+
 function parseLegacyCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -732,6 +814,12 @@ export function importCsv(text: string): ModelJSON {
   return result;
 }
 
+/** A pivot axis field, carrying the grouping the cache recorded for that column. */
+function axisField(col: number, groupings: PivotFieldGroupingSpec[]): PivotGroupField {
+  const grouping = groupings.find((item) => item.col === col)?.grouping;
+  return grouping ? { col, grouping } : { col };
+}
+
 export async function importExcel(file: ExcelInput): Promise<ModelJSON> {
   if (typeof File !== 'undefined' && file instanceof File) {
     if (/\.csv$/i.test(file.name) || file.type === 'text/csv') {
@@ -750,5 +838,11 @@ export async function importExcel(file: ExcelInput): Promise<ModelJSON> {
     // Criteria and conditional formats are optional; a damaged package still imports.
     extras = undefined;
   }
-  return convertWorkbookToModel(checkExcelize(api.OpenReader(bytes)), api, extras);
+  const model = convertWorkbookToModel(checkExcelize(api.OpenReader(bytes)), api, extras);
+  restorePivotTables(model, readPivotTables(bytes));
+  // Macros stay runtime-only state on the model: the raw parts ride along with the model JSON so
+  // export can write them back, but `toJSON` never returns them and nothing here executes them.
+  const vbaProject = extras?.vbaProject();
+  if (vbaProject) model.vbaProject = vbaProject;
+  return model;
 }

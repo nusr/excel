@@ -1,4 +1,4 @@
-import type { ResultType } from './parser';
+import type { ResultType, ExternalWorkbookSnapshot } from './parser';
 import type { IRange } from './range';
 import type {
   WorksheetType,
@@ -32,6 +32,11 @@ export type RequestFormulas = {
   tables?: TableItem[];
   /** When provided, circular references are relaxed via Gauss-Seidel iteration. */
   iteration?: IterationSettings;
+  /**
+   * Read-only snapshots of externally linked workbooks, keyed by normalised workbook name
+   * (lower-cased file name without the path). Used to resolve `[Book.xlsx]Sheet1!A1`.
+   */
+  externalWorkbooks?: Record<string, ExternalWorkbookSnapshot>;
 };
 
 export type ResponseFormulas = {
@@ -135,6 +140,12 @@ export type WorkerMethod = {
     formula: string,
     coordinate: Pick<IRange, 'sheetId' | 'row' | 'col'>,
   ): Promise<ResultType>;
+
+  /**
+   * Verifies a protection hash. Runs in the worker so a large `spinCount` does not block the UI.
+   * @returns Whether `password` matches `stored`.
+   */
+  verifyProtectionPassword(stored: string, password: string): Promise<boolean>;
 };
 
 export type WorkerType = Pick<WorkerMethod, 'computeFormulas' | 'evaluateFormula'>;

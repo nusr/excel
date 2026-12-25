@@ -12,11 +12,21 @@ export interface ConfirmDialogProps {
   onOpenChange?: (isOpen: boolean) => void;
   onCancel?: () => void;
   isDismissable?: boolean;
+  isOkDisabled?: boolean;
 }
 
 /** A modal dialog with a title and Cancel / Confirm buttons. */
 export const ConfirmDialog: FunctionComponent<ConfirmDialogProps> = memo((props) => {
-  const { children, title, onOk, onCancel, isDismissable = true, isOpen, onOpenChange } = props;
+  const {
+    children,
+    title,
+    onOk,
+    onCancel,
+    isDismissable = true,
+    isOkDisabled,
+    isOpen,
+    onOpenChange,
+  } = props;
   return (
     <Modal isDismissable={isDismissable} isOpen={isOpen} onOpenChange={onOpenChange}>
       <AriaDialog>
@@ -41,6 +51,7 @@ export const ConfirmDialog: FunctionComponent<ConfirmDialogProps> = memo((props)
             {i18n.t('cancel')}
           </Button>
           <Button
+            isDisabled={isOkDisabled}
             onPress={() => {
               if (onOk && !onOk()) {
                 return;

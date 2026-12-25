@@ -8,6 +8,7 @@ import type {
   ResponseFormulas,
 } from '../types';
 import { computeFormulas, evaluateFormula } from '../formula';
+import { verifyProtectionPassword } from '../util/password';
 import OffScreenWorker from './offScreenWorker';
 import { setDpr } from '../util';
 
@@ -33,6 +34,9 @@ const workerMethod: WorkerMethod = {
   },
   async evaluateFormula(data, formula, coordinate) {
     return evaluateFormula(data, formula, coordinate);
+  },
+  async verifyProtectionPassword(stored, password) {
+    return verifyProtectionPassword(stored, password);
   },
 };
 

@@ -1,10 +1,14 @@
-import type { ResultType } from '../types';
+import type { PivotCalculatedField, PivotLayout, ResultType } from '../types';
+import { bucketOf, type PivotGrouping } from './pivotGrouping';
+import { evaluatePivotFormula } from './pivotFormula';
 
 export type PivotAggregate = 'sum' | 'count' | 'average' | 'max' | 'min' | 'counta';
 
 export type PivotField = {
   /** 0-based column index in the source data range. */
   col: number;
+  /** Buckets the cells before grouping (dates by unit, numbers by interval). */
+  grouping?: PivotGrouping;
 };
 
 export type PivotValueField = PivotField & {
@@ -29,6 +33,14 @@ export type PivotInput = {
   valueFields: PivotValueField[];
   filterFields?: PivotFilter[];
   showGrandTotals?: boolean;
+  /** Sort row groups by a value field's total, or by a row field's label. */
+  sortBy?: { field: number; order: 'asc' | 'desc'; by?: 'value' | 'label' };
+  /** Row label layout; `tabular` when omitted. */
+  layout?: PivotLayout;
+  /** Computed source columns appended after the real ones and addressed by their index. */
+  calculatedFields?: PivotCalculatedField[];
+  /** Compact layout: show a subtotal row per ancestor group (default true when compact). */
+  subtotals?: boolean;
 };
 
 export type PivotOutput = {
@@ -38,6 +50,8 @@ export type PivotOutput = {
   headerRowCount: number;
   /** Number of row-label columns on the left. */
   headerColCount: number;
+  /** Compact layout: indent level per label cell (matrix coordinates), `0` for the outer level. */
+  indents?: Array<{ row: number; col: number; indent: number }>;
 };
 
 type GroupKey = string; // joined-by-\u0001 encoding of a tuple of cell values.
@@ -69,10 +83,6 @@ function numOf(value: ResultType): number | null {
     if (!Number.isNaN(n)) return n;
   }
   return null;
-}
-
-function keyOf(row: ResultType[], cols: number[]): GroupKey {
-  return cols.map((c) => String(row[c] ?? '')).join('\u0001');
 }
 
 function matchFilter(row: ResultType[], filters: PivotFilter[] | undefined): boolean {
@@ -127,14 +137,41 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
     valueFields,
     filterFields,
     showGrandTotals = false,
+    sortBy,
+    layout = 'tabular',
+    calculatedFields = [],
+    subtotals,
   } = input;
 
   if (sourceRows.length === 0) {
     return { matrix: [], headerRowCount: 1, headerColCount: rowFields.length };
   }
   const dataRows = headerRow ? sourceRows.slice(1) : sourceRows;
+  // Calculated fields extend every row: their index is the column position after the real ones.
+  const calcNames = calculatedFields.map((field) => field.name);
+  const allHeaders = [...headers, ...calcNames];
+  const columnOf = (name: string): number | undefined => {
+    const lower = name.toLowerCase();
+    const index = allHeaders.findIndex((header) => header.toLowerCase() === lower);
+    return index < 0 ? undefined : index;
+  };
+  const extended =
+    calculatedFields.length === 0
+      ? dataRows
+      : dataRows.map((row) => {
+          const values: ResultType[] = [...row];
+          // Fields are appended in order, so a formula may use the ones declared before it.
+          for (const field of calculatedFields) {
+            const result = evaluatePivotFormula(field.formula, (name) => {
+              const col = columnOf(name);
+              return col === undefined ? undefined : values[col];
+            });
+            values.push(result.ok ? result.value : '');
+          }
+          return values;
+        });
   // Filter out blank rows (all cells undefined/'').
-  const cleaned = dataRows.filter((r) => r.some((c) => c !== undefined && c !== null && c !== ''));
+  const cleaned = extended.filter((r) => r.some((c) => c !== undefined && c !== null && c !== ''));
 
   // ---- Collect unique row keys and column keys (preserve appearance order). ----
   const rowKeyOrder: GroupKey[] = [];
@@ -153,13 +190,28 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
   // Grand grand totals.
   const grandTotals: number[][] = valueFields.map(() => []);
 
-  const rowColIdx = rowFields.map((f) => f.col);
-  const colColIdx = colFields.map((f) => f.col);
+  // Grouped fields also record an ordering weight, so their buckets can be laid out in
+  // chronological / numeric order instead of first-seen order.
+  const rowKeyWeights = new Map<GroupKey, number[]>();
+  const colKeyWeights = new Map<GroupKey, number[]>();
+  const fieldsKey = (row: ResultType[], fields: PivotField[], weights: Map<GroupKey, number[]>) => {
+    if (fields.length === 0) return '\u0001';
+    const labels: string[] = [];
+    const levels: number[] = [];
+    for (const field of fields) {
+      const bucket = field.grouping ? bucketOf(row[field.col], field.grouping) : undefined;
+      labels.push(bucket ? bucket.label : String(row[field.col] ?? ''));
+      levels.push(bucket ? bucket.order : Number.POSITIVE_INFINITY);
+    }
+    const key = labels.join('\u0001');
+    if (!weights.has(key)) weights.set(key, levels);
+    return key;
+  };
 
   for (const row of cleaned) {
     if (!matchFilter(row, filterFields)) continue;
-    const rKey = rowColIdx.length > 0 ? keyOf(row, rowColIdx) : '\u0001';
-    const cKey = colColIdx.length > 0 ? keyOf(row, colColIdx) : '\u0001';
+    const rKey = fieldsKey(row, rowFields, rowKeyWeights);
+    const cKey = fieldsKey(row, colFields, colKeyWeights);
 
     if (!rowKeySet.has(rKey)) {
       rowKeySet.add(rKey);
@@ -211,7 +263,9 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
   const valueHeaderRowCount = valueFields.length > 1 ? 1 : 0;
   const headerRowCount = valueHeaderRowCount + (colFields.length > 0 ? 1 : 0) || 1;
 
-  const headerCols = rowFields.length;
+  // `compact` squeezes every row level into a single indented label column.
+  const compact = layout === 'compact' && rowFields.length > 0;
+  const headerCols = compact ? 1 : rowFields.length;
   const dataCols = colKeyOrder.length * Math.max(1, valueFields.length);
   const totalCols = headerCols + dataCols;
 
@@ -234,34 +288,207 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
         const colLabel =
           colFields.length > 0
             ? (cells[cells.length - 1] ?? '')
-            : (valueFields[vi].name ?? headers[valueFields[vi].col] ?? '');
+            : (valueFields[vi].name ?? allHeaders[valueFields[vi].col] ?? '');
         matrix[colHeaderRow][mainCol] = colLabel;
       } else {
         // Additional value fields share the same column group label; put value-field name here.
         matrix[colHeaderRow][mainCol + vi] =
-          valueFields[vi].name ?? headers[valueFields[vi].col] ?? '';
+          valueFields[vi].name ?? allHeaders[valueFields[vi].col] ?? '';
       }
       // If multiple value fields, also fill the dedicated value-field header row above.
       if (valueFields.length > 1) {
         const valueRow = colHeaderRow - 1;
         if (valueRow >= 0) {
           matrix[valueRow][mainCol + vi] =
-            valueFields[vi].name ?? headers[valueFields[vi].col] ?? '';
+            valueFields[vi].name ?? allHeaders[valueFields[vi].col] ?? '';
         }
       }
     }
   }
 
   // Row-label header cells (first column(s) of the last header row) = field names from headers.
-  for (let i = 0; i < rowFields.length; i++) {
-    matrix[colHeaderRow][i] = headers[rowFields[i].col] ?? '';
+  if (compact) {
+    matrix[colHeaderRow][0] = allHeaders[rowFields[0].col] ?? '';
+  } else {
+    for (let i = 0; i < rowFields.length; i++) {
+      matrix[colHeaderRow][i] = allHeaders[rowFields[i].col] ?? '';
+    }
+  }
+
+  // ---- Row order: appearance order, one value field's row total, or a label. ----
+  const orderedRowKeys = [...rowKeyOrder];
+  /** Sorts keys by the weight of every grouped level, keeping other levels in appearance order. */
+  const sortByGrouping = (
+    keys: GroupKey[],
+    fields: PivotField[],
+    weights: Map<GroupKey, number[]>,
+  ) => {
+    const levels = fields.flatMap((field, index) => (field.grouping ? [index] : []));
+    if (levels.length === 0) return;
+    keys.sort((a, b) => {
+      const left = weights.get(a) ?? [];
+      const right = weights.get(b) ?? [];
+      for (const level of levels) {
+        const x = left[level] ?? Number.POSITIVE_INFINITY;
+        const y = right[level] ?? Number.POSITIVE_INFINITY;
+        if (x !== y) return x < y ? -1 : 1;
+      }
+      return 0;
+    });
+  };
+  sortByGrouping(orderedRowKeys, rowFields, rowKeyWeights);
+  sortByGrouping(colKeyOrder, colFields, colKeyWeights);
+  const labelSort = sortBy?.by === 'label' ? sortBy : undefined;
+  const sortField = sortBy && !labelSort ? valueFields[sortBy.field] : undefined;
+  if (labelSort) {
+    const level = labelSort.field;
+    const direction = labelSort.order === 'desc' ? -1 : 1;
+    const labelsOf = (key: GroupKey) => key.split('\u0001');
+    // Rows are sorted within their parent group only, so outer levels keep the appearance order
+    // and the rows inside the sorted group keep theirs (the sort is stable).
+    const parentOf = (key: GroupKey) =>
+      level > 0 ? labelsOf(key).slice(0, level).join('\u0001') : '';
+    orderedRowKeys.sort((a, b) => {
+      if (parentOf(a) !== parentOf(b)) return 0;
+      const left = labelsOf(a)[level] ?? '';
+      const right = labelsOf(b)[level] ?? '';
+      if (left === right) return 0;
+      // Blank labels sort last in both directions, matching the value sort.
+      if (left === '') return 1;
+      if (right === '') return -1;
+      return (left < right ? -1 : 1) * direction;
+    });
+  }
+  if (sortBy && sortField) {
+    // Excel sorts the outermost row field by that item's subtotal, keeping the inner rows in
+    // their original order, so we rank prefixes and only reorder whole groups.
+    const groupOf = (key: GroupKey) =>
+      rowFields.length > 1 ? key.split('\u0001').slice(0, -1).join('\u0001') : key;
+    const valuesOfGroup = new Map<GroupKey, number[]>();
+    const groups: GroupKey[] = [];
+    for (const key of orderedRowKeys) {
+      const group = groupOf(key);
+      if (!valuesOfGroup.has(group)) {
+        valuesOfGroup.set(group, []);
+        groups.push(group);
+      }
+      valuesOfGroup.get(group)!.push(...(rowTotals[sortBy.field].get(key) ?? []));
+    }
+    const totalOf = (group: GroupKey) => {
+      const values = valuesOfGroup.get(group);
+      return values && values.length > 0 ? aggregate(values, sortField.agg) : undefined;
+    };
+    const direction = sortBy.order === 'desc' ? -1 : 1;
+    const ranked = groups.map((group) => ({ group, total: totalOf(group) }));
+    ranked.sort((a, b) => {
+      // Blank groups stay at the end in both directions, like Excel.
+      if (a.total === undefined && b.total === undefined) return 0;
+      if (a.total === undefined) return 1;
+      if (b.total === undefined) return -1;
+      return (a.total - b.total) * direction;
+    });
+    const rank = new Map(ranked.map((entry, index) => [entry.group, index]));
+    // Stable by group rank, so the rows inside a group keep their appearance order.
+    orderedRowKeys.sort((a, b) => rank.get(groupOf(a))! - rank.get(groupOf(b))!);
   }
 
   // ---- Body rows ----
-  for (const rKey of rowKeyOrder) {
-    const rowLabels = rKey.split('\u0001');
+  // Compact layout can interleave a subtotal row at the bottom of every ancestor group (the
+  // deepest row field has no subtotal of its own), matching Excel's default subtotal placement.
+  type BodyEntry =
+    | { kind: 'data'; key: GroupKey }
+    | { kind: 'subtotal'; prefix: GroupKey; level: number; label: string };
+  const showSubtotals = compact && rowFields.length > 1 && (subtotals ?? true);
+  if (showSubtotals) {
+    // Subtotals group by ancestor prefix, which needs the rows of one group to be contiguous.
+    // Excel defaults row fields to ascending order, so we stabilise the label order here; the
+    // sort is stable, so rows with the same path keep their appearance order.
+    orderedRowKeys.sort((a, b) => {
+      const left = a.split('\u0001');
+      const right = b.split('\u0001');
+      for (let i = 0; i < Math.min(left.length, right.length); i++) {
+        if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+      }
+      return left.length - right.length;
+    });
+  }
+  const bodyEntries: BodyEntry[] = [];
+  if (showSubtotals) {
+    const buildLevel = (keys: GroupKey[], level: number): BodyEntry[] => {
+      if (level >= rowFields.length - 1) return keys.map((key) => ({ kind: 'data' as const, key }));
+      const groups: Array<{ label: string; children: GroupKey[] }> = [];
+      for (const key of keys) {
+        const label = key.split('\u0001')[level] ?? '';
+        const last = groups[groups.length - 1];
+        if (last && last.label === label) last.children.push(key);
+        else groups.push({ label, children: [key] });
+      }
+      const result: BodyEntry[] = [];
+      for (const group of groups) {
+        result.push(...buildLevel(group.children, level + 1));
+        result.push({
+          kind: 'subtotal',
+          prefix: group.children[0]
+            .split('\u0001')
+            .slice(0, level + 1)
+            .join('\u0001'),
+          level,
+          label: group.label,
+        });
+      }
+      return result;
+    };
+    bodyEntries.push(...buildLevel(orderedRowKeys, 0));
+  } else {
+    bodyEntries.push(...orderedRowKeys.map((key) => ({ kind: 'data' as const, key })));
+  }
+
+  const indents: Array<{ row: number; col: number; indent: number }> = [];
+  const prefixValues = (prefix: GroupKey, vi: number, cKey: GroupKey): number[] => {
+    const values: number[] = [];
+    for (const rKey of orderedRowKeys) {
+      if (!rKey.startsWith(`${prefix}\u0001`)) continue;
+      const bucket = buckets[vi].get(rKey)?.get(cKey);
+      if (bucket) values.push(...bucket);
+    }
+    return values;
+  };
+  let previousLabels: string[] | undefined;
+  for (const entry of bodyEntries) {
     const row: ResultType[] = Array.from({ length: totalCols }, () => '');
-    for (let i = 0; i < rowFields.length; i++) row[i] = rowLabels[i] ?? '';
+    if (entry.kind === 'subtotal') {
+      // The subtotal label carries the group's own label plus a total suffix.
+      row[0] = `${entry.label} Total`;
+      for (const cKey of colKeyOrder) {
+        const colStart = headerCols + colKeyOrder.indexOf(cKey) * Math.max(1, valueFields.length);
+        for (let vi = 0; vi < valueFields.length; vi++) {
+          const values = prefixValues(entry.prefix, vi, cKey);
+          row[colStart + vi] = values.length > 0 ? aggregate(values, valueFields[vi].agg) : '';
+        }
+      }
+      matrix.push(row);
+      indents.push({ row: matrix.length - 1, col: 0, indent: entry.level });
+      continue;
+    }
+
+    const rKey = entry.key;
+    const rowLabels = rKey.split('\u0001');
+    if (compact) {
+      // Excel indents nested levels with the cell `indent` format, not with spaces.
+      row[0] = rowLabels[rowLabels.length - 1] ?? '';
+    } else if (layout === 'outline') {
+      for (let i = 0; i < rowFields.length; i++) {
+        // A label repeats only when its own group path changes.
+        const changed =
+          !previousLabels ||
+          previousLabels.slice(0, i + 1).join('\u0001') !==
+            rowLabels.slice(0, i + 1).join('\u0001');
+        row[i] = changed ? (rowLabels[i] ?? '') : '';
+      }
+    } else {
+      for (let i = 0; i < rowFields.length; i++) row[i] = rowLabels[i] ?? '';
+    }
+    previousLabels = rowLabels;
 
     for (const cKey of colKeyOrder) {
       const colStart = headerCols + colKeyOrder.indexOf(cKey) * Math.max(1, valueFields.length);
@@ -273,6 +500,7 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
     }
 
     matrix.push(row);
+    if (compact) indents.push({ row: matrix.length - 1, col: 0, indent: rowFields.length - 1 });
   }
 
   // ---- Grand totals row at bottom (if enabled) ----
@@ -289,5 +517,10 @@ export function buildPivotTable(input: PivotInput): PivotOutput {
     matrix.push(row);
   }
 
-  return { matrix, headerRowCount, headerColCount: rowFields.length };
+  return {
+    matrix,
+    headerRowCount,
+    headerColCount: headerCols,
+    ...(indents.length ? { indents } : {}),
+  };
 }

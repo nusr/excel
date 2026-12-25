@@ -1,6 +1,11 @@
 import { vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { ExcelEditor, StateContext, getEditorStores } from '../../containers';
+import {
+  ExcelEditor,
+  StateContext,
+  createTestContextStore,
+  getEditorStores,
+} from '../../containers';
 import { initHeadlessController } from '../../controller/headless';
 import { registerGlobalEvent } from '../event';
 import { EditorStatus, type IController } from '../../types';
@@ -12,9 +17,9 @@ function mount(testId: string) {
   act(() => {
     render(
       <div data-testid={testId}>
-        <StateContext value={{ controller }}>
+        <StateContext.Provider value={createTestContextStore(controller)}>
           <ExcelEditor />
-        </StateContext>
+        </StateContext.Provider>
       </div>,
     );
   });

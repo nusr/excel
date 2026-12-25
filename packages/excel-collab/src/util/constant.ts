@@ -67,6 +67,7 @@ export const ERROR_SET = new Set([
   '#N/A',
   '#NAME?',
   '#SPILL!',
+  '#CALC!',
   TEXT_FLAG,
 ] as const);
 

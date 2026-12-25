@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { applyUpdate, encodeStateAsUpdate } from 'yjs';
 import { Awareness } from 'y-protocols/awareness';
 import { initHeadlessController } from '../controller/headless';
-import { StateContext, useCollaboration } from '../containers';
+import { StateContext, useCollaboration, createTestContextStore } from '../containers';
 import type { IController, ResponseFormulas } from '../types';
 import { getWorksheetKey, modelToChangeSet } from '../util';
 import './global.mock';
@@ -189,7 +189,11 @@ test('joining a collaborative Doc waits for sync and never reapplies an HTTP sna
   }));
   const wrapper = ({ children }: { children: ReactNode }) => (
     <StateContext.Provider
-      value={{ controller: b, collaborative: true, whenSynced, provider: { getDocument } }}
+      value={createTestContextStore(b, {
+        collaborative: true,
+        whenSynced,
+        provider: { getDocument },
+      })}
     >
       {children}
     </StateContext.Provider>
@@ -210,7 +214,9 @@ test('Awareness and range listeners are removed when the collaboration hook unmo
   const awareness = new Awareness(a.getHooks().doc);
   const off = vi.spyOn(awareness, 'off');
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <StateContext.Provider value={{ controller: a, awareness }}>{children}</StateContext.Provider>
+    <StateContext.Provider value={createTestContextStore(a, { awareness })}>
+      {children}
+    </StateContext.Provider>
   );
   const hook = renderHook(() => useCollaboration(), { wrapper });
   await waitFor(() => expect(hook.result.current.isLoading).toBe(false));

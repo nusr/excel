@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { StateContext } from '../containers';
+import { StateContext, createTestContextStore } from '../containers';
 import { RemoveDuplicatesDialog } from '../containers/canvas/dialogs/RemoveDuplicatesDialog';
 import { initHeadlessController } from '../controller/headless';
 import './global.mock';
@@ -19,9 +19,9 @@ test('a single-column selection next to data offers to expand, defaulting to exp
   );
   controller.setActiveRange({ sheetId, row: 0, col: 0, rowCount: 3, colCount: 1 });
   render(
-    <StateContext value={{ controller }}>
+    <StateContext.Provider value={createTestContextStore(controller)}>
       <RemoveDuplicatesDialog onClose={() => {}} />
-    </StateContext>,
+    </StateContext.Provider>,
   );
   expect(screen.getByTestId('remove-duplicates-scope')).toBeInTheDocument();
   expect(screen.getAllByTestId('remove-duplicates-column')).toHaveLength(2);
@@ -52,9 +52,9 @@ test('no expansion choice for a multi-column selection', () => {
   );
   controller.setActiveRange({ sheetId, row: 0, col: 0, rowCount: 2, colCount: 2 });
   render(
-    <StateContext value={{ controller }}>
+    <StateContext.Provider value={createTestContextStore(controller)}>
       <RemoveDuplicatesDialog onClose={() => {}} />
-    </StateContext>,
+    </StateContext.Provider>,
   );
   expect(screen.queryByTestId('remove-duplicates-scope')).toBeNull();
   controller.destroy();

@@ -9,7 +9,7 @@ import {
 import { NUMBER_FORMAT_LIST } from '../../util';
 import { getFormatFromId } from 'numfmt';
 
-const BORDER_TYPES: BorderType[] = [
+export const BORDER_TYPES: BorderType[] = [
   'thin',
   'medium',
   'dashed',
@@ -24,7 +24,7 @@ const BORDER_TYPES: BorderType[] = [
   'mediumDashDotDot',
   'slantDashDot',
 ];
-const HORIZONTAL = [
+export const HORIZONTAL = [
   'left',
   'center',
   'right',
@@ -33,7 +33,7 @@ const HORIZONTAL = [
   'fill',
   'centerContinuous',
 ];
-const VERTICAL = ['top', 'center', 'bottom'];
+export const VERTICAL = ['top', 'center', 'bottom'];
 const BORDER_SIDES = {
   left: 'borderLeft',
   right: 'borderRight',

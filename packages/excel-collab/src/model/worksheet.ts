@@ -197,6 +197,10 @@ export class Worksheet implements IWorksheet {
     this.computation++;
     this.model.getRoot().doc.off('afterTransaction', this.trackFormulaInputs);
   }
+  /** Marks formula inputs as changed even though the document itself was not touched. */
+  invalidateFormulas() {
+    this.formulaInputVersion++;
+  }
 
   private get worksheets() {
     return this.model.getRoot().get('worksheets');
@@ -1214,6 +1218,8 @@ export class Worksheet implements IWorksheet {
       tables: this.model.getTables(),
       iteration: this.model.getRoot().get('workbookSettings').get('settings')?.iteration,
     };
+    const externalWorkbooks = this.model.getExternalWorkbooks();
+    if (Object.keys(externalWorkbooks).length) data.externalWorkbooks = externalWorkbooks;
     const expected: RequestFormulas = { ...data, worksheets: formulaCells };
     let answered = false;
     const run = Promise.resolve(

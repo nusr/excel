@@ -22,6 +22,7 @@ import { TextField } from '../../component/TextField';
 import { NumberField } from '../../component/NumberField';
 import { ColorPicker } from '../../component/ColorPicker';
 import { Checkbox } from '../../component/Checkbox';
+import { Button } from '../../component/Button';
 
 type ModalType =
   | 'selectData'
@@ -37,6 +38,7 @@ type ShapeDraft = {
   shapeLineColor: string;
   shapeTextColor: string;
   shapeFontSize: number;
+  shapeTextRuns?: Array<{ text: string; color?: string }>;
 };
 
 type Props = FloatElementItem & {
@@ -64,6 +66,7 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
     shapeLineColor,
     shapeTextColor,
     shapeFontSize,
+    shapeTextRuns,
   } = props;
   const { controller } = useExcel();
   const { toast: queue } = useEditorStores();
@@ -112,10 +115,36 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
       shapeLineColor: shapeLineColor ?? '',
       shapeTextColor: shapeTextColor ?? '',
       shapeFontSize: shapeFontSize ?? 12,
+      shapeTextRuns: shapeTextRuns?.length ? shapeTextRuns : undefined,
     });
     setModalType('shapeSettings');
     onOpenChange(true);
-  }, [shapeType, shapeText, shapeFillColor, shapeLineColor, shapeTextColor, shapeFontSize]);
+  }, [
+    shapeType,
+    shapeText,
+    shapeFillColor,
+    shapeLineColor,
+    shapeTextColor,
+    shapeFontSize,
+    shapeTextRuns,
+  ]);
+  const addTextRun = useCallback(() => {
+    setShapeDraft((draft) => {
+      const base = draft.shapeTextRuns?.length
+        ? draft.shapeTextRuns
+        : [{ text: draft.shapeText, color: draft.shapeTextColor || undefined }];
+      return {
+        ...draft,
+        shapeTextRuns: [...base, { text: '', color: draft.shapeTextColor || undefined }],
+      };
+    });
+  }, []);
+  const removeTextRun = useCallback((index: number) => {
+    setShapeDraft((draft) => {
+      const runs = draft.shapeTextRuns?.filter((_, position) => position !== index) ?? [];
+      return { ...draft, shapeTextRuns: runs.length ? runs : undefined };
+    });
+  }, []);
   const setSeriesColor = useCallback((index: number, color: string) => {
     setChartOptionsDraft((options) => {
       const colors = [...(options.seriesColors ?? [])];
@@ -310,11 +339,22 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
             return true;
           }
           if (modalType === 'shapeSettings') {
+            const hasRuns = !!shapeDraft.shapeTextRuns?.length;
+            const runs = (shapeDraft.shapeTextRuns ?? [])
+              .map((run) => ({ text: run.text, ...(run.color ? { color: run.color } : {}) }))
+              .filter((run) => run.text !== '');
+            const nextText = hasRuns ? runs.map((run) => run.text).join('') : shapeDraft.shapeText;
+            const nextRuns = hasRuns && runs.length > 1 ? runs : undefined;
             controller.updateDrawing(uuid, {
-              ...shapeDraft,
+              shapeType: shapeDraft.shapeType,
+              shapeFillColor: shapeDraft.shapeFillColor,
+              shapeLineColor: shapeDraft.shapeLineColor,
+              shapeTextColor: shapeDraft.shapeTextColor,
               shapeFontSize: Number.isFinite(shapeDraft.shapeFontSize)
                 ? Math.max(1, shapeDraft.shapeFontSize)
                 : 12,
+              shapeText: nextText,
+              shapeTextRuns: nextRuns,
             });
             return true;
           }
@@ -531,15 +571,59 @@ export const FloatElementContextMenu: React.FunctionComponent<Props> = memo((pro
                 </SelectItem>
               ))}
             </Select>
-            <TextField
-              label={i18n.t('shape-text')}
-              value={shapeDraft.shapeText}
-              onChange={(value) =>
-                setShapeDraft((draft) => ({ ...draft, shapeText: String(value) }))
-              }
-              aria-label={i18n.t('shape-text')}
-              data-testid="dialog-shape-text"
-            />
+            {!shapeDraft.shapeTextRuns?.length ? (
+              <TextField
+                label={i18n.t('shape-text')}
+                value={shapeDraft.shapeText}
+                onChange={(value) =>
+                  setShapeDraft((draft) => ({ ...draft, shapeText: String(value) }))
+                }
+                aria-label={i18n.t('shape-text')}
+                data-testid="dialog-shape-text"
+              />
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }}>
+                {shapeDraft.shapeTextRuns.map((run, index) => (
+                  <div key={index} style={{ display: 'grid', gap: 8 }}>
+                    <TextField
+                      label={i18n.t('shape-text')}
+                      value={run.text}
+                      onChange={(value) =>
+                        setShapeDraft((draft) => {
+                          const runs = [...(draft.shapeTextRuns ?? [])];
+                          runs[index] = { ...runs[index], text: String(value) };
+                          return { ...draft, shapeTextRuns: runs };
+                        })
+                      }
+                      aria-label={`${i18n.t('shape-text')} ${index + 1}`}
+                      data-testid={`dialog-shape-run-text-${index}`}
+                    />
+                    <ColorPicker
+                      label={i18n.t('shape-text-color')}
+                      value={run.color || shapeDraft.shapeTextColor || '#FFFFFF'}
+                      onChange={(color) =>
+                        setShapeDraft((draft) => {
+                          const runs = [...(draft.shapeTextRuns ?? [])];
+                          runs[index] = { ...runs[index], color: color.toString('hex') };
+                          return { ...draft, shapeTextRuns: runs };
+                        })
+                      }
+                      data-testid={`dialog-shape-run-color-${index}`}
+                    />
+                    <Button onPress={() => removeTextRun(index)} aria-label={i18n.t('delete')}>
+                      {i18n.t('delete')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <Button
+              onPress={addTextRun}
+              aria-label={i18n.t('add-text-run')}
+              data-testid="dialog-shape-add-run"
+            >
+              {i18n.t('add-text-run')}
+            </Button>
             <ColorPicker
               label={i18n.t('shape-fill-color')}
               value={shapeDraft.shapeFillColor || '#5B9BD5'}

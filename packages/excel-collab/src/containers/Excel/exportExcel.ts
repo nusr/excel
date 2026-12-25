@@ -1,7 +1,14 @@
 import type { NewFile } from 'excelize-wasm';
 import { unzipSync, zipSync } from 'fflate';
 import Papa from 'papaparse';
-import type { IController, ModelCellType } from '../../types';
+import type {
+  IController,
+  ModelCellType,
+  ModelJSON,
+  PivotCalculatedField,
+  ResultType,
+} from '../../types';
+import { evaluatePivotFormula } from '../../util/pivotFormula';
 import {
   saveAs,
   convertWorksheetKey,
@@ -35,10 +42,16 @@ import {
   injectProtectionPasswords,
   injectWorkbookProtection,
   injectTableTotals,
+  injectVbaProject,
+  injectWorkbookStyles,
+  injectSmartArt,
+  type WorkbookStyles,
 } from './sheetXml';
+import { injectPivotTables, type PivotExportTable } from './pivotXml';
 import type {
   ChartType as ModelChartType,
   ConditionalFormatRule,
+  DrawingElement,
   Sparkline,
   SparklineType,
 } from '../../types';
@@ -70,6 +83,8 @@ export const EXPORT_FORMATS = {
 };
 export type ExportExtension = keyof typeof EXPORT_FORMATS;
 export const EXPORT_EXTENSIONS = Object.keys(EXPORT_FORMATS) as ExportExtension[];
+/** Extensions whose workbook content type allows a VBA project part. */
+const MACRO_ENABLED_FORMATS = new Set<ExportExtension>(['xlsm', 'xlam', 'xltm']);
 
 type ExcelizeChartType = keyof typeof import('excelize-wasm').ChartType;
 const CHART_TYPES: Record<ModelChartType, ExcelizeChartType | undefined> = {
@@ -210,10 +225,19 @@ function internalLocation(target: string, names: Record<string, string>, current
   return `${quoted}!${intToColumnName(range.col)}${range.row + 1}`;
 }
 
-export async function convertToWorkbook(controller: IController): Promise<NewFile> {
+type StyleMetadata = Required<Pick<WorkbookStyles, 'namedStyles' | 'cellStyles'>> & {
+  /** `Sheet!A1` of every cell that carries a named style, so identical styles stay separate. */
+  cellStyleRefs: Record<string, string[]>;
+};
+
+async function buildWorkbook(
+  controller: IController,
+  styleMetadata?: StyleMetadata,
+): Promise<NewFile> {
   const api = await loadExcelize();
   const file = checkExcelize(api.NewFile());
   const model = controller.toJSON();
+  const theme = model.workbookTheme ?? DEFAULT_WORKBOOK_THEME;
   const sheets = Object.values(model.workbook).sort((a, b) => a.sort - b.sort);
   if (!sheets.length) throw new Error('A workbook must contain at least one sheet');
   const defaultSheet = file.GetSheetList().list[0];
@@ -226,6 +250,39 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
   for (const sheet of sheets) checkExcelize(file.NewSheet(sheet.name));
   checkExcelize(file.DeleteSheet(staging));
   const styles = new Map<string, number>();
+  const styleIdentifier = (style: ReturnType<typeof toExcelizeStyle>) => {
+    const serialized = JSON.stringify(style);
+    let id = styles.get(serialized);
+    if (id === undefined) {
+      id = checkExcelize(file.NewStyle(style)).style;
+      styles.set(serialized, id);
+    }
+    return id;
+  };
+  const namedStyleNames = new Map(
+    styleMetadata
+      ? controller.getNamedStyles().map((style) => [style.name.toLowerCase(), style.name])
+      : [],
+  );
+  if (styleMetadata) {
+    // Named styles are written to `cellStyleXfs` / `cellStyles` after Excelize produces the
+    // package, so each one first needs a `cellXfs` entry holding its resolved formatting.
+    const catalogue = Object.fromEntries(
+      controller.getNamedStyles().map((style) => [style.name.toLowerCase(), style]),
+    );
+    for (const namedStyle of Object.values(catalogue)) {
+      const style = toExcelizeStyle(
+        resolveWorkbookCellStyle({ styleName: namedStyle.name }, catalogue, theme),
+      );
+      if (!Object.keys(style).length) continue;
+      styleMetadata.namedStyles.push({
+        name: namedStyle.name,
+        styleIndex: styleIdentifier(style),
+        // The unresolved definition keeps `theme:` references for the named-style entry.
+        style: namedStyle.style,
+      });
+    }
+  }
   const bounds = new Map(sheets.map((sheet) => [sheet.sheetId, { row: 0, col: 0 }]));
   const grow = (sheetId: string, row: number, col: number) => {
     const size = bounds.get(sheetId);
@@ -317,13 +374,17 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
       );
     }
     if (Object.keys(style).length) {
-      const serialized = JSON.stringify(style);
-      let id = styles.get(serialized);
-      if (id === undefined) {
-        id = checkExcelize(file.NewStyle(style)).style;
-        styles.set(serialized, id);
-      }
+      const id = styleIdentifier(style);
       checkExcelize(file.SetCellStyle(sheet, axis, axis, id));
+      // Two named styles that resolve to identical formatting share one `cellXfs` entry, so the
+      // first name the cell references wins and the other one keeps its own entry.
+      const namedStyle = cell.styleName
+        ? namedStyleNames.get(cell.styleName.trim().toLowerCase())
+        : undefined;
+      if (styleMetadata && namedStyle) {
+        if (styleMetadata.cellStyles[id] === undefined) styleMetadata.cellStyles[id] = namedStyle;
+        (styleMetadata.cellStyleRefs[namedStyle] ??= []).push(`${sheet}!${axis}`);
+      }
     }
     grow(sheetId, row, col);
   }
@@ -600,6 +661,25 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     }
     grow(rule.range.sheetId, endRow, endCol);
   }
+  function runParagraphs(drawing: DrawingElement) {
+    const fontColor = drawing.shapeTextColor?.replace('#', '').toUpperCase();
+    const font = (color?: string) => ({
+      Size: drawing.shapeFontSize ?? 12,
+      ...(color ? { Color: color } : fontColor ? { Color: fontColor } : {}),
+      ...(drawing.shapeFontBold ? { Bold: true } : {}),
+      ...(drawing.shapeFontItalic ? { Italic: true } : {}),
+    });
+    // Rich text keeps each run so its per-run color survives the round-trip.
+    const runs = drawing.shapeTextRuns;
+    if (runs && runs.length > 1) {
+      return runs.map((run) => ({
+        Text: run.text,
+        Font: font(run.color?.replace('#', '').toUpperCase()),
+      }));
+    }
+    return [{ Text: drawing.shapeText, Font: font() }];
+  }
+
   for (const drawing of Object.values(model.drawings ?? {})) {
     const name = names[drawing.sheetId];
     if (!name) continue;
@@ -625,7 +705,6 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
     } else if (drawing.type === 'shape') {
       const fillColor = drawing.shapeFillColor?.replace('#', '').toUpperCase();
       const lineColor = drawing.shapeLineColor?.replace('#', '').toUpperCase();
-      const fontColor = drawing.shapeTextColor?.replace('#', '').toUpperCase();
       checkExcelize(
         file.AddShape(name, {
           Cell: cell,
@@ -643,17 +722,7 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
             : { Type: api.LineNone },
           ...(drawing.shapeText
             ? {
-                Paragraph: [
-                  {
-                    Text: drawing.shapeText,
-                    Font: {
-                      Size: drawing.shapeFontSize ?? 12,
-                      ...(fontColor ? { Color: fontColor } : {}),
-                      ...(drawing.shapeFontBold ? { Bold: true } : {}),
-                      ...(drawing.shapeFontItalic ? { Italic: true } : {}),
-                    },
-                  },
-                ],
+                Paragraph: runParagraphs(drawing),
               }
             : {}),
         }),
@@ -754,8 +823,116 @@ export async function convertToWorkbook(controller: IController): Promise<NewFil
   return file;
 }
 
+/**
+ * Appends the calculated fields to the cache headers and rows: the pivot cache needs a field and a
+ * record value for every column the pivot table references, including the computed ones.
+ */
+function calculatedColumns(
+  fields: PivotCalculatedField[],
+  headers: string[],
+  rows: ResultType[][],
+): { headers: string[]; rows: ResultType[][] } {
+  const allHeaders = [...headers];
+  const extended = rows.map((row) => [...row]);
+  for (const field of fields) {
+    const columnOf = (name: string) => {
+      const lower = name.toLowerCase();
+      const index = allHeaders.findIndex((header) => header.toLowerCase() === lower);
+      return index < 0 ? undefined : index;
+    };
+    extended.forEach((row, index) => {
+      const result = evaluatePivotFormula(field.formula, (name) => {
+        const col = columnOf(name);
+        return col === undefined ? undefined : row[col];
+      });
+      extended[index] = [...row, result.ok ? result.value : ''];
+    });
+    allHeaders.push(field.name);
+  }
+  return { headers: allHeaders, rows: extended };
+}
+
+export async function convertToWorkbook(controller: IController): Promise<NewFile> {
+  return buildWorkbook(controller);
+}
+
+/**
+ * Collects the pivot definitions of the model together with a copy of their source data, which
+ * the pivot cache parts need. Tables whose sheets no longer exist are dropped.
+ */
+function pivotExportTables(controller: IController, model: ModelJSON): PivotExportTable[] {
+  const names = Object.fromEntries(
+    Object.values(model.workbook).map((sheet) => [sheet.sheetId, sheet.name]),
+  );
+  const tables: PivotExportTable[] = [];
+  for (const pivot of Object.values(model.pivotTables ?? {})) {
+    const sheetName = names[pivot.target.sheetId];
+    const sourceSheetName = names[pivot.source.sheetId];
+    if (!sheetName || !sourceSheetName || !pivot.valueFields?.length) continue;
+    const { source } = pivot;
+    const value = (row: number, col: number) =>
+      controller.getCell({ sheetId: source.sheetId, row, col, rowCount: 1, colCount: 1 })?.value ??
+      '';
+    const columns = Array.from({ length: source.colCount }, (_, col) => col);
+    // The cache field names are the captions `buildPivotTable` groups by.
+    const headers = pivot.headerRow
+      ? columns.map((col) => String(value(source.row, source.col + col)))
+      : columns.map((col) => `Column${col + 1}`);
+    const rows: ResultType[][] = [];
+    for (let row = pivot.headerRow ? 1 : 0; row < source.rowCount; row++) {
+      rows.push(columns.map((col) => value(source.row + row, source.col + col)));
+    }
+    // Calculated fields need a cache column and a record value of their own.
+    const cache = pivot.calculatedFields?.length
+      ? calculatedColumns(pivot.calculatedFields, headers, rows)
+      : { headers, rows };
+    tables.push({
+      name: pivot.name,
+      sheetName,
+      sourceSheetName,
+      sourceRef: convertToReference(source, 'relative', () => ''),
+      targetRef: convertToReference(pivot.target, 'relative', () => ''),
+      headerRow: pivot.headerRow,
+      rowFields: (pivot.rowFields ?? []).map((field) => field.col),
+      colFields: (pivot.colFields ?? []).map((field) => field.col),
+      ...(pivot.rowFields.some((field) => field.grouping) ||
+      pivot.colFields.some((field) => field.grouping)
+        ? {
+            groupings: [...pivot.rowFields, ...pivot.colFields].flatMap((field) =>
+              field.grouping ? [{ col: field.col, grouping: field.grouping }] : [],
+            ),
+          }
+        : {}),
+      valueFields: pivot.valueFields.map((field) => ({
+        col: field.col,
+        agg: field.agg,
+        ...(field.name ? { name: field.name } : {}),
+      })),
+      ...(pivot.filterFields?.length
+        ? {
+            filterFields: pivot.filterFields.map((field) => ({
+              col: field.col,
+              ...(field.op ? { op: field.op } : {}),
+              ...(field.value !== undefined ? { value: field.value } : {}),
+            })),
+          }
+        : {}),
+      showGrandTotals: pivot.showGrandTotals ?? false,
+      ...(pivot.sortBy ? { sortBy: pivot.sortBy } : {}),
+      ...(pivot.layout ? { layout: pivot.layout } : {}),
+      ...(pivot.calculatedFields?.length ? { calculatedFields: pivot.calculatedFields } : {}),
+      ...cache,
+    });
+  }
+  // Deterministic order keeps part names (and therefore rIds) stable between exports.
+  return tables.sort(
+    (a, b) => a.name.localeCompare(b.name) || a.sheetName.localeCompare(b.sheetName),
+  );
+}
+
 export async function convertToXLSXData(controller: IController): Promise<Uint8Array> {
-  const file = await convertToWorkbook(controller);
+  const styleMetadata: StyleMetadata = { namedStyles: [], cellStyles: {}, cellStyleRefs: {} };
+  const file = await buildWorkbook(controller, styleMetadata);
   const { buffer } = checkExcelize(file.WriteToBuffer());
   let data: Uint8Array;
   if (ArrayBuffer.isView(buffer)) {
@@ -849,6 +1026,8 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
               {
                 rotation: drawing.imageAngle,
                 textBox: drawing.shapeType === 'textBox',
+                letterSpacing: drawing.shapeTextSpacing,
+                runs: drawing.shapeTextRuns,
               },
             ]
           : [],
@@ -880,7 +1059,33 @@ export async function convertToXLSXData(controller: IController): Promise<Uint8A
     withMixedChartTypes,
     exportedCharts.map((drawing) => drawing.chartOptions?.seriesColors),
   );
-  return injectWorkbookProtection(withSeriesColors, model.workbookProtection);
+  const withWorkbookStyles = injectWorkbookStyles(withSeriesColors, {
+    theme: model.workbookTheme ?? DEFAULT_WORKBOOK_THEME,
+    ...styleMetadata,
+  });
+  const withWorkbookProtection = injectWorkbookProtection(
+    withWorkbookStyles,
+    model.workbookProtection,
+  );
+  const withPivotTables = injectPivotTables(
+    withWorkbookProtection,
+    pivotExportTables(controller, model),
+  );
+  // SmartArt is captured runtime-only on the model, so the placeholder shapes are replaced by the
+  // original diagrams last: the earlier passes still see them as ordinary shapes.
+  const smartArt = controller.model.getSmartArt() ?? {};
+  return injectSmartArt(
+    withPivotTables,
+    Object.values(model.workbook).map((sheet) => ({
+      sheetName: sheet.name,
+      shapes: Object.values(model.drawings ?? {}).flatMap((drawing) =>
+        drawing.type === 'shape' && drawing.sheetId === sheet.sheetId
+          ? [{ uuid: drawing.uuid, width: drawing.width, height: drawing.height }]
+          : [],
+      ),
+      sources: smartArt[sheet.sheetId] ?? [],
+    })),
+  );
 }
 
 function convertWorkbookContentType(data: Uint8Array, contentType: string): Uint8Array {
@@ -908,10 +1113,15 @@ export async function convertToData(controller: IController, format: string): Pr
   if (format === 'csv') {
     return new TextEncoder().encode(`\uFEFF${exportToCsv(controller)}`);
   }
+  const ext = format as Exclude<ExportExtension, 'csv'>;
   const data = await convertToXLSXData(controller);
-  if (format === 'xlsx') return data;
-  const contentType = EXPORT_FORMATS[format as Exclude<ExportExtension, 'csv'>].workbookContentType;
-  return convertWorkbookContentType(data, contentType);
+  // Macros are written back only into a macro-enabled package, and only when the open workbook
+  // came from one; exporting an .xlsx or .xltx must stay macro-free.
+  const withMacros = MACRO_ENABLED_FORMATS.has(ext)
+    ? injectVbaProject(data, controller.model.getVbaProject())
+    : data;
+  if (ext === 'xlsx') return withMacros;
+  return convertWorkbookContentType(withMacros, EXPORT_FORMATS[ext].workbookContentType);
 }
 
 export function exportToCsv(controller: IController): string {

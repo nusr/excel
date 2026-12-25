@@ -70,7 +70,7 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
     );
     const handleExportPDF = useCallback(async () => {
       try {
-        await exportPDF(`excel_${Date.now()}`, controller);
+        await exportPDF(`excel_${Date.now()}`, controller, provider);
       } catch (error) {
         queue.add({
           title: i18n.t('export-failed', {
@@ -78,7 +78,7 @@ export const MenuBarContainer: React.FunctionComponent<Props> = memo(
           }),
         });
       }
-    }, [controller, queue]);
+    }, [controller, provider, queue]);
     const handleImportExcel = useCallback(
       async (files: FileList | null) => {
         const file = files?.[0];

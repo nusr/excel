@@ -44,6 +44,7 @@ import {
   type WorkbookProtection,
   type OutlineGroup,
   type CustomItem,
+  type ExternalWorkbookSnapshot,
 } from '../types';
 import {
   ROW_TITLE_HEIGHT,
@@ -74,9 +75,9 @@ import {
   legacyPasswordHash,
   decodeModernProtectionHash,
   isUnsupportedProtectionHash,
-  verifyProtectionPassword,
 } from '../util';
 import { numberFormat } from '../formula/numberFormat';
+import { readExternalWorkbookSnapshot } from '../containers/Excel/externalWorkbook';
 import { renameFormulaSheetReferences } from '../formula/renameFormulaSheetReferences';
 import { Scanner } from '../formula/scanner';
 import {
@@ -1318,7 +1319,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     if (sheet.protectionHash) {
       let ok = false;
       try {
-        ok = await verifyProtectionPassword(sheet.protectionHash, password);
+        ok = await this.hooks.worker.verifyProtectionPassword(sheet.protectionHash, password);
       } catch {
         ok = false;
       }
@@ -1444,7 +1445,7 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
     if (current.protectionHash) {
       let ok = false;
       try {
-        ok = await verifyProtectionPassword(current.protectionHash, password);
+        ok = await this.hooks.worker.verifyProtectionPassword(current.protectionHash, password);
       } catch {
         ok = false;
       }
@@ -1504,12 +1505,14 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
   private formulaRequest(): RequestFormulas {
     const definedNames: RequestFormulas['definedNames'] = {};
     for (const item of this.model.getDefineNameList()) definedNames[item.name] = item.range;
+    const externalWorkbooks = this.model.getExternalWorkbooks();
     return {
       worksheets: this.model.getRoot().snapshot().worksheets,
       definedNames,
       currentSheetId: this.getCurrentSheetId(),
       workbook: this.getSheetList(),
       tables: this.model.getTables(),
+      ...(Object.keys(externalWorkbooks).length ? { externalWorkbooks } : {}),
     };
   }
   async evaluateFormula(
@@ -1538,6 +1541,43 @@ export class Controller extends EventEmitter<ControllerEventEmitterType> impleme
       row: range.row,
       col: range.col,
     });
+  }
+  /**
+   * Registers an externally linked workbook so formulas such as `=[Book2.xlsx]Sheet1!A1` resolve.
+   *
+   * The workbook is kept as a **read-only value snapshot**: cell values are copied as Excel last
+   * saved them and formulas inside it are never recalculated. Names are matched
+   * case-insensitively and a leading path is ignored, so `C:\a\Book2.xlsx` matches a registered
+   * `Book2.xlsx`. The snapshot lives only in memory — it is not persisted with the document nor
+   * shared with collaborators.
+   *
+   * @param name - The workbook name, e.g. `Book2.xlsx`.
+   * @param data - The XLSX bytes.
+   * @returns `false` when the bytes cannot be read as a spreadsheet.
+   */
+  async addExternalWorkbook(name: string, data: ArrayBuffer): Promise<boolean> {
+    if (!name.trim() || this.disposed) return false;
+    let snapshot: ExternalWorkbookSnapshot;
+    try {
+      snapshot = await readExternalWorkbookSnapshot(data);
+    } catch (cause) {
+      controllerLog('addExternalWorkbook failed', cause);
+      return false;
+    }
+    if (this.disposed) return false;
+    this.model.setExternalWorkbook(name, snapshot);
+    await this.scheduleFormulas();
+    return true;
+  }
+  /** Unregisters an external workbook; references to it resolve to `#REF!` again. */
+  removeExternalWorkbook(name: string): void {
+    if (this.disposed) return;
+    this.model.setExternalWorkbook(name, undefined);
+    void this.scheduleFormulas();
+  }
+  /** Names of the registered external workbooks, in registration order. */
+  getExternalWorkbookNames(): string[] {
+    return this.model.getExternalWorkbookNames();
   }
   /**
    * Checks a manual entry against the cell's validation. `custom` rules are evaluated in the

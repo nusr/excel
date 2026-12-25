@@ -108,4 +108,5 @@ export type MetaDialog =
   | 'removeDuplicates'
   | 'conditionalFormat'
   | 'textToColumns'
-  | 'sparkline';
+  | 'sparkline'
+  | 'pivotTable';

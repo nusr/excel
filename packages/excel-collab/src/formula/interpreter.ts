@@ -21,11 +21,16 @@ import {
 } from './expression';
 import { anyError } from '../util';
 import { getCustomError } from './functions';
+import { BYCOL, BYROW, MAKEARRAY, MAP, REDUCE, SCAN } from './lambdaHelpers';
+import type { LambdaInvoker } from './lambdaHelpers';
+import { GROUPBY, PIVOTBY, normalizeGroupOptions } from './groupby';
+import type { GroupAggregate, GroupAggregator, RelativeTotals } from './groupby';
 import { coerceNumericText, generalNumberToText } from './excelFunctions';
 import { Scanner } from './scanner';
 import { Parser } from './parser';
 import { convertDateToNumber } from './numberFormat';
 import { parseStructuredReference } from './structuredReference';
+import { resolveExternalName, resolveExternalTable } from './externalWorkbook';
 
 type Scalar = ResultType | null;
 type Value = Scalar | SheetRange | Value[] | LambdaFunction;
@@ -36,14 +41,21 @@ class LambdaFunction {
     readonly params: string[],
     readonly body: Expression,
     readonly closure: Map<string, Value>,
+    /** Parameters that were already omitted when the closure was created; see `ISOMITTED`. */
+    readonly omitted: ReadonlySet<string>,
   ) {}
 }
+
+/** Marker for an argument slot the caller left empty, so `ISOMITTED` can report it. */
+const OMITTED_ARGUMENT = Symbol('omitted-argument');
 
 export class Interpreter implements Visitor {
   private readonly expressions: Expression[];
   private readonly cellDataMap: CellDataMap;
   /** Names bound by `LET` / `LAMBDA`; shadow defined names only inside the current call. */
   private scope = new Map<string, Value>();
+  /** Parameters of the current lambda that the caller omitted, reported by `ISOMITTED`. */
+  private omitted = new Set<string>();
   private currentCoord: Pick<IRange, 'sheetId' | 'row' | 'col'>;
   constructor(
     expressions: Expression[],
@@ -139,6 +151,14 @@ export class Interpreter implements Visitor {
     if (name === 'INDIRECT') return this.indirect(expr);
     if (name === 'LET') return this.letExpression(expr);
     if (name === 'LAMBDA') return this.lambdaExpression(expr);
+    if (name === 'ISOMITTED') {
+      this.checkArity(expr, 1, 1);
+      return this.isOmitted(expr.params[0]);
+    }
+    if (['MAP', 'REDUCE', 'SCAN', 'MAKEARRAY', 'BYROW', 'BYCOL'].includes(name)) {
+      return this.lambdaHelper(expr);
+    }
+    if (name === 'GROUPBY' || name === 'PIVOTBY') return this.groupbyHelper(expr);
     if (
       [
         'ISERROR',
@@ -177,6 +197,14 @@ export class Interpreter implements Visitor {
     if (!data.sheetName) {
       const scoped = this.scope.get(data.value.value.toLowerCase());
       if (scoped !== undefined) return scoped;
+    }
+    if (data.workbook && !data.sheetName) {
+      // `[Book.xlsx]Name` — a defined name of the external workbook, resolved through its snapshot.
+      const snapshot = this.cellDataMap.getExternalWorkbook?.(data.workbook);
+      if (!snapshot) throw getCustomError('#REF!');
+      const value = resolveExternalName(snapshot, data.value.value);
+      if (value === undefined) throw getCustomError('#NAME?');
+      return value;
     }
     let sheetId = '';
     if (data.sheetName) {
@@ -234,6 +262,13 @@ export class Interpreter implements Visitor {
   visitStructuredReference(expr: StructuredReferenceExpression): Value {
     const reference = parseStructuredReference(expr.value.value);
     if (!reference) throw getCustomError('#REF!');
+    if (expr.workbook) {
+      // `[Book.xlsx]Table1[Column]` — the table metadata rides along in the workbook snapshot.
+      const snapshot = this.cellDataMap.getExternalWorkbook?.(expr.workbook);
+      const value = resolveExternalTable(snapshot, reference, this.currentCoord.row);
+      if (!value) throw getCustomError('#REF!');
+      return value;
+    }
     const sheetId = this.currentCoord.sheetId || this.cellDataMap.getSheetInfo()?.sheetId || '';
     const tables = this.cellDataMap.getTables();
     const table = reference.tableName
@@ -335,6 +370,9 @@ export class Interpreter implements Visitor {
   visitCellRangeExpression(expr: CellRangeExpression): any {
     switch (expr.operator.type) {
       case TokenType.COLON: {
+        // `[Book.xlsx]Sheet1!A1:B2` is resolved by the host's read-only snapshot as a whole.
+        const external = this.externalRange(expr);
+        if (external !== undefined) return external;
         const a = this.evaluate(expr.left);
         let b: Value;
         if (
@@ -360,6 +398,30 @@ export class Interpreter implements Visitor {
         throw getCustomError('#NAME?');
     }
   }
+  /**
+   * Resolves a range whose left side carries an external workbook prefix through
+   * `CellDataMap.getExternalCell`, which receives the combined `A1:B2` reference. Returns
+   * `undefined` when the range is not external so the local path can handle it.
+   */
+  private externalRange(expr: CellRangeExpression): Value | undefined {
+    const left = expr.left;
+    const right = expr.right;
+    if (!(left instanceof CellExpression) || !left.workbook) return undefined;
+    if (!(right instanceof CellExpression)) return undefined;
+    if (right.workbook && right.workbook !== left.workbook) return undefined;
+    const sheetName = left.sheetName?.value ?? '';
+    if (right.sheetName && right.sheetName.value.toLowerCase() !== sheetName.toLowerCase()) {
+      return undefined;
+    }
+    const external = this.cellDataMap.getExternalCell?.(
+      left.workbook,
+      sheetName,
+      `${left.value.value}:${right.value.value}`,
+    );
+    if (external === undefined) throw getCustomError('#REF!');
+    return this.functionValue(external);
+  }
+
   visitGroupExpression(expr: GroupExpression): any {
     return this.evaluate(expr.value);
   }
@@ -705,7 +767,12 @@ export class Interpreter implements Visitor {
       if (params.includes(name)) throw getCustomError('#VALUE!');
       params.push(name);
     }
-    return new LambdaFunction(params, expr.params[expr.params.length - 1], new Map(this.scope));
+    return new LambdaFunction(
+      params,
+      expr.params[expr.params.length - 1],
+      new Map(this.scope),
+      new Set(this.omitted),
+    );
   }
 
   /** Reads the name slot of `LET` / `LAMBDA`; cell-like names such as `A1` are rejected. */
@@ -719,18 +786,233 @@ export class Interpreter implements Visitor {
   }
 
   private invoke(fn: LambdaFunction, params: Expression[]): Value {
-    if (params.length !== fn.params.length) throw getCustomError('#VALUE!');
-    const args = params.map((item) =>
-      item instanceof MissingExpression ? null : this.evaluate(item),
+    return this.callLambda(
+      fn,
+      params.map((item) =>
+        item instanceof MissingExpression ? OMITTED_ARGUMENT : this.evaluate(item),
+      ),
     );
+  }
+
+  /**
+   * Binds `args` to the closure's parameters and evaluates the body. Parameters the caller did
+   * not supply stay empty and are recorded in `omitted`, which is what `ISOMITTED` reads.
+   */
+  private callLambda(fn: LambdaFunction, args: unknown[]): Value {
+    if (args.length > fn.params.length) throw getCustomError('#VALUE!');
     const scope = this.scope;
+    const omitted = this.omitted;
     this.scope = new Map(fn.closure);
+    this.omitted = new Set(fn.omitted);
     try {
-      fn.params.forEach((name, index) => this.scope.set(name, args[index]));
+      fn.params.forEach((name, index) => {
+        const value = index < args.length ? args[index] : OMITTED_ARGUMENT;
+        if (value === OMITTED_ARGUMENT) {
+          this.scope.set(name, null);
+          this.omitted.add(name);
+        } else {
+          this.scope.set(name, value as Value);
+        }
+      });
       return this.evaluate(fn.body);
     } finally {
       this.scope = scope;
+      this.omitted = omitted;
     }
+  }
+
+  /** Lets a `MAP` / `REDUCE` / … helper run a closure with values instead of expressions. */
+  private lambdaInvoker(fn: LambdaFunction): LambdaInvoker {
+    return (args) => this.matrix(this.callLambda(fn, args));
+  }
+
+  /** `ISOMITTED(arg)`: TRUE when the caller passed no value for that lambda parameter. */
+  private isOmitted(param: Expression): boolean {
+    if (param instanceof MissingExpression) return true;
+    if (!(param instanceof CellExpression) || param.sheetName) return false;
+    const name = param.value.value.toLowerCase();
+    return this.omitted.has(name) && this.scope.get(name) === null;
+  }
+
+  /**
+   * `MAP`, `REDUCE`, `SCAN`, `MAKEARRAY`, `BYROW` and `BYCOL`. They live here rather than in
+   * `functions.ts` because they have to run a `LAMBDA` closure, which only the interpreter owns.
+   * The lambda is the last argument; the other arguments are evaluated left to right first.
+   */
+  private lambdaHelper(expr: CallExpression): Value {
+    const name = expr.name.value;
+    const args = expr.params.map((item) =>
+      item instanceof MissingExpression ? undefined : this.evaluate(item),
+    );
+    const fn = args[args.length - 1];
+    if (!(fn instanceof LambdaFunction)) throw getCustomError('#VALUE!');
+    const call = this.lambdaInvoker(fn);
+    const matrixOf = (value: Value | undefined) => {
+      if (value === undefined) throw getCustomError('#VALUE!');
+      return this.matrix(value);
+    };
+    switch (name) {
+      case 'MAP':
+        this.checkArity(expr, 2, 254);
+        return this.functionValue(MAP(args.slice(0, -1).map(matrixOf), call));
+      case 'REDUCE':
+      case 'SCAN': {
+        this.checkArity(expr, 2, 3);
+        const rest = args.slice(0, -1);
+        const initial =
+          rest.length < 2 || rest[0] === undefined || rest[0] === null
+            ? 0
+            : this.getOneValue(rest[0]);
+        const array = matrixOf(rest[rest.length - 1]);
+        return this.functionValue((name === 'REDUCE' ? REDUCE : SCAN)(initial, array, call));
+      }
+      case 'MAKEARRAY':
+        this.checkArity(expr, 3, 3);
+        return this.functionValue(MAKEARRAY(args[0], args[1], call));
+      case 'BYROW':
+        this.checkArity(expr, 2, 2);
+        return this.functionValue(BYROW(matrixOf(args[0]), call));
+      case 'BYCOL':
+        this.checkArity(expr, 2, 2);
+        return this.functionValue(BYCOL(matrixOf(args[0]), call));
+      default:
+        throw getCustomError('#NAME?');
+    }
+  }
+
+  /**
+   * `GROUPBY` / `PIVOTBY`. The third (fourth for `PIVOTBY`) argument may be a `LAMBDA`, a bare
+   * aggregate name (`SUM`, `COUNT`, …) or its text form, so it is resolved here instead of being
+   * evaluated like a normal argument; the rest are plain ranges / scalars.
+   */
+  private groupbyHelper(expr: CallExpression): Value {
+    const isGroup = expr.name.value === 'GROUPBY';
+    this.checkArity(expr, isGroup ? 3 : 4, isGroup ? 8 : 11);
+    const argument = (index: number) => {
+      const param = expr.params[index];
+      if (!param || param instanceof MissingExpression) return undefined;
+      const value = this.evaluate(param);
+      return value instanceof SheetRange ? this.matrix(value) : value;
+    };
+    const { aggregates, rowWise } = this.groupAggregates(expr.params[isGroup ? 2 : 3]);
+    const options = normalizeGroupOptions(
+      argument(isGroup ? 3 : 4),
+      argument(isGroup ? 4 : 5),
+      argument(isGroup ? 5 : 6),
+      isGroup ? undefined : argument(7),
+      isGroup ? undefined : argument(8),
+      isGroup ? argument(7) : undefined,
+    );
+    const filter = argument(isGroup ? 6 : 9);
+    if (isGroup) {
+      return this.functionValue(
+        GROUPBY(argument(0), argument(1), aggregates, options, filter, rowWise),
+      );
+    }
+    // `PIVOTBY` stacks aggregates along the column axis, which is a different layout, so the
+    // row-wise vector stays unsupported there.
+    if (rowWise) throw getCustomError('#VALUE!');
+    const relative = this.groupRelative(expr.params[10]);
+    return this.functionValue(
+      PIVOTBY(argument(0), argument(1), argument(2), aggregates, options, filter, relative),
+    );
+  }
+
+  /**
+   * Resolves the `function` argument of `GROUPBY` / `PIVOTBY`. A `HSTACK(...)` vector of
+   * functions yields one aggregation per item, laid out column-wise; the vertical `VSTACK(...)`
+   * form (row-wise aggregations) is not modelled yet.
+   */
+  private groupAggregates(param: Expression): {
+    aggregates: GroupAggregate[];
+    /** `VSTACK(...)` stacks the aggregates along rows instead of columns. */
+    rowWise: boolean;
+  } {
+    if (param instanceof CallExpression) {
+      const name = param.name.value.toUpperCase();
+      if (name === 'HSTACK' || name === 'VSTACK') {
+        if (param.params.length === 0) throw getCustomError('#VALUE!');
+        return {
+          aggregates: param.params.map((item) => this.groupAggregate(item)),
+          rowWise: name === 'VSTACK',
+        };
+      }
+    }
+    return { aggregates: [this.groupAggregate(param)], rowWise: false };
+  }
+
+  /**
+   * Resolves one aggregate of `GROUPBY` / `PIVOTBY` into a one-column reducer plus its caption. A
+   * two argument function (`PERCENTOF`, or a `LAMBDA(subset, totalset, …)`) also receives the
+   * totals `relative_to` selected; one-argument aggregates are never handed the second matrix.
+   */
+  private groupAggregate(param: Expression): GroupAggregate {
+    if (param instanceof MissingExpression) throw getCustomError('#VALUE!');
+    const forFunction = (fn: (...args: unknown[]) => unknown): GroupAggregator => {
+      // Fixed two-parameter functions declare `length === 2`; the variadic aggregates (`SUM`,
+      // `COUNT`, …) take the whole matrix as their first argument and ignore anything else.
+      const wantsTotals = fn.length >= 2;
+      return (values, totals) =>
+        this.scalarResult(wantsTotals && totals ? fn(values, totals) : fn(values));
+    };
+    if (param instanceof CellExpression && !param.sheetName) {
+      // A bare name is a function reference; `SUM` never reaches evaluation as a value.
+      const name = param.value.value.toUpperCase();
+      const fn = this.cellDataMap.getFunction(name);
+      if (typeof fn !== 'function') throw getCustomError('#VALUE!');
+      return { run: forFunction(fn), caption: name };
+    }
+    const value = this.evaluate(param);
+    if (value instanceof LambdaFunction) {
+      const call = this.lambdaInvoker(value);
+      return {
+        run: (values, totals) => this.scalarResult(call(totals ? [values, totals] : [values])),
+        caption: 'Values',
+      };
+    }
+    if (typeof value === 'string' && value.trim()) {
+      const name = value.trim().toUpperCase();
+      const fn = this.cellDataMap.getFunction(name);
+      if (typeof fn !== 'function') throw getCustomError('#VALUE!');
+      return { run: forFunction(fn), caption: name };
+    }
+    throw getCustomError('#VALUE!');
+  }
+
+  /**
+   * Resolves `PIVOTBY`'s `relative_to`: a number from 0 to 4 choosing the totalset the aggregation
+   * function receives (0 column totals, 1 row totals, 2 grand totals, 3 parent column total,
+   * 4 parent row total). Anything else is `#VALUE!`.
+   */
+  private groupRelative(param: Expression | undefined): RelativeTotals {
+    if (!param || param instanceof MissingExpression) return 0;
+    const value = this.evaluate(param);
+    const amount = this.getOneValue(value);
+    const numeric =
+      typeof amount === 'number'
+        ? amount
+        : typeof amount === 'string' && amount.trim()
+          ? Number(amount)
+          : Number.NaN;
+    if (!Number.isInteger(numeric) || numeric < 0 || numeric > 4) {
+      throw getCustomError('#VALUE!');
+    }
+    return numeric as RelativeTotals;
+  }
+
+  /** Unwraps the 1×1 result of an aggregate; anything larger is `#VALUE!` like a bad lambda. */
+  private scalarResult(result: unknown): ResultType {
+    if (result instanceof Error) throw result;
+    if (Array.isArray(result)) {
+      const matrix = this.matrix(result);
+      if (matrix.length !== 1 || matrix[0].length !== 1) throw getCustomError('#CALC!');
+      const value = matrix[0][0];
+      return value === null || value === undefined ? '' : value;
+    }
+    if (typeof result === 'boolean' || typeof result === 'string' || typeof result === 'number') {
+      return result;
+    }
+    return '';
   }
 
   private indirect(expr: CallExpression): SheetRange {

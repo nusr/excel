@@ -1,5 +1,6 @@
-import { ExcelEditor, EditorProps, StateContext, StateContextValue } from './containers';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { ExcelEditor, EditorProps, StateContext, createContextStore } from './containers';
+import type { EditorContextStore } from './containers/store/editorContext';
+import { memo, useEffect, useState } from 'react';
 import { initController } from './controller/init';
 import Worker from './worker?worker&inline';
 import { Doc } from 'yjs';
@@ -11,17 +12,17 @@ export type ExcelProps = EditorProps & {
   doc?: Doc;
   docConfig?: DocConfig;
 } & Pick<
-    StateContextValue,
+    EditorContextStore,
     'provider' | 'awareness' | 'whenSynced' | 'userName' | 'mentionDirectory'
   >;
 
 export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
-  const { doc, provider, awareness, docConfig, whenSynced } = props;
+  const { doc, provider, awareness, docConfig, whenSynced, userName, mentionDirectory } = props;
 
-  const [value, setValue] = useState<(StateContextValue & { editorKey: number }) | undefined>(
-    undefined,
-  );
-  const generation = useRef(0);
+  // `key` bumps on every controller recreation so controller-bound UI remounts.
+  const [editor, setEditor] = useState<
+    { store: ReturnType<typeof createContextStore>; key: number } | undefined
+  >(undefined);
   // Wait for the remembered language so the editor does not flash English first.
   const [languageReady, setLanguageReady] = useState(i18n.isLoaded);
 
@@ -53,14 +54,16 @@ export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
         worker,
         doc: realDoc,
       });
-      setValue({
+      const store = createContextStore({
         controller,
         provider,
         awareness,
         whenSynced,
         collaborative: Boolean(doc),
-        editorKey: ++generation.current,
+        userName,
+        mentionDirectory,
       });
+      setEditor((prev) => ({ store, key: (prev?.key ?? 0) + 1 }));
       return () => {
         controller.destroy();
         worker.terminate();
@@ -71,24 +74,17 @@ export const Excel: React.FunctionComponent<ExcelProps> = memo((props) => {
       if (!doc) realDoc.destroy();
       throw error;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, provider, awareness, whenSynced, docConfig]);
 
-  // The display name can change without recreating the controller.
-  const contextValue = useMemo(
-    () =>
-      value
-        ? {
-            ...value,
-            userName: props.userName,
-            mentionDirectory: props.mentionDirectory,
-          }
-        : undefined,
-    [value, props.userName, props.mentionDirectory],
-  );
+  // The display name / mention directory can change without recreating the controller.
+  useEffect(() => {
+    editor?.store.setState({ userName, mentionDirectory });
+  }, [editor, userName, mentionDirectory]);
 
   return (
-    <StateContext.Provider value={contextValue}>
-      {value && languageReady && <ExcelEditor key={value.editorKey} {...props} />}
+    <StateContext.Provider value={editor?.store}>
+      {editor && languageReady && <ExcelEditor key={editor.key} {...props} />}
     </StateContext.Provider>
   );
 });

@@ -31,8 +31,18 @@ import {
   TableTotalFunction,
   NamedStyle,
   WorkbookTheme,
+  ExternalWorkbookSnapshot,
+  VbaProjectParts,
+  SmartArtSource,
+  SmartArtState,
 } from '../types';
-import { XLSX_MAX_ROW_COUNT, XLSX_MAX_COL_COUNT, EventEmitter, containRange } from '../util';
+import {
+  XLSX_MAX_ROW_COUNT,
+  XLSX_MAX_COL_COUNT,
+  EventEmitter,
+  containRange,
+  normalizeExternalWorkbookName,
+} from '../util';
 import { Workbook } from './workbook';
 import { RangeMap } from './rangeMap';
 import { Drawing } from './drawing';
@@ -49,6 +59,40 @@ import { PivotTableManager } from './pivot';
 import { CellStyles } from './cellStyles';
 import { Doc, UndoManager, type Map as YMap } from 'yjs';
 import { SharedRoot, type SharedType } from '../protocol';
+
+/** Accepts only real byte arrays, so a JSON round trip cannot smuggle in a fake payload. */
+function normalizeVbaProject(value: unknown): VbaProjectParts | undefined {
+  const parts = value as Partial<VbaProjectParts> | undefined;
+  const project = parts?.project;
+  if (!(project instanceof Uint8Array) || project.length === 0) return undefined;
+  const signature = parts?.signature;
+  return {
+    project,
+    ...(signature instanceof Uint8Array && signature.length ? { signature } : {}),
+  };
+}
+
+/** Accepts only real byte arrays, so a JSON round trip cannot smuggle in a fake payload. */
+function normalizeSmartArt(value: unknown): SmartArtState | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const result: SmartArtState = {};
+  for (const [sheetId, list] of Object.entries(value as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    const sources = list.filter((item): item is SmartArtSource => {
+      const source = item as Partial<SmartArtSource> | undefined;
+      return (
+        typeof source?.uuid === 'string' &&
+        typeof source.frame === 'string' &&
+        Array.isArray(source.parts) &&
+        source.parts.every(
+          (part) => typeof part?.name === 'string' && part.bytes instanceof Uint8Array,
+        )
+      );
+    });
+    if (sources.length) result[sheetId] = sources;
+  }
+  return Object.keys(result).length ? result : undefined;
+}
 
 export class Model extends EventEmitter<ModelEventEmitterType> implements IModel {
   private readonly workbookManager: Workbook;
@@ -69,6 +113,15 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   private readonly undoManager: UndoManager;
   private readonly root: SharedRoot;
   private readonly observedTypes = new Set<SharedType>();
+  /** Runtime-only snapshots of externally linked workbooks; never persisted or shared. */
+  private readonly externalWorkbooks = new Map<
+    string,
+    { name: string; snapshot: ExternalWorkbookSnapshot }
+  >();
+  /** Runtime-only VBA parts of the last imported macro-enabled package; never persisted. */
+  private vbaProject: VbaProjectParts | undefined;
+  /** Runtime-only SmartArt sources of the last imported package; never persisted. */
+  private smartArt: SmartArtState | undefined;
   // UndoManager.addToScope copies its whole scope on every call, so newly seen types are
   // registered in one batch per transaction instead of one call per cell.
   private pendingScope: SharedType[] = [];
@@ -149,6 +202,37 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
   }
   computeFormulas() {
     return this.worksheetManager.computeFormulas();
+  }
+  /** Runtime-only snapshots of externally linked workbooks; never persisted or shared. */
+  setExternalWorkbook(name: string, snapshot: ExternalWorkbookSnapshot | undefined) {
+    const key = normalizeExternalWorkbookName(name);
+    if (snapshot) this.externalWorkbooks.set(key, { name, snapshot });
+    else this.externalWorkbooks.delete(key);
+    this.worksheetManager.invalidateFormulas();
+  }
+  getExternalWorkbooks(): Record<string, ExternalWorkbookSnapshot> {
+    return Object.fromEntries(
+      [...this.externalWorkbooks].map(([key, item]) => [key, item.snapshot]),
+    );
+  }
+  getExternalWorkbookNames(): string[] {
+    return [...this.externalWorkbooks.values()].map((item) => item.name);
+  }
+
+  /** Runtime-only VBA payload of the imported package; never persisted or shared. */
+  setVbaProject(parts: VbaProjectParts | undefined) {
+    this.vbaProject = parts;
+  }
+  getVbaProject(): VbaProjectParts | undefined {
+    return this.vbaProject;
+  }
+
+  /** Runtime-only SmartArt sources of the imported sheets; never persisted or shared. */
+  setSmartArt(sources: SmartArtState | undefined) {
+    this.smartArt = sources;
+  }
+  getSmartArt(): SmartArtState | undefined {
+    return this.smartArt;
   }
 
   getSheetList(): WorksheetType[] {
@@ -236,6 +320,10 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
     if (!json || typeof json !== 'object' || Array.isArray(json)) {
       throw new Error('Invalid ModelJSON: must be a non-null object');
     }
+    // VBA parts ride along with an imported workbook but stay out of the shared document.
+    this.setVbaProject(normalizeVbaProject(json.vbaProject));
+    // SmartArt sources ride along the same way: captured for export, never shared.
+    this.setSmartArt(normalizeSmartArt(json.smartArt));
     try {
       this.doc.transact(() => {
         this.workbookManager.fromJSON(json);
@@ -248,6 +336,7 @@ export class Model extends EventEmitter<ModelEventEmitterType> implements IModel
         this.colManager.fromJSON(json);
         this.filterManager.fromJSON(json);
         this.tableManager.fromJSON(json);
+        this.pivotTableManager.fromJSON(json);
         this.cellStylesManager.fromJSON(json);
         this.conditionalFormatManager.fromJSON(json);
         this.scrollManager.fromJSON(json);

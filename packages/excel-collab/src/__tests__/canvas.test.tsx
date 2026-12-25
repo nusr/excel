@@ -21,7 +21,7 @@ describe('Canvas.test.ts', () => {
         clientY: 200,
         clientX: 200,
       });
-      expect(screen.getAllByRole('menuitem')).toHaveLength(25);
+      expect(screen.getAllByRole('menuitem')).toHaveLength(26);
     });
     test('updates an open context menu when active cell metadata changes', () => {
       fireEvent.contextMenu(screen.getByTestId('canvas-main'), {

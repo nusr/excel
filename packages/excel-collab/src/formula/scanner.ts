@@ -104,6 +104,12 @@ export class Scanner {
     const text = this.list.slice(this.start, this.current).join('');
     this.tokens.push(new Token(type, text));
   }
+  /** Consumes the pending `[Book.xlsx]` prefix, if the token about to be emitted carries it. */
+  private takeWorkbook(): string | undefined {
+    const workbook = this.pendingWorkbook;
+    this.pendingWorkbook = undefined;
+    return workbook;
+  }
   private addSheetName(name: string) {
     this.tokens.push(new Token(TokenType.SHEET_NAME, name));
     this.sheetReferences.push({
@@ -262,14 +268,15 @@ export class Scanner {
     }
 
     if (type === TokenType.CELL) {
-      this.addCellToken();
+      this.addCellToken(this.takeWorkbook());
       return;
     }
-    this.tokens.push(new Token(type, text));
+    this.tokens.push(new Token(type, text, this.takeWorkbook()));
   }
   /** Adds a cell token and the optional spill operator (`A1#`) that follows it. */
-  private addCellToken() {
+  private addCellToken(workbook?: string) {
     this.addToken(TokenType.CELL);
+    if (workbook) this.tokens[this.tokens.length - 1].workbook = workbook;
     if (this.match('#')) this.tokens.push(new Token(TokenType.SPILL, '#'));
   }
   private scanToken() {
@@ -454,6 +461,7 @@ export class Scanner {
         if (depth === 0) {
           this.current = runEnd;
           this.addToken(TokenType.STRUCTURED_REFERENCE);
+          this.tokens[this.tokens.length - 1].workbook = this.takeWorkbook();
           this.structuredReferences.push({
             value: this.list.slice(this.start, this.current).join(''),
             start: this.offsets[this.start],

@@ -12,6 +12,7 @@ import type {
   TableItem,
   RequestFormulas,
   ResponseFormulas,
+  ExternalWorkbookSnapshot,
 } from '../types';
 import {
   isFormula,
@@ -20,9 +21,11 @@ import {
   SheetRange,
   anyError,
   convertStringToResultType,
+  normalizeExternalWorkbookName,
 } from '../util';
 import { isEqual as deepEqual } from 'es-toolkit';
 import { getFunction, getCustomError } from './functions';
+import { resolveExternalCell } from './externalWorkbook';
 export { renameFormulaSheetReferences } from './renameFormulaSheetReferences';
 
 const dataSources = new WeakMap<CellDataMap, number>();
@@ -144,6 +147,7 @@ export class CellDataMapImpl implements CellDataMap {
   private readonly map = new Map<string, ModelCellType>();
   private readonly definedNameMap = new Map<string, SheetRange>();
   private tables: TableItem[] = [];
+  private externalWorkbooks: Record<string, ExternalWorkbookSnapshot> | undefined;
   private currentSheetId = defaultSheetId;
   private sheetList: WorksheetType[] = [
     {
@@ -164,6 +168,14 @@ export class CellDataMapImpl implements CellDataMap {
   setTables(tables: TableItem[]) {
     this.tables = tables;
   }
+  /** Registers the external workbook snapshots used to resolve `[Book.xlsx]Sheet1!A1` references. */
+  setExternalWorkbooks(snapshots: Record<string, ExternalWorkbookSnapshot> | undefined) {
+    this.externalWorkbooks = snapshots;
+  }
+  getExternalCell = (workbook: string, sheetName: string, cellRef: string) =>
+    resolveExternalCell(this.externalWorkbooks, workbook, sheetName, cellRef);
+  getExternalWorkbook = (workbook: string) =>
+    this.externalWorkbooks?.[normalizeExternalWorkbookName(workbook)];
   setSheetList(list: WorksheetType[]) {
     this.sheetList = list;
     if (!list.some((sheet) => sheet.sheetId === this.currentSheetId)) {
@@ -250,6 +262,10 @@ function createCellDataMap(eventData: RequestFormulas): CellDataMap {
       }
       return SheetRange.makeRange(r);
     },
+    getExternalCell: (workbook: string, sheetName: string, cellRef: string) =>
+      resolveExternalCell(eventData.externalWorkbooks, workbook, sheetName, cellRef),
+    getExternalWorkbook: (workbook: string) =>
+      eventData.externalWorkbooks?.[normalizeExternalWorkbookName(workbook)],
   };
 }
 
@@ -446,6 +462,8 @@ function createMutableCellDataMap(
       if (!r) return r;
       return SheetRange.makeRange(r);
     },
+    getExternalCell: (workbook: string, sheetName: string, cellRef: string) =>
+      resolveExternalCell(eventData.externalWorkbooks, workbook, sheetName, cellRef),
   };
 }
 

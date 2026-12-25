@@ -56,6 +56,7 @@ import { ConditionalFormatDialog } from '../canvas/dialogs/ConditionalFormatDial
 import { CommentDialog } from '../canvas/dialogs/CommentDialog';
 import { TextToColumnsDialog } from '../canvas/dialogs/TextToColumnsDialog';
 import { SparklineDialog } from '../canvas/dialogs/SparklineDialog';
+import { PivotTableDialog } from '../canvas/dialogs/PivotTableDialog';
 import { openHyperlink } from '../canvas/event/hyperlink';
 import {
   ArrowUpToLine,
@@ -952,6 +953,13 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
                   {i18n.t('format-as-table')}
                 </Button>
               )}
+              <Button
+                data-testid="toolbar-pivot-table"
+                aria-label={i18n.t('pivot-table')}
+                onPress={() => openCellActionDialog('pivotTable')}
+              >
+                {i18n.t('pivot-table')}
+              </Button>
               {activeTable && (
                 <Fragment>
                   <Button
@@ -1263,6 +1271,7 @@ export const ToolbarContainer: React.FunctionComponent<React.PropsWithChildren> 
             onClose={closeCellActionDialog}
           />
         )}
+        {cellActionDialog === 'pivotTable' && <PivotTableDialog onClose={closeCellActionDialog} />}
         {children}
       </div>
     );

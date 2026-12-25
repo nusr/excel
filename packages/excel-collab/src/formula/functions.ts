@@ -1,14 +1,52 @@
 import * as formulajs from '@formulajs/formulajs';
 import type { ErrorTypes } from '../util/constant';
 import { EXCEL_FUNCTIONS } from './excelFunctions';
-import { FILTER, RANDARRAY, SEQUENCE, SORTBY, XLOOKUP } from './dynamicArray';
+import {
+  CHOOSECOLS,
+  CHOOSEROWS,
+  DROP,
+  EXPAND,
+  FILTER,
+  HSTACK,
+  RANDARRAY,
+  SEQUENCE,
+  SORT,
+  SORTBY,
+  TAKE,
+  TEXTAFTER,
+  TEXTBEFORE,
+  TEXTSPLIT,
+  TOCOL,
+  TOROW,
+  UNIQUE,
+  VSTACK,
+  WRAPCOLS,
+  WRAPROWS,
+  XLOOKUP,
+} from './dynamicArray';
 
 /** Formula-engine functions that `@formulajs/formulajs` does not implement. */
 const LOCAL_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
+  CHOOSECOLS,
+  CHOOSEROWS,
+  DROP,
+  EXPAND,
   FILTER,
+  HSTACK,
   RANDARRAY,
   SEQUENCE,
+  SORT,
   SORTBY,
+  TAKE,
+  TEXTAFTER,
+  TEXTBEFORE,
+  TEXTSPLIT,
+  TOCOL,
+  TOROW,
+  UNIQUE,
+  VSTACK,
+  WRAPCOLS,
+  WRAPROWS,
   XLOOKUP,
   ...EXCEL_FUNCTIONS,
 };
@@ -26,6 +64,7 @@ export const getCustomError = (value: ErrorTypes) => {
     '#N/A': errors.na,
     '#NAME?': errors.name,
     '#SPILL!': new Error('#SPILL!'),
+    '#CALC!': new Error('#CALC!'),
   };
 
   return res[value];

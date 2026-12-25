@@ -57,6 +57,7 @@ const errorHandlers: Record<ErrorTypes, true> = {
   '#N/A': true,
   '#NAME?': true,
   '#SPILL!': true,
+  '#CALC!': true,
   '#GETTING_DATA': true,
 };
 

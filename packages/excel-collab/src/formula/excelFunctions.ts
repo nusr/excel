@@ -401,6 +401,18 @@ function SUM(...args: unknown[]): number {
   return collectNumbers(args).reduce((sum, value) => sum + value, 0);
 }
 
+/**
+ * Excel `PERCENTOF(data_subset, data_all)`: the share a subset makes up of the whole data set.
+ * `GROUPBY` / `PIVOTBY` use it as their two-argument aggregate, where `PIVOTBY`'s `relative_to`
+ * decides which totals arrive as `data_all`.
+ */
+function PERCENTOF(subset: unknown, all: unknown): number {
+  const part = collectNumbers([subset]).reduce((sum, value) => sum + value, 0);
+  const whole = collectNumbers([all]).reduce((sum, value) => sum + value, 0);
+  if (!whole) throw error('#DIV/0!');
+  return part / whole;
+}
+
 function AVERAGE(...args: unknown[]): number {
   const numbers = collectNumbers(args);
   if (!numbers.length) throw error('#DIV/0!');
@@ -1222,6 +1234,7 @@ const BROADCAST_OVERRIDES = {
 
 /** Own implementations of range-aware functions; never broadcast. */
 const PLAIN_OVERRIDES = {
+  PERCENTOF,
   SUM,
   AVERAGE,
   MIN,

@@ -83,11 +83,11 @@ Excel-collab 是一个基于 Web 的电子表格应用程序，支持实时协�
 - **高级公式引擎**：Excel 风格公式，支持 LET/LAMBDA 局部作用域、动态数组溢出及 `#SPILL!` 检测、隐式交集运算符 `A1#`、引用交集与并集运算符、跨工作表引用、结构化表引用、循环依赖检测，以及 FormulaJS 提供的 400+ 函数
 - **Office 风格 Ribbon UI**：Home/Insert/Data/Review/View 标签页对齐 Excel Web 版，按目标重组的右键菜单（单元格 / 浮动元素 / 工作表），14 种语言国际化
 - **丰富格式设置**：字体、颜色、边框、对齐（分散 / 填充 / 跨列居中）、数字格式、主题（Office / Ocean / Forest）、命名样式、条件格式等
-- **数据功能**：带结构化引用和总计行的表格、多级排序、行列分组、迷你图、图表、冻结 / 拆分窗格、工作表保护与工作簿保护
+- **数据功能**：带结构化引用和总计行的表格、数据透视表（Insert 选项卡 / 右键菜单）、多级排序、行列分组、迷你图、图表（PDF 导出含雷达图网格与数值刻度标签、轴标题）、冻结 / 拆分窗格、工作表保护与工作簿保护
 - **高性能**：OffScreenCanvas 渲染、Web Worker 公式计算、智能差异计算
 - **文件兼容性**：支持导入 / 导出 XLSX、XLSM、XLAM、XLTM、XLTX、CSV、JSON 和 PDF
 
-支持带宏扩展名的工作簿格式，但不会执行 VBA 宏，也不会在导出时保留宏。
+带宏的工作簿在导入后再导出为 XLSM / XLAM / XLTM 时会保留 `vbaProject` 部件，但 VBA 宏始终不会执行；导出为 XLSX / XLTX 会得到无宏工作簿。
 
 ## 架构设计
 
@@ -165,12 +165,14 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - 调用 Excel 函数并正确处理参数
 - 管理循环依赖检测
 
-公式功能包括 LET/LAMBDA 局部作用域、定义名称、跨工作表引用、结构化表引用、矩形数组常量、动态数组溢出及 `#SPILL!` 检测、隐式交集 `A1#`、引用交集（空格）与并集（逗号）运算符，以及错误传播（`#REF!`、`#NAME?`、`#VALUE!`、`#NUM!`、`#SPILL!`、`#NULL!`）。目前不支持 `FILTER`、`SEQUENCE` 等动态数组生成函数、外部工作簿引用和迭代计算。完整语法与限制请参阅
+公式功能包括 LET/LAMBDA 局部作用域、定义名称、跨工作表引用、结构化表引用、矩形数组常量、动态数组溢出及 `#SPILL!` 检测、隐式交集 `A1#`、引用交集（空格）与并集（逗号）运算符，以及错误传播（`#REF!`、`#NAME?`、`#VALUE!`、`#NUM!`、`#SPILL!`、`#NULL!`、`#CALC!`）。动态数组函数支持 `FILTER`、`SEQUENCE`、`RANDARRAY`、`SORTBY`、`XLOOKUP`、`UNIQUE`、`SORT`、`TEXTSPLIT`、`HSTACK`、`VSTACK`、`TAKE`、`DROP`、`TOCOL`、`TOROW`、`CHOOSEROWS`、`CHOOSECOLS`、`EXPAND`、`WRAPROWS`、`WRAPCOLS`、`TEXTBEFORE`、`TEXTAFTER`，并支持 LAMBDA 辅助函数（`MAP`、`REDUCE`、`SCAN`、`MAKEARRAY`、`BYROW`、`BYCOL`、`ISOMITTED`）以及 `GROUPBY` 与 `PIVOTBY`（表头、带符号的总计 / 小计层级（总计与小计可置顶、可按层级逐层展开，行轴列轴一致）、排序、筛选、`field_relationship` 0（层级）/ 1（表，各字段独立排序且不出小计），`HSTACK(SUM,COUNT,…)` / `VSTACK(SUM,AVERAGE,…)` 聚合向量（每个值字段按列或按行铺开多种聚合，`VSTACK` 只支持单值列），以及由 `relative_to` 0–4 驱动的 `PERCENTOF` 占比 —— 列总计、行总计、总计、父列总计与父行总计）；外部工作簿引用（单格、区域、定义名称与表格引用）通过注册的只读快照解析；VBA 宏始终不执行，但导出带宏格式时会按字节保留宏部件。完整语法与限制请参阅
 [公式兼容性说明](./packages/excel-collab/README.md#formula-compatibility)。
 
 #### 状态管理
 
-- **控制器模式**：通过 `Controller` 类集中管理业务逻辑
+- **控制器模式**：通过 `Controller` 类集中管理业务逻辑，它持有工作簿模型，并通过编辑器 context store 暴露给组件
+- **Zustand Store**：每个 `<Excel>` 拥有独立的一组 vanilla zustand store。`core`、`activeCell`、`scroll`、`style`、`user`、`document`、`toast` 保存界面状态；`context` 保存 controller 以及协作相关依赖（`provider`、`awareness`、`whenSynced`、`userName`、`mentionDirectory`）。React Context 只负责路由 store 实例，因此同一页面可以并存多个编辑器
+- **选择器订阅**：组件通过 `useExcel(selector)`、`useCoreStore(selector)`、`useActiveCell(selector)` 等 hook 读取状态，只有所选分片变化时才重新渲染
 - **事务支持**：批量操作并支持撤销/重做
 - **事件系统**：用于组件通信的事件发射器
 - **不可变更新**：确保状态变化的可预测性
@@ -211,13 +213,21 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] `LAMBDA` 函数：用户自定义闭包，捕获参数与创建时的作用域快照
 - [x] 矩形数组常量（`{1,2;3,4}`），支持逐元素运算
 - [x] 数组常量和逐元素表达式的动态数组溢出到相邻空单元格；占用或越界返回 `#SPILL!`
+- [x] 动态数组函数：`FILTER`、`SEQUENCE`、`RANDARRAY`、`SORTBY`、`XLOOKUP`、`UNIQUE`、`SORT`、`TEXTSPLIT`、`HSTACK`、`VSTACK`、`TAKE`、`DROP`、`TOCOL`、`TOROW`、`CHOOSEROWS`、`CHOOSECOLS`、`EXPAND`、`WRAPROWS`、`WRAPCOLS`、`TEXTBEFORE`、`TEXTAFTER`
+- [x] LAMBDA 辅助函数：`MAP`、`REDUCE`、`SCAN`、`MAKEARRAY`、`BYROW`、`BYCOL`、`ISOMITTED`
+- [x] 标量函数对区域参数逐元素广播（1×1 自动解包，形状不匹配返回 `#VALUE!`）
+- [x] Excel 隐式类型转换（千分位、百分号、货币符号与日期文本；`="2024-01-15"+1` → 45307）
+- [x] `DATEVALUE` / `TIMEVALUE` 不依赖时区解析，`TEXT` 走数字格式引擎渲染
+- [x] 查找与条件聚合通配符（`*`、`?`、`~`）及大小写不敏感匹配（`VLOOKUP`、`HLOOKUP`、`COUNTIF(S)`、`SUMIF(S)`、`AVERAGEIF(S)`、`MAXIFS`、`MINIFS`）
+- [x] 遗留函数别名（`STDEV`、`VAR`、`MODE`、`RANK`、`PERCENTILE`、`QUARTILE`、`PERCENTRANK`、`COVARIANCE`）与 Excel 错误语义（`LARGE` / `SMALL` 越界 → `#NUM!`）
+- [x] 外部工作簿引用（`[Book2.xlsx]Sheet1!A1`、区域、定义名称 `[Book2.xlsx]TaxRate`、表格引用 `[Book2.xlsx]Sales[Amount]`）通过注册的只读快照解析
 - [x] 隐式交集运算符 `A1#`：从锚点单元格溢出结果，错误原样传播
 - [x] 引用交集（空格连接，如 `A1:C3 B2:D4`）与并集（括号内逗号，如 `SUM((A1,B2,C3))`）；交集要求同表范围（跨表返回 `#NULL!`）
 - [x] `INDEX`、`OFFSET`、`INDIRECT` 保留二维范围形状透传到范围参数
 - [x] 跨工作表引用
 - [x] 定义名称
 - [x] 结构化表引用（`Table1[Amount]`、`[@Amount]`、`#All`、`#Data`、`#Headers`、`#Totals`、`#This Row`）
-- [x] 循环引用检测（返回 `#REF!`；迭代计算暂未支持）
+- [x] 循环引用检测（返回 `#REF!`）；可在工作簿设置中开启迭代计算
 - [x] Web Worker 公式解析与求值
 
 ### 格式设置
@@ -236,12 +246,13 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 日期/时间格式
 - [x] 自定义格式
 - [x] 条件格式（单元格值 / 色阶 / 数据条 / 前 N 项 / 平均值 / 重复值 / 公式 / 图标集）
-- [x] 命名单元格样式与工作簿主题（Office / Ocean / Forest 主题影响引用主题的样式，直接格式优先；XLSX 保留解析后的外观）
+- [x] 命名单元格样式与工作簿主题（Office / Ocean / Forest 主题影响引用主题的样式，直接格式优先；XLSX 保留样式名、单元格样式关联、命名样式内的 `theme:` 引用（含 `tint`、第二组文字 / 背景槽位、超链接色与边框颜色）与工作簿主题；格式完全相同的命名样式各自保留独立样式条目）
 
 ### 数据操作
 
 - [x] 自动筛选
 - [x] 表格（创建 / 转换、共享元数据、条纹样式、每表独立筛选、总计行与常用汇总函数、结构化引用及重命名更新、相邻写入扩展、XLSX 往返）
+- [x] 数据透视表（Insert 选项卡或单元格右键菜单；行 / 列 / 值字段与逐字段聚合、总计行、筛选、按值字段或行标签排序、表格 / 大纲 / 紧凑布局、计算字段（如 `Sales*Qty` 的字段公式）按年 / 季 / 月 / 日或数值区间对行 / 列字段分组，以及紧凑布局按单元格缩进级别显示的小计行；定义随文档保存、同步给协作者，并以原生 XLSX 透视缓存与透视表部件往返，含 page field 与 caption filter）
 - [x] 排序（单列 / 多列）
 - [x] 删除重复项（含扩展选定区域提示）
 - [x] 合并单元格
@@ -257,9 +268,10 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 ### 可视化
 
 - [x] 图表
+- [x] 组合图（逐系列图表类型；导出为分组绘图区，XLSX 往返）
 - [x] 极坐标面积图（Excel 无原生类型，导出为最接近的填充型雷达图，导入时还原）
 - [x] 浮动图片
-- [x] 形状与文本框（矩形、圆角矩形、椭圆、三角形、箭头等预设；支持填充、线条、文字与旋转；XLSX 往返）
+- [x] 形状与文本框（矩形、圆角矩形、椭圆、三角形、箭头等预设；支持填充、线条、文字、字距与旋转；XLSX 往返）
 - [x] SmartArt（导入为静态占位形状）
 - [x] 迷你图（折线、柱形、盈亏；支持 XLSX 导入/导出）
 
@@ -282,7 +294,7 @@ Canvas 渲染系统使用 **OffScreenCanvas** 实现高性能渲染：
 - [x] 导出 CSV
 - [x] 导出 PDF（导出可见工作表，页面为栅格图像）
 
-PDF 导出和打印预览会应用每个工作表的页面设置、打印区域、重复行、页边距及页眉/页脚，并支持横向和纵向分页；画布也会按这些设置显示虚线分页符。单元格内容以栅格图像输出，因此文本不可选择；暂不包含图表、浮动图片和形状。
+PDF 导出和打印预览会应用每个工作表的页面设置、打印区域、重复行、页边距及页眉/页脚，并支持横向和纵向分页；画布也会按这些设置显示虚线分页符。单元格内容以栅格图像输出，因此文本不可选择；浮动图片、形状与文本框会按其填充色、描边、旋转和文字叠加在单元格之上（文字按词 / 汉字断行）；图表也会画到页面上，支持柱形 / 堆积柱形 / 折线 / 面积 / 堆积面积 / 散点（气泡）/ 饼图（环形、极区）/ 雷达图并应用系列配色、坐标轴标题与范围、图例、标题与组合图的分系列类型（雷达图的数值刻度沿向上的辐条打印）；形状文字在溢出时会自动缩小字号（最小到原字号一半）；drawing 里的字距（`a:rPr@spc`）在编辑器、XLSX 导出与 PDF 排版三处一致，PDF 换行宽度也把字距算进去；框内富文本 `shapeTextRuns`（同一段文字分段颜色）在编辑器、XLSX 导入与导出、PDF 排版四处一致，PDF 按 run 分段着色，形状设置对话框可按段拆分、编辑与上色。
 
 ### 其他功能
 
@@ -340,14 +352,15 @@ import 'excel-collab/style.css';
 
 ### 控制器 API
 
-访问控制器进行编程操作：
-`useExcel` 必须在 `StateContext.Provider` 内部的组件中调用。
+访问控制器进行编程操作：`useExcel` 必须在 `StateContext` 内部的组件中调用（`<Excel>` 组件已提供）。传入选择器只订阅单个字段，省略则读取整个上下文。
 
 ```tsx
 import { useExcel } from 'excel-collab';
 
-// 获取控制器实例
-const { controller } = useExcel();
+// 订阅 controller 实例
+const controller = useExcel((state) => state.controller);
+// 省略选择器可读取全部：const { controller, provider } = useExcel();
+
 const sheetId = controller.getCurrentSheetId();
 const range = { sheetId, row: 0, col: 0, rowCount: 1, colCount: 1 };
 
@@ -371,6 +384,37 @@ if (addedSheet) {
 // 公式会在值更新后自动重新计算
 controller.setCellValue('=SUM(1,2)', range);
 ```
+
+外部工作簿引用通过注册到控制器上的只读值快照解析。名称匹配忽略大小写与前导路径，单格、区域、定义名称与表格引用都能取到值：`[Book2.xlsx]Sheet1!A1`、`[Book2.xlsx]Sheet1!A1:B2`（按区域返回矩阵，快照中缺失的单元格视为空）、`[Book2.xlsx]TaxRate`、`[Book2.xlsx]Sales[Amount]`（也支持 `[#Headers]`、`[#Data]`、`[#Totals]`、`[@Amount]`，总计行取自表格部件，数据区会把它排除在外）。快照只包含值：不含样式，也不重算其中的公式。
+
+```ts
+await controller.addExternalWorkbook('Book2.xlsx', fileArrayBuffer);
+controller.getExternalWorkbookNames(); // ['Book2.xlsx']
+controller.removeExternalWorkbook('Book2.xlsx');
+```
+
+### 读取编辑器状态
+
+每个编辑器把界面状态存放在 zustand store 中。组件应只订阅自己渲染所需的分片，避免无关变化触发重渲染：
+
+```tsx
+import { useCoreStore, useActiveCell } from 'excel-collab';
+
+const currentSheetId = useCoreStore((state) => state.currentSheetId);
+const { row, col, rowCount, colCount } = useActiveCell((state) => state);
+```
+
+在 React 之外，可以不建立订阅地读取或更新同一批 store：
+
+```ts
+import { getEditorStores } from 'excel-collab';
+
+const stores = getEditorStores(controller);
+const { sheetList } = stores.core.getState();
+stores.core.setState({ ribbonTab: 'data' });
+```
+
+仅需在事件处理或副作用中取值时，可用 `useExcelStore(selector)`（`useExcel` 的非响应式版本）。
 
 ### 事件处理
 
@@ -410,7 +454,7 @@ expose(workerMethod);
 ```
 
 ```tsx
-import { ExcelEditor, StateContext, initController, Doc } from 'excel-collab';
+import { ExcelEditor, StateContext, createContextStore, initController, Doc } from 'excel-collab';
 
 const controller = initController({
   worker: new Worker(new URL('./my-worker.ts', import.meta.url), { type: 'module' }),
@@ -418,7 +462,10 @@ const controller = initController({
 });
 controller.addFirstSheet();
 
-<StateContext.Provider value={{ controller }}>
+// StateContext 承载的是 zustand store，需要用 createContextStore 包裹 controller。
+const contextStore = createContextStore({ controller });
+
+<StateContext.Provider value={contextStore}>
   <ExcelEditor />
 </StateContext.Provider>;
 ```

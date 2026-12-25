@@ -13,6 +13,8 @@ import type {
   WorkbookTheme,
   WorkbookProtection,
   WorkbookSettings,
+  VbaProjectParts,
+  SmartArtState,
 } from './model';
 import type { IRange } from './range';
 
@@ -114,6 +116,16 @@ export type ModelJSON = Omit<
   workbookTheme?: WorkbookTheme;
   workbookProtection?: WorkbookProtection;
   workbookSettings?: WorkbookSettings;
+  /**
+   * VBA parts of an imported macro-enabled package. Handed over by `importExcel` so a controller
+   * can carry them; the model keeps them in runtime-only state, so `toJSON` never returns them.
+   */
+  vbaProject?: VbaProjectParts;
+  /**
+   * SmartArt sources of an imported workbook. Handed over by `importExcel` so a controller can
+   * carry them; the model keeps them in runtime-only state, so `toJSON` never returns them.
+   */
+  smartArt?: SmartArtState;
 };
 
 export type ModelRoot = import('../protocol').SharedRoot;

@@ -1,9 +1,12 @@
 import { unzipSync, zipSync } from 'fflate';
+import { EUnderLine, type EHorizontalAlign, type EVerticalAlign } from '../../types';
 import type {
   AutoFilterItem,
+  BorderType,
   ConditionalFormatRule,
   FilterCondition,
   FilterValue,
+  NamedStyle,
   StyleType,
   ValidationOperator,
   ChartType,
@@ -13,6 +16,11 @@ import type {
   SparklineType,
   ShapeType,
   WorkbookProtection,
+  WorkbookTheme,
+  VbaProjectParts,
+  SmartArtPart,
+  SmartArtRole,
+  SmartArtSource,
 } from '../../types';
 import {
   intToColumnName,
@@ -23,7 +31,11 @@ import {
   decodeUnsupportedProtectionHash,
   isUnsupportedProtectionHash,
   isModernAlgorithm,
+  DEFAULT_FORMAT_CODE,
+  DEFAULT_WORKBOOK_THEME,
+  NUMBER_FORMAT_LIST,
 } from '../../util';
+import { BORDER_TYPES, HORIZONTAL, VERTICAL } from './excelizeStyle';
 
 /**
  * Reads and patches the parts of an .xlsx package that excelize-wasm does not expose:
@@ -63,10 +75,15 @@ function resolvePackagePath(base: string, target: string): string {
   return parts.join('/');
 }
 
+/** `<part>_rels/<name>.rels` for a package part. */
+function relationshipPartPath(path: string): string {
+  const slash = path.lastIndexOf('/');
+  return `${path.slice(0, slash)}/_rels/${path.slice(slash + 1)}.rels`;
+}
+
 function relationshipTargets(files: Parts, path: string): Record<string, string> {
   const slash = path.lastIndexOf('/');
-  const relationshipPath = `${path.slice(0, slash)}/_rels/${path.slice(slash + 1)}.rels`;
-  const data = files[relationshipPath];
+  const data = files[relationshipPartPath(path)];
   if (!data) return {};
   return Object.fromEntries(
     descendants(parseXml(decoder.decode(data)), 'Relationship').map((relationship) => [
@@ -418,6 +435,8 @@ function shapeTextAndFont(sp: Element): {
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
+  spacing?: number;
+  runs?: Array<{ text: string; color?: string }>;
 } {
   const body = children(sp, 'txBody')[0];
   if (!body) return {};
@@ -428,15 +447,36 @@ function shapeTextAndFont(sp: Element): {
         .join(''),
     )
     .join('\n');
-  const run = descendants(body, 'rPr')[0];
+  const run = descendants(body, 'rPr')[0] ?? descendants(body, 'defRPr')[0];
   const size = Number(attr(run, 'sz')) / 100;
   const color = solidFillColor(children(run, 'solidFill')[0]);
+  // `spc` is stored in hundredths of a point; the model keeps points.
+  const spacing = Number(attr(run, 'spc')) / 100;
+  // Rich text: several runs inside one paragraph, each with its own color. The flattened `text`
+  // above keeps the whole line; the runs keep the pieces so the editor can paint them separately.
+  const paragraphs = children(body, 'p');
+  const runs =
+    paragraphs.length === 1
+      ? children(paragraphs[0], 'r')
+          .map((item) => {
+            const value = descendants(item, 't')
+              .map((piece) => piece.textContent ?? '')
+              .join('');
+            const runColor = solidFillColor(children(children(item, 'rPr')[0], 'solidFill')[0]);
+            return { text: value, ...(runColor ? { color: runColor } : {}) };
+          })
+          .filter((item) => item.text !== '')
+      : [];
+  const coloredRuns =
+    runs.length > 1 && runs.filter((item) => item.color).length > 1 ? runs : undefined;
   return {
     ...(text.trim() ? { text } : {}),
     ...(color ? { color } : {}),
     ...(Number.isFinite(size) && size > 0 ? { fontSize: size } : {}),
     ...(['1', 'true'].includes(attr(run, 'b')) ? { bold: true } : {}),
     ...(['1', 'true'].includes(attr(run, 'i')) ? { italic: true } : {}),
+    ...(Number.isFinite(spacing) && spacing ? { spacing } : {}),
+    ...(coloredRuns ? { runs: coloredRuns } : {}),
   };
 }
 
@@ -490,10 +530,119 @@ function parseShape(anchor: Element, sheetId: string): DrawingElement | undefine
     ...(text.fontSize ? { shapeFontSize: text.fontSize } : {}),
     ...(text.bold ? { shapeFontBold: true } : {}),
     ...(text.italic ? { shapeFontItalic: true } : {}),
+    ...(text.spacing ? { shapeTextSpacing: text.spacing } : {}),
+    ...(text.runs ? { shapeTextRuns: text.runs } : {}),
   };
 }
 
 /** SmartArt is not editable here, so it is imported as a static placeholder shape. */
+const RELATIONSHIPS_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const DRAWING_NAMESPACE = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const DIAGRAMS_DIR = 'xl/diagrams';
+const SMART_ART_ROLES: SmartArtRole[] = ['data', 'layout', 'quickStyle', 'colors'];
+/** `dgm:relIds` attribute holding the id of each diagram part. */
+const SMART_ART_REL_IDS: Record<SmartArtRole, string> = {
+  data: 'dm',
+  layout: 'lo',
+  quickStyle: 'qs',
+  colors: 'cs',
+};
+const SMART_ART_RELATIONSHIP_TYPES: Record<SmartArtRole, string> = {
+  data: `${RELATIONSHIPS_NS}/diagramData`,
+  layout: `${RELATIONSHIPS_NS}/diagramLayout`,
+  quickStyle: `${RELATIONSHIPS_NS}/diagramQuickStyle`,
+  colors: `${RELATIONSHIPS_NS}/diagramColors`,
+};
+const SMART_ART_CONTENT_TYPES: Record<SmartArtPart['kind'], string> = {
+  data: 'application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml',
+  layout: 'application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml',
+  quickStyle: 'application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml',
+  colors: 'application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml',
+  other: 'application/vnd.openxmlformats-officedocument.drawingml.diagramDrawing+xml',
+};
+
+/** SmartArt captured at import, plus the placeholder it was turned into. */
+type SmartArtCapture = Omit<SmartArtSource, 'uuid'> & {
+  /** Index of the placeholder among the drawings the sheet produced. */
+  placeholderIndex: number;
+};
+
+function anchorElements(doc: Document): Element[] {
+  return Array.from(doc.querySelectorAll('*')).filter(
+    (element) => element.localName === 'twoCellAnchor' || element.localName === 'oneCellAnchor',
+  );
+}
+
+function relationshipAttr(node: Element | undefined, name: string): string {
+  if (!node) return '';
+  return node.getAttributeNS(RELATIONSHIPS_NS, name) || attr(node, `r:${name}`);
+}
+
+/** Serializes a single element, namespace declarations included, so it can be parsed on its own. */
+function standaloneXml(element: Element): string {
+  return new XMLSerializer().serializeToString(element);
+}
+
+/** Content types the package declares per part, so copies keep the type the source used. */
+function contentTypeOverrides(files: Parts): Record<string, string> {
+  const data = files[CONTENT_TYPES_PART];
+  if (!data) return {};
+  const result: Record<string, string> = {};
+  for (const override of descendants(parseXml(decoder.decode(data)), 'Override')) {
+    const partName = attr(override, 'PartName').replace(/^\//, '');
+    if (partName) result[partName] = attr(override, 'ContentType');
+  }
+  return result;
+}
+
+/**
+ * Reads everything needed to write a SmartArt diagram back: the `<xdr:graphicFrame>` markup, the
+ * `dgm:relIds` ids it uses and the diagram parts those ids point at. Editing a diagram is not
+ * supported, so the bytes are only carried across the round trip.
+ */
+function captureSmartArt(
+  files: Parts,
+  drawingPath: string,
+  anchor: Element,
+): Omit<SmartArtSource, 'uuid'> | undefined {
+  const frame = children(anchor, 'graphicFrame')[0];
+  const relIds = descendants(frame, 'relIds')[0];
+  if (!frame || !relIds) return undefined;
+  const targets = relationshipTargets(files, drawingPath);
+  const overrides = contentTypeOverrides(files);
+  const parts: SmartArtPart[] = [];
+  const seen = new Set<string>();
+  const add = (path: string, kind: SmartArtPart['kind']) => {
+    const bytes = files[path];
+    if (!bytes || seen.has(path)) return;
+    seen.add(path);
+    const contentType = overrides[path];
+    parts.push({
+      name: path.slice(DIAGRAMS_DIR.length + 1),
+      kind,
+      bytes,
+      ...(contentType ? { contentType } : {}),
+    });
+  };
+  const relationshipIds: Partial<Record<SmartArtRole, string>> = {};
+  for (const role of SMART_ART_ROLES) {
+    const id = relationshipAttr(relIds, SMART_ART_REL_IDS[role]);
+    const path = targets[id];
+    if (!id || !path) continue;
+    relationshipIds[role] = id;
+    add(path, role);
+    const relsPath = relationshipPartPath(path);
+    if (!files[relsPath]) continue;
+    add(relsPath, 'other');
+    // A diagram data part points at its pre-rendered drawing through its own relationships.
+    for (const target of Object.values(relationshipTargets(files, path))) {
+      if (target.startsWith(`${DIAGRAMS_DIR}/`)) add(target, 'other');
+    }
+  }
+  if (!parts.some((part) => part.kind === 'data')) return undefined;
+  return { frame: standaloneXml(frame), relationshipIds, parts };
+}
+
 function parseSmartArt(anchor: Element, sheetId: string): DrawingElement | undefined {
   const frame = children(anchor, 'graphicFrame')[0];
   if (!frame || !descendants(frame, 'relIds').length) return undefined;
@@ -522,19 +671,29 @@ function parseSmartArt(anchor: Element, sheetId: string): DrawingElement | undef
   };
 }
 
-function parseShapes(files: Parts, sheetPath: string, sheetId: string): DrawingElement[] {
+function parseDrawing(
+  files: Parts,
+  sheetPath: string,
+  sheetId: string,
+): { drawings: DrawingElement[]; smartArt: SmartArtCapture[] } {
   const drawingPath = drawingPartPath(files, sheetPath);
   const drawingData = drawingPath ? files[drawingPath] : undefined;
-  if (!drawingData) return [];
-  const doc = parseXml(decoder.decode(drawingData));
-  const result: DrawingElement[] = [];
-  for (const anchor of Array.from(doc.querySelectorAll('*')).filter(
-    (element) => element.localName === 'twoCellAnchor' || element.localName === 'oneCellAnchor',
-  )) {
-    const shape = parseShape(anchor, sheetId) ?? parseSmartArt(anchor, sheetId);
-    if (shape) result.push(shape);
+  if (!drawingPath || !drawingData) return { drawings: [], smartArt: [] };
+  const drawings: DrawingElement[] = [];
+  const smartArt: SmartArtCapture[] = [];
+  for (const anchor of anchorElements(parseXml(decoder.decode(drawingData)))) {
+    const shape = parseShape(anchor, sheetId);
+    if (shape) {
+      drawings.push(shape);
+      continue;
+    }
+    const placeholder = parseSmartArt(anchor, sheetId);
+    if (!placeholder) continue;
+    const capture = captureSmartArt(files, drawingPath, anchor);
+    if (capture) smartArt.push({ ...capture, placeholderIndex: drawings.length });
+    drawings.push(placeholder);
   }
-  return result;
+  return { drawings, smartArt };
 }
 
 /** Maps worksheet names to the package path of their sheet XML. */
@@ -589,6 +748,287 @@ export function parseDxfs(files: Parts): Array<Partial<StyleType>> {
     if (fillColor) result.fillColor = fillColor;
     return result;
   });
+}
+
+const THEME_PART = 'xl/theme/theme1.xml';
+const STYLE_PART = 'xl/styles.xml';
+
+/** `<a:clrScheme>` slots that map onto a `WorkbookTheme` colour key. */
+const THEME_COLOR_SLOTS: Record<string, string> = {
+  dk1: 'text1',
+  lt1: 'background1',
+  dk2: 'text2',
+  lt2: 'background2',
+  accent1: 'accent1',
+  accent2: 'accent2',
+  accent3: 'accent3',
+  accent4: 'accent4',
+  accent5: 'accent5',
+  accent6: 'accent6',
+  hlink: 'hyperlink',
+  folHlink: 'followedHyperlink',
+};
+
+/**
+ * `WorkbookTheme` colour keys and the index a `<color theme="N"/>` reference uses. OOXML numbers
+ * the `clrScheme` slots lt1, dk1, lt2, dk2, accent1…6, hlink, followedLink, so the text and
+ * background slots come first and the accents start at 4.
+ */
+const THEME_COLOR_INDEXES: Record<string, number> = {
+  background1: 0,
+  text1: 1,
+  background2: 2,
+  text2: 3,
+  accent1: 4,
+  accent2: 5,
+  accent3: 6,
+  accent4: 7,
+  accent5: 8,
+  accent6: 9,
+  hyperlink: 10,
+  followedHyperlink: 11,
+};
+
+const THEME_INDEX_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(THEME_COLOR_INDEXES).map(([key, index]) => [String(index), key]),
+);
+
+/**
+ * Parses a `theme:accent1` / `theme:accent1;tint=0.4` style value into the OOXML
+ * `<color theme="N" tint="T"/>` reference it came from.
+ */
+function parseThemeColor(value: string | undefined): { index: number; tint?: number } | undefined {
+  if (!value?.startsWith('theme:')) return undefined;
+  const [key, ...options] = value.slice('theme:'.length).split(';');
+  const index = THEME_COLOR_INDEXES[key.trim().toLowerCase()];
+  if (index === undefined) return undefined;
+  const tint = options
+    .map((option) => option.split('='))
+    .find(([name]) => name?.trim().toLowerCase() === 'tint')?.[1];
+  const parsed = tint === undefined ? Number.NaN : Number(tint);
+  return Number.isFinite(parsed) && parsed !== 0 ? { index, tint: parsed } : { index };
+}
+
+/** The theme typeface of a `theme:major` / `theme:minor` font family. */
+function themeTypeface(value: string | undefined): string | undefined {
+  const key = value?.toLowerCase();
+  if (key === 'theme:major') return '+mj-lt';
+  if (key === 'theme:minor') return '+mn-lt';
+  return undefined;
+}
+
+/** `+mn-lt` / `+mj-ea` style typefaces are references into the theme's font scheme. */
+function themeFontFamily(typeface: string): string | undefined {
+  if (/^\+mj-/i.test(typeface)) return 'theme:major';
+  if (/^\+mn-/i.test(typeface)) return 'theme:minor';
+  return undefined;
+}
+
+function schemeColor(node: Element | undefined): string | undefined {
+  const srgb = srgbColor(children(node, 'srgbClr')[0]);
+  if (srgb) return srgb;
+  const last = attr(children(node, 'sysClr')[0], 'lastClr');
+  return /^[0-9a-f]{6}$/i.test(last) ? `#${last.toUpperCase()}` : undefined;
+}
+
+function schemeFont(block: Element | undefined): string | undefined {
+  const typeface = attr(children(block, 'latin')[0], 'typeface').trim();
+  return typeface || undefined;
+}
+
+/**
+ * Reads `xl/theme/theme1.xml` back into a `WorkbookTheme`. Excel names the part after the theme
+ * plus a " Theme" suffix ("Office Theme"), which is stripped so files written by Excel map onto
+ * the built-in theme catalogue.
+ */
+export function parseWorkbookTheme(files: Parts): WorkbookTheme | undefined {
+  const data = files[THEME_PART];
+  if (!data) return undefined;
+  const doc = parseXml(decoder.decode(data));
+  const theme = descendants(doc, 'theme')[0];
+  const scheme = descendants(doc, 'clrScheme')[0];
+  if (!theme || !scheme) return undefined;
+  const colors: Record<string, string> = {};
+  for (const [slot, key] of Object.entries(THEME_COLOR_SLOTS)) {
+    const color = schemeColor(children(scheme, slot)[0]);
+    if (color) colors[key] = color;
+  }
+  if (!Object.keys(colors).length) return undefined;
+  const fontScheme = descendants(doc, 'fontScheme')[0];
+  const name = (attr(theme, 'name') || attr(scheme, 'name')).replace(/\s+theme$/i, '').trim();
+  return {
+    name: name || DEFAULT_WORKBOOK_THEME.name,
+    colors,
+    fonts: {
+      major: schemeFont(children(fontScheme, 'majorFont')[0]) ?? DEFAULT_WORKBOOK_THEME.fonts.major,
+      minor: schemeFont(children(fontScheme, 'minorFont')[0]) ?? DEFAULT_WORKBOOK_THEME.fonts.minor,
+    },
+  };
+}
+
+function booleanElement(node: Element, local: string): boolean | undefined {
+  const element = children(node, local)[0];
+  if (!element) return undefined;
+  return !['0', 'false'].includes(attr(element, 'val').toLowerCase());
+}
+
+/**
+ * Reads the colour of a `<color>` / `<fgColor>` element. With `themeRefs` a `<color theme="N"/>`
+ * reference is kept as `theme:accent1` instead of being dropped, so named styles can round trip
+ * it; cells keep reading the resolved `rgb` value.
+ */
+function colorValue(node: Element | undefined, themeRefs: boolean): string | undefined {
+  if (themeRefs) {
+    const key = THEME_INDEX_COLORS[attr(node, 'theme').trim()];
+    if (key) {
+      const tint = Number(attr(node, 'tint').trim());
+      // Tint is kept on the reference so a named style keeps following the theme.
+      return Number.isFinite(tint) && tint !== 0 ? `theme:${key};tint=${tint}` : `theme:${key}`;
+    }
+  }
+  return argb(node);
+}
+
+function parseFontXml(node: Element | undefined, themeRefs = false): Partial<StyleType> {
+  const result: Partial<StyleType> = {};
+  if (!node) return result;
+  const size = Number(attr(children(node, 'sz')[0], 'val'));
+  if (Number.isFinite(size) && size > 0) result.fontSize = size;
+  const family = attr(children(node, 'name')[0], 'val');
+  if (family) result.fontFamily = (themeRefs && themeFontFamily(family)) || family;
+  if (booleanElement(node, 'b')) result.isBold = true;
+  if (booleanElement(node, 'i')) result.isItalic = true;
+  if (booleanElement(node, 'strike')) result.isStrike = true;
+  const underline = children(node, 'u')[0];
+  if (underline) {
+    result.underline = attr(underline, 'val').toLowerCase().includes('double')
+      ? EUnderLine.DOUBLE
+      : EUnderLine.SINGLE;
+  }
+  const color = colorValue(children(node, 'color')[0], themeRefs);
+  if (color) result.fontColor = color;
+  return result;
+}
+
+function parseFillXml(node: Element | undefined, themeRefs = false): Partial<StyleType> {
+  const pattern = children(node, 'patternFill')[0];
+  if (!pattern || attr(pattern, 'patternType') === 'none') return {};
+  const color =
+    colorValue(children(pattern, 'fgColor')[0], themeRefs) ??
+    colorValue(children(pattern, 'bgColor')[0], themeRefs);
+  return color ? { fillColor: color } : {};
+}
+
+function parseBorderXml(node: Element | undefined, themeRefs = false): Partial<StyleType> {
+  const result: Partial<StyleType> = {};
+  if (!node) return result;
+  for (const [local, key] of BORDER_SIDE_KEYS) {
+    const side = children(node, local)[0];
+    const type = attr(side, 'style');
+    if (!BORDER_TYPES.includes(type as BorderType)) continue;
+    const color = colorValue(children(side, 'color')[0], themeRefs) ?? '#000000';
+    result[key] = { type: type as BorderType, color };
+  }
+  return result;
+}
+
+const BORDER_SIDE_KEYS = [
+  ['left', 'borderLeft'],
+  ['right', 'borderRight'],
+  ['top', 'borderTop'],
+  ['bottom', 'borderBottom'],
+] as const;
+
+type StyleSheetParts = {
+  fonts: Array<Partial<StyleType>>;
+  fills: Array<Partial<StyleType>>;
+  borders: Array<Partial<StyleType>>;
+  numberFormats: Record<number, string>;
+};
+
+/** Resolves the `fontId` / `fillId` / `borderId` / `numFmtId` references of an `<xf>`. */
+function parseXfStyle(xf: Element | undefined, parts: StyleSheetParts): Partial<StyleType> {
+  if (!xf) return {};
+  const result: Partial<StyleType> = {
+    ...parts.fonts[Number(attr(xf, 'fontId'))],
+    ...parts.fills[Number(attr(xf, 'fillId'))],
+    ...parts.borders[Number(attr(xf, 'borderId'))],
+  };
+  const numFmtId = Number(attr(xf, 'numFmtId') || 0);
+  const formatCode =
+    parts.numberFormats[numFmtId] ??
+    NUMBER_FORMAT_LIST.find((item) => item.id === numFmtId)?.formatCode;
+  if (formatCode && formatCode !== DEFAULT_FORMAT_CODE) result.numberFormat = formatCode;
+  const alignment = children(xf, 'alignment')[0];
+  if (alignment) {
+    const horizontal = HORIZONTAL.indexOf(attr(alignment, 'horizontal'));
+    if (horizontal >= 0) result.horizontalAlign = horizontal as EHorizontalAlign;
+    const vertical = VERTICAL.indexOf(attr(alignment, 'vertical'));
+    if (vertical >= 0) result.verticalAlign = vertical as EVerticalAlign;
+    if (['1', 'true'].includes(attr(alignment, 'wrapText').toLowerCase())) result.isWrapText = true;
+    const indent = Number(attr(alignment, 'indent'));
+    if (Number.isFinite(indent) && indent > 0) result.indent = indent;
+    const rotation = Number(attr(alignment, 'textRotation'));
+    if (Number.isFinite(rotation) && rotation && Math.abs(rotation) <= 90) {
+      result.textRotation = rotation;
+    }
+  }
+  if (['0', 'false'].includes(attr(children(xf, 'protection')[0], 'locked').toLowerCase())) {
+    result.locked = false;
+  }
+  return result;
+}
+
+/**
+ * Reads the named styles of `xl/styles.xml`: `<cellStyles>` holds the names and their
+ * `<cellStyleXfs>` index, and each `<cellXfs>` entry that points at one of those `xfId`s
+ * identifies the named style its cells were written with.
+ */
+export function parseNamedStyles(files: Parts): {
+  namedStyles: NamedStyle[];
+  styleNames: Record<number, string>;
+} {
+  const data = files[STYLE_PART];
+  if (!data) return { namedStyles: [], styleNames: {} };
+  const doc = parseXml(decoder.decode(data));
+  const root = doc.documentElement;
+  const parts: StyleSheetParts = {
+    // Named styles keep `theme:` colour and font references so they alone stay theme-aware.
+    fonts: children(children(root, 'fonts')[0], 'font').map((font) => parseFontXml(font, true)),
+    fills: children(children(root, 'fills')[0], 'fill').map((fill) => parseFillXml(fill, true)),
+    borders: children(children(root, 'borders')[0], 'border').map((border) =>
+      parseBorderXml(border, true),
+    ),
+    numberFormats: Object.fromEntries(
+      children(children(root, 'numFmts')[0], 'numFmt').map((item) => [
+        Number(attr(item, 'numFmtId')),
+        attr(item, 'formatCode'),
+      ]),
+    ),
+  };
+  const styleXfs = children(children(root, 'cellStyleXfs')[0], 'xf');
+  const namesByXfId: Record<number, string> = {};
+  const namedStyles: NamedStyle[] = [];
+  for (const entry of children(children(root, 'cellStyles')[0], 'cellStyle')) {
+    const name = attr(entry, 'name').trim();
+    const builtinId = attr(entry, 'builtinId');
+    // Excel's own "Normal" style carries no formatting; built-in styles are skipped as well.
+    if (!name || name.length > 255 || name.toLowerCase() === 'normal') continue;
+    if (!entry.hasAttribute('xfId') || (builtinId && Number(builtinId) !== 0)) continue;
+    const xfId = Number(attr(entry, 'xfId'));
+    // Duplicate names would be rejected by the model, and one xf can only be one named style.
+    if (!Number.isInteger(xfId) || namesByXfId[xfId] !== undefined) continue;
+    if (namedStyles.some((style) => style.name.toLowerCase() === name.toLowerCase())) continue;
+    namesByXfId[xfId] = name;
+    namedStyles.push({ name, style: parseXfStyle(styleXfs[xfId], parts) });
+  }
+  const styleNames: Record<number, string> = {};
+  children(children(root, 'cellXfs')[0], 'xf').forEach((xf, index) => {
+    if (!xf.hasAttribute('xfId')) return;
+    const name = namesByXfId[Number(attr(xf, 'xfId'))];
+    if (name) styleNames[index] = name;
+  });
+  return { namedStyles, styleNames };
 }
 
 const OPERATORS: Record<string, string> = {
@@ -895,11 +1335,41 @@ export function parseWorkbookProtection(doc: Document): WorkbookProtection | und
   return Object.keys(result).length ? result : undefined;
 }
 
-export function readSheetExtras(data: Uint8Array) {
-  const files = unzipSync(data);
-  const paths = sheetPaths(files);
-  const dxfs = parseDxfs(files);
-  const tables = Object.fromEntries(
+const VBA_PROJECT_PART = 'xl/vbaProject.bin';
+const VBA_SIGNATURE_PART = 'xl/vbaProjectSignature.bin';
+const VBA_PROJECT_CONTENT_TYPE = 'application/vnd.ms-office.vbaProject';
+const VBA_SIGNATURE_CONTENT_TYPE = 'application/vnd.ms-office.vbaProjectSignature';
+const VBA_PROJECT_RELATIONSHIP =
+  'http://schemas.microsoft.com/office/2006/relationships/vbaProject';
+const VBA_SIGNATURE_RELATIONSHIP =
+  'http://schemas.microsoft.com/office/2006/relationships/vbaProjectSignature';
+const CONTENT_TYPES_PART = '[Content_Types].xml';
+const WORKBOOK_RELS_PART = 'xl/_rels/workbook.xml.rels';
+
+/**
+ * Reads the macro payload of an imported package. The bytes are never parsed or run, they are
+ * only carried across the import so export can write the package back unchanged.
+ */
+export function readVbaProject(files: Parts): VbaProjectParts | undefined {
+  const project = files[VBA_PROJECT_PART];
+  if (!project?.length) return undefined;
+  const signature = files[VBA_SIGNATURE_PART];
+  return { project, ...(signature?.length ? { signature } : {}) };
+}
+
+export type TableMetadata = {
+  totalRow: boolean;
+  columns: Array<{ name?: string; totalFunction?: string }>;
+  filters: Record<string, FilterValue>;
+};
+
+/**
+ * Reads the table parts of a package: name, totals row flag, column captions with their totals
+ * function, and the auto filter each table carries. Header-row values live in the sheet itself;
+ * this only exposes the table definition.
+ */
+export function parseTables(files: Record<string, Uint8Array>): Record<string, TableMetadata> {
+  return Object.fromEntries(
     Object.entries(files)
       .filter(([path]) => /^xl\/tables\/table\d+\.xml$/.test(path))
       .flatMap(([, bytes]) => {
@@ -932,6 +1402,31 @@ export function readSheetExtras(data: Uint8Array) {
         ];
       }),
   );
+}
+
+/** Reads table metadata straight from the package bytes. */
+export function readTableMetadata(data: Uint8Array): Record<string, TableMetadata> {
+  return parseTables(unzipSync(data));
+}
+
+export function readSheetExtras(data: Uint8Array) {
+  const files = unzipSync(data);
+  const paths = sheetPaths(files);
+  const dxfs = parseDxfs(files);
+  const tables = parseTables(files);
+  // Drawings are parsed once per sheet: shapes and SmartArt share the same part.
+  const parsedDrawings = new Map<string, ReturnType<typeof parseDrawing>>();
+  const parsedDrawing = (sheetName: string, sheetId: string) => {
+    const key = `${sheetId}\u0000${sheetName}`;
+    const cached = parsedDrawings.get(key);
+    if (cached) return cached;
+    const path = paths[sheetName];
+    const parsed = path
+      ? parseDrawing(files, path, sheetId)
+      : { drawings: [] as DrawingElement[], smartArt: [] as SmartArtCapture[] };
+    parsedDrawings.set(key, parsed);
+    return parsed;
+  };
   return {
     sheet(name: string) {
       const path = paths[name];
@@ -1002,13 +1497,26 @@ export function readSheetExtras(data: Uint8Array) {
       const xml = files['xl/workbook.xml'];
       return xml ? parseWorkbookProtection(parseXml(decoder.decode(xml))) : undefined;
     },
+    namedStyles() {
+      return parseNamedStyles(files);
+    },
+    workbookTheme() {
+      return parseWorkbookTheme(files);
+    },
+    /** Raw VBA parts of a macro-enabled package; `undefined` for a macro-free one. */
+    vbaProject() {
+      return readVbaProject(files);
+    },
     charts(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
       const path = paths[sheetName];
       return path ? parseCharts(files, path, sheetId, nameToId) : [];
     },
     shapes(sheetName: string, sheetId: string) {
-      const path = paths[sheetName];
-      return path ? parseShapes(files, path, sheetId) : [];
+      return parsedDrawing(sheetName, sheetId).drawings;
+    },
+    /** SmartArt of a sheet: a placeholder drawing plus the raw source export restores it from. */
+    smartArt(sheetName: string, sheetId: string) {
+      return parsedDrawing(sheetName, sheetId).smartArt;
     },
     sparklines(sheetName: string, sheetId: string, nameToId: Record<string, string>) {
       const path = paths[sheetName];
@@ -1326,7 +1834,15 @@ export function injectChartOptions(
 /** Excelize writes every shape's text left/top aligned and without rotation. */
 export function injectShapeOptions(
   data: Uint8Array,
-  sheets: Array<{ sheetName: string; shapes: Array<{ rotation?: number; textBox?: boolean }> }>,
+  sheets: Array<{
+    sheetName: string;
+    shapes: Array<{
+      rotation?: number;
+      textBox?: boolean;
+      letterSpacing?: number;
+      runs?: Array<{ text: string; color?: string }>;
+    }>;
+  }>,
 ): Uint8Array {
   const targets = sheets.filter((sheet) => sheet.shapes.length > 0);
   if (!targets.length) return data;
@@ -1369,6 +1885,28 @@ export function injectShapeOptions(
           paragraph.insertBefore(paragraphProperties, paragraph.firstChild);
         }
         paragraphProperties.setAttribute('algn', options.textBox ? 'l' : 'ctr');
+        updated = true;
+      }
+      if (options.letterSpacing) {
+        const spc = String(Math.round(options.letterSpacing * 100));
+        for (const name of ['rPr', 'endParaRPr', 'defRPr']) {
+          for (const run of descendants(sp, name)) {
+            run.setAttribute('spc', spc);
+            updated = true;
+          }
+        }
+      }
+      // Excelize writes each rich-text run as its own paragraph; a real rich-text shape keeps
+      // the runs inside one paragraph. Merge them back so the runs stay on a single line.
+      const paragraphs = descendants(sp, 'p');
+      if (options.runs && options.runs.length > 1 && paragraphs.length === options.runs.length) {
+        const target = paragraphs[0];
+        for (const extra of paragraphs.slice(1)) {
+          for (const run of Array.from(children(extra, 'r'))) {
+            target.appendChild(run);
+          }
+          extra.remove();
+        }
         updated = true;
       }
     }
@@ -1584,6 +2122,613 @@ export function injectWorkbookProtection(
     }
   }
   files['xl/workbook.xml'] = encoder.encode(xml);
+  return zipSync(files);
+}
+
+function hexColor(value: string): string | undefined {
+  const hex = value.replace(/^#/, '').toUpperCase();
+  return /^[0-9A-F]{6}$/.test(hex) ? hex : undefined;
+}
+
+/** Rewrites the `<a:theme>` part in place so Excel keeps its full format scheme and namespaces. */
+export function patchThemeXml(xml: string, theme: WorkbookTheme): string {
+  const name = escapeXml(theme.name);
+  let updated = xml.replace(
+    /(<(?:[A-Za-z0-9]+:)?(?:theme|clrScheme|fontScheme|fmtScheme)\b[^>]*?)\sname="[^"]*"/g,
+    (_, head: string) => `${head} name="${name}"`,
+  );
+  for (const [slot, key] of Object.entries(THEME_COLOR_SLOTS)) {
+    const hex = hexColor(theme.colors[key] ?? '');
+    if (!hex) continue;
+    const pattern = new RegExp(
+      `<((?:[A-Za-z0-9]+:)?)${slot}\\b[^>]*?(?:/>|>[\\s\\S]*?</\\1${slot}>)`,
+    );
+    updated = updated.replace(
+      pattern,
+      (_, prefix: string) =>
+        `<${prefix}${slot}><${prefix}srgbClr val="${hex}"/></${prefix}${slot}>`,
+    );
+  }
+  for (const [block, typeface] of [
+    ['majorFont', theme.fonts.major],
+    ['minorFont', theme.fonts.minor],
+  ] as const) {
+    if (!typeface) continue;
+    const pattern = new RegExp(
+      `(<(?:[A-Za-z0-9]+:)?${block}\\b[^>]*>[\\s\\S]*?<)((?:[A-Za-z0-9]+:)?latin)\\b([^>]*?)(/?>)`,
+    );
+    updated = updated.replace(
+      pattern,
+      (_, head: string, tag: string, attrs: string, close: string) => {
+        const value = escapeXml(typeface);
+        const next = /\btypeface="[^"]*"/.test(attrs)
+          ? attrs.replace(/\btypeface="[^"]*"/, `typeface="${value}"`)
+          : `${attrs} typeface="${value}"`;
+        return `${head}${tag}${next}${close}`;
+      },
+    );
+  }
+  return updated;
+}
+
+export type WorkbookNamedStyleXf = {
+  name: string;
+  styleIndex: number;
+  /** The named style definition, so `theme:` references can be written back as theme references. */
+  style?: Partial<StyleType>;
+};
+
+function appendChildElement(doc: Document, parent: Element, local: string): Element {
+  const element = parent.namespaceURI
+    ? doc.createElementNS(parent.namespaceURI, parent.prefix ? `${parent.prefix}:${local}` : local)
+    : doc.createElement(local);
+  parent.appendChild(element);
+  return element;
+}
+
+/**
+ * Sets the `theme` (and optional `tint`) attributes of a colour element, dropping any concrete
+ * colour it carried.
+ */
+function setThemeColor(element: Element, index: number, tint?: number) {
+  element.removeAttribute('rgb');
+  element.removeAttribute('indexed');
+  element.removeAttribute('auto');
+  element.setAttribute('theme', String(index));
+  if (tint === undefined) element.removeAttribute('tint');
+  else element.setAttribute('tint', String(tint));
+}
+
+/**
+ * Copies a `<font>` entry so it references the theme's colour / typeface, and returns its index.
+ * The copy keeps the resolved formatting as a base; the original entry stays untouched because
+ * the cell `xf`s keep pointing at it.
+ */
+function appendThemeFont(
+  doc: Document,
+  fonts: Element,
+  sourceId: number,
+  style: Partial<StyleType>,
+): number | undefined {
+  const source = children(fonts, 'font')[sourceId];
+  const reference = parseThemeColor(style.fontColor);
+  const typeface = themeTypeface(style.fontFamily);
+  if (!source || (reference === undefined && !typeface)) return undefined;
+  const clone = source.cloneNode(true) as Element;
+  if (typeface) {
+    const name = children(clone, 'name')[0] ?? appendChildElement(doc, clone, 'name');
+    name.setAttribute('val', typeface);
+  }
+  if (reference) {
+    setThemeColor(
+      children(clone, 'color')[0] ?? appendChildElement(doc, clone, 'color'),
+      reference.index,
+      reference.tint,
+    );
+  }
+  fonts.appendChild(clone);
+  return children(fonts, 'font').length - 1;
+}
+
+/** Copies a `<fill>` entry so its pattern colour references the theme, and returns its index. */
+function appendThemeFill(
+  doc: Document,
+  fills: Element,
+  sourceId: number,
+  style: Partial<StyleType>,
+): number | undefined {
+  const reference = parseThemeColor(style.fillColor);
+  const source = children(fills, 'fill')[sourceId];
+  const pattern = children(source, 'patternFill')[0];
+  if (!reference || !pattern) return undefined;
+  const clone = source.cloneNode(true) as Element;
+  const clonedPattern = children(clone, 'patternFill')[0];
+  const color =
+    children(clonedPattern, 'fgColor')[0] ?? appendChildElement(doc, clonedPattern, 'fgColor');
+  setThemeColor(color, reference.index, reference.tint);
+  fills.appendChild(clone);
+  return children(fills, 'fill').length - 1;
+}
+
+/** Copies a `<border>` entry so its themed sides reference the theme, and returns its index. */
+function appendThemeBorder(
+  doc: Document,
+  borders: Element,
+  sourceId: number,
+  style: Partial<StyleType>,
+): number | undefined {
+  const sides = BORDER_SIDE_KEYS.flatMap(([local, key]) => {
+    const border = style[key];
+    const reference = parseThemeColor(border?.color);
+    return reference && border ? [{ local, reference, type: border.type }] : [];
+  });
+  const source = children(borders, 'border')[sourceId];
+  if (!source || sides.length === 0) return undefined;
+  const clone = source.cloneNode(true) as Element;
+  for (const { local, reference, type } of sides) {
+    const side = children(clone, local)[0];
+    if (!side) continue;
+    side.setAttribute('style', type);
+    setThemeColor(
+      children(side, 'color')[0] ?? appendChildElement(doc, side, 'color'),
+      reference.index,
+      reference.tint,
+    );
+  }
+  borders.appendChild(clone);
+  return children(borders, 'border').length - 1;
+}
+
+/** Points a named style's `<xf>` at entries that carry OOXML theme references. */
+function applyThemeReferences(
+  doc: Document,
+  xf: Element,
+  style: Partial<StyleType>,
+  fonts: Element | undefined,
+  fills: Element | undefined,
+  borders: Element | undefined,
+) {
+  if (fonts) {
+    const fontId = appendThemeFont(doc, fonts, Number(attr(xf, 'fontId') || 0), style);
+    if (fontId !== undefined) xf.setAttribute('fontId', String(fontId));
+  }
+  if (fills) {
+    const fillId = appendThemeFill(doc, fills, Number(attr(xf, 'fillId') || 0), style);
+    if (fillId !== undefined) xf.setAttribute('fillId', String(fillId));
+  }
+  if (borders) {
+    const borderId = appendThemeBorder(doc, borders, Number(attr(xf, 'borderId') || 0), style);
+    if (borderId !== undefined) xf.setAttribute('borderId', String(borderId));
+  }
+}
+
+/**
+ * Adds one `<cellStyleXfs>` entry and one `<cellStyles>` entry per named style, reusing the
+ * `<cellXfs>` entry that already holds its resolved formatting, then points the `<cellXfs>`
+ * entries of named-style cells at them through `xfId`. Excelize's own entries are preserved.
+ * Named styles that were defined with `theme:` colour / font references get those references
+ * back on the style entry, so they keep following the workbook theme after a round trip.
+ */
+export function patchStylesXml(
+  xml: string,
+  namedStyles: WorkbookNamedStyleXf[],
+  cellStyles: Record<number, string>,
+): string {
+  if (!namedStyles.length) return xml;
+  const doc = parseXml(xml);
+  const root = doc.documentElement;
+  const styleXfs = children(root, 'cellStyleXfs')[0];
+  const cellXfs = children(root, 'cellXfs')[0];
+  const styles = children(root, 'cellStyles')[0];
+  const fonts = children(root, 'fonts')[0];
+  const fills = children(root, 'fills')[0];
+  const borders = children(root, 'borders')[0];
+  if (!styleXfs || !cellXfs || !styles) return xml;
+
+  const cellXfNodes = children(cellXfs, 'xf');
+  const styleXfCount = children(styleXfs, 'xf').length;
+  const xfIdByName = new Map<string, number>();
+  for (const { name, styleIndex, style } of namedStyles) {
+    const source = cellXfNodes[styleIndex];
+    if (!source || xfIdByName.has(name)) continue;
+    const clone = source.cloneNode(true) as Element;
+    clone.removeAttribute('xfId');
+    if (style) applyThemeReferences(doc, clone, style, fonts, fills, borders);
+    styleXfs.appendChild(clone);
+    xfIdByName.set(name, styleXfCount + xfIdByName.size);
+  }
+  if (fonts) fonts.setAttribute('count', String(children(fonts, 'font').length));
+  if (fills) fills.setAttribute('count', String(children(fills, 'fill').length));
+  if (borders) borders.setAttribute('count', String(children(borders, 'border').length));
+  const template = children(styles, 'cellStyle')[0];
+  for (const [name, xfId] of xfIdByName) {
+    const entry = template
+      ? (template.cloneNode(false) as Element)
+      : doc.createElementNS(
+          styles.namespaceURI,
+          styles.prefix ? `${styles.prefix}:cellStyle` : 'cellStyle',
+        );
+    entry.setAttribute('name', name);
+    entry.setAttribute('xfId', String(xfId));
+    entry.setAttribute('builtinId', '0');
+    styles.appendChild(entry);
+  }
+  // `xfId` only names the parent style; the resolved formatting stays on each cell xf, so the
+  // appearance of the workbook does not change.
+  for (const [index, name] of Object.entries(cellStyles)) {
+    const xf = cellXfNodes[Number(index)];
+    const xfId = xfIdByName.get(name);
+    if (xf && xfId !== undefined) xf.setAttribute('xfId', String(xfId));
+  }
+  styleXfs.setAttribute('count', String(children(styleXfs, 'xf').length));
+  styles.setAttribute('count', String(children(styles, 'cellStyle').length));
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${new XMLSerializer().serializeToString(doc)}`;
+}
+
+/**
+ * Gives every named style that is actually applied its own `<cellXfs>` entry and points the cells
+ * at it. Excelize reuses the same style id for identical formatting, so without this step two
+ * named styles with the same format would collapse into whichever name was written first.
+ */
+function assignNamedStyleCellXfs(
+  files: Parts,
+  namedStyles: WorkbookNamedStyleXf[],
+  cellStyleRefs: Record<string, string[]>,
+): boolean {
+  const stylePart = files[STYLE_PART];
+  const wanted = namedStyles.filter(({ name }) => cellStyleRefs[name]?.length);
+  if (!stylePart || !wanted.length) return false;
+  const doc = parseXml(decoder.decode(stylePart));
+  const root = doc.documentElement;
+  const cellXfs = children(root, 'cellXfs')[0];
+  const styles = children(root, 'cellStyles')[0];
+  if (!cellXfs || !styles) return false;
+  const xfIdByName = new Map(
+    children(styles, 'cellStyle').map((style) => [
+      attr(style, 'name'),
+      Number(attr(style, 'xfId')),
+    ]),
+  );
+  const xfNodes = children(cellXfs, 'xf');
+  const bySheet = new Map<string, Map<string, number>>();
+  let next = xfNodes.length;
+  for (const { name, styleIndex } of wanted) {
+    const xfId = xfIdByName.get(name);
+    const source = xfNodes[styleIndex];
+    if (xfId === undefined || !source) continue;
+    const clone = source.cloneNode(true) as Element;
+    clone.setAttribute('xfId', String(xfId));
+    cellXfs.appendChild(clone);
+    for (const reference of cellStyleRefs[name]) {
+      const separator = reference.lastIndexOf('!');
+      const sheet = reference.slice(0, separator);
+      const refs = bySheet.get(sheet) ?? new Map<string, number>();
+      refs.set(reference.slice(separator + 1), next);
+      bySheet.set(sheet, refs);
+    }
+    next++;
+  }
+  cellXfs.setAttribute('count', String(next));
+  files[STYLE_PART] = encoder.encode(
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${new XMLSerializer().serializeToString(doc)}`,
+  );
+  const paths = sheetPaths(files);
+  for (const [sheet, refs] of bySheet) {
+    const path = paths[sheet];
+    if (!path) continue;
+    let xml = decoder.decode(files[path]);
+    for (const [ref, index] of refs) {
+      const pattern = new RegExp(`<c\\b[^>]*\\br="${ref}"[^>]*>`);
+      xml = xml.replace(pattern, (tag) =>
+        /\bs="\d+"/.test(tag)
+          ? tag.replace(/\bs="\d+"/, `s="${index}"`)
+          : tag.replace(/\s*\/?>$/, (end) => ` s="${index}"${end}`),
+      );
+    }
+    files[path] = encoder.encode(xml);
+  }
+  return true;
+}
+
+export type WorkbookStyles = {
+  theme?: WorkbookTheme;
+  /** Named styles and the `cellXfs` index that holds their resolved formatting. */
+  namedStyles?: WorkbookNamedStyleXf[];
+  /** `cellXfs` index → named style name for the cells that carried `styleName`. */
+  cellStyles?: Record<number, string>;
+  /** Named style name → `Sheet!A1` of the cells that carry it. */
+  cellStyleRefs?: Record<string, string[]>;
+};
+
+/** Writes the workbook theme and named styles back into the package Excelize produced. */
+export function injectWorkbookStyles(data: Uint8Array, styles: WorkbookStyles): Uint8Array {
+  const files = unzipSync(data);
+  let changed = false;
+  const themePart = files[THEME_PART];
+  if (styles.theme && themePart) {
+    const xml = decoder.decode(themePart);
+    const updated = patchThemeXml(xml, styles.theme);
+    if (updated !== xml) {
+      files[THEME_PART] = encoder.encode(updated);
+      changed = true;
+    }
+  }
+  const stylePart = files[STYLE_PART];
+  if (stylePart && styles.namedStyles?.length) {
+    const xml = decoder.decode(stylePart);
+    const updated = patchStylesXml(xml, styles.namedStyles, styles.cellStyles ?? {});
+    if (updated !== xml) {
+      files[STYLE_PART] = encoder.encode(updated);
+      changed = true;
+    }
+    if (
+      styles.cellStyleRefs &&
+      assignNamedStyleCellXfs(files, styles.namedStyles, styles.cellStyleRefs)
+    ) {
+      changed = true;
+    }
+  }
+  return changed ? zipSync(files) : data;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
+  return true;
+}
+
+/** Makes sure `[Content_Types].xml` declares the part, leaving an existing override untouched. */
+function addContentTypeOverride(xml: string, partName: string, contentType: string): string {
+  if (xml.includes(`PartName="${partName}"`)) return xml;
+  const closing = xml.lastIndexOf('</Types>');
+  if (closing < 0) throw new Error('Excelize returned a workbook without a content type list');
+  const override = `<Override PartName="${partName}" ContentType="${contentType}"/>`;
+  return `${xml.slice(0, closing)}${override}${xml.slice(closing)}`;
+}
+
+/** Lowest `rId` that the workbook relationships part does not use yet. */
+function freeRelationshipId(xml: string): string {
+  const used = new Set(
+    Array.from(xml.matchAll(/\bId="([^"]+)"/g), (match: RegExpMatchArray) => match[1]),
+  );
+  let index = 1;
+  while (used.has(`rId${index}`)) index++;
+  return `rId${index}`;
+}
+
+/** Adds a workbook → part relationship, keeping existing ones untouched. */
+function addWorkbookRelationship(xml: string, type: string, target: string): string {
+  if (xml.includes(`Type="${type}"`)) return xml;
+  const closing = xml.lastIndexOf('</Relationships>');
+  if (closing < 0) throw new Error('Excelize returned a workbook without a relationships list');
+  const relationship = `<Relationship Id="${freeRelationshipId(xml)}" Type="${type}" Target="${target}"/>`;
+  return `${xml.slice(0, closing)}${relationship}${xml.slice(closing)}`;
+}
+
+/**
+ * Writes the VBA parts of the imported package back into the package Excelize produced, together
+ * with the content type overrides and workbook relationships that point at them. The bytes are
+ * copied verbatim, so macros survive the round trip and are still never executed by this code.
+ */
+export function injectVbaProject(data: Uint8Array, vba?: VbaProjectParts): Uint8Array {
+  if (!vba) return data;
+  const files = unzipSync(data);
+  const parts: Array<{ path: string; bytes: Uint8Array; contentType: string; type: string }> = [
+    {
+      path: VBA_PROJECT_PART,
+      bytes: vba.project,
+      contentType: VBA_PROJECT_CONTENT_TYPE,
+      type: VBA_PROJECT_RELATIONSHIP,
+    },
+    ...(vba.signature
+      ? [
+          {
+            path: VBA_SIGNATURE_PART,
+            bytes: vba.signature,
+            contentType: VBA_SIGNATURE_CONTENT_TYPE,
+            type: VBA_SIGNATURE_RELATIONSHIP,
+          },
+        ]
+      : []),
+  ];
+  let changed = false;
+  for (const { path, bytes } of parts) {
+    const existing = files[path];
+    if (existing && sameBytes(existing, bytes)) continue;
+    files[path] = bytes.slice();
+    changed = true;
+  }
+  let contentTypes = decoder.decode(files[CONTENT_TYPES_PART] ?? new Uint8Array());
+  let contentTypesChanged = false;
+  let relationships = decoder.decode(files[WORKBOOK_RELS_PART] ?? new Uint8Array());
+  let relationshipsChanged = false;
+  for (const { path, contentType, type } of parts) {
+    const updatedContentTypes = addContentTypeOverride(contentTypes, `/${path}`, contentType);
+    if (updatedContentTypes !== contentTypes) {
+      contentTypes = updatedContentTypes;
+      contentTypesChanged = true;
+    }
+    const updatedRelationships = addWorkbookRelationship(
+      relationships,
+      type,
+      path.slice('xl/'.length),
+    );
+    if (updatedRelationships !== relationships) {
+      relationships = updatedRelationships;
+      relationshipsChanged = true;
+    }
+  }
+  if (contentTypesChanged) files[CONTENT_TYPES_PART] = encoder.encode(contentTypes);
+  if (relationshipsChanged) files[WORKBOOK_RELS_PART] = encoder.encode(relationships);
+  return changed || contentTypesChanged || relationshipsChanged ? zipSync(files) : data;
+}
+
+const EMPTY_RELATIONSHIPS =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+
+/** Diagram parts of a sheet's SmartArt and the placeholder shape they replace. */
+export type SmartArtExportSheet = {
+  sheetName: string;
+  /** Shape drawings of the sheet, in the order Excelize writes them to the drawing part. */
+  shapes: Array<{ uuid: string; width: number; height: number }>;
+  sources: SmartArtSource[];
+};
+
+/** Lowest integer no `xl/diagrams/*N.xml` part of the package uses yet. */
+function nextDiagramIndex(files: Parts): number {
+  let index = 0;
+  for (const path of Object.keys(files)) {
+    const match = /^xl\/diagrams\/[A-Za-z]+(\d+)\.xml/.exec(path);
+    if (match) index = Math.max(index, Number(match[1]));
+  }
+  return index + 1;
+}
+
+/** `xl/diagrams/data1.xml` style name, renumbered so a copy cannot collide with another diagram. */
+function diagramPartPath(name: string, index: number): string {
+  return `${DIAGRAMS_DIR}/${name.replace(/([A-Za-z]+)\d*(\.xml)/, `$1${index}$2`)}`;
+}
+
+/** Renumbers the sibling targets of a copied diagram relationships part. */
+function renumberDiagramTargets(xml: string, index: number): string {
+  return xml.replace(
+    /(\bTarget=")([^"]*)(")/g,
+    (_match, head: string, target: string, tail: string) =>
+      `${head}${target.replace(/([A-Za-z]+)\d*(\.xml)/g, `$1${index}$2`)}${tail}`,
+  );
+}
+
+/** Package-relative target from one part to another, e.g. `../diagrams/data1.xml`. */
+function relativePartTarget(fromPath: string, toPath: string): string {
+  const from = fromPath.split('/').slice(0, -1);
+  const to = toPath.split('/');
+  let shared = 0;
+  while (shared < from.length && shared < to.length - 1 && from[shared] === to[shared]) shared++;
+  return [...from.slice(shared).map(() => '..'), ...to.slice(shared)].join('/');
+}
+
+/** Appends a relationship to a drawing part and reports the id it was given. */
+function addDrawingRelationship(
+  xml: string,
+  type: string,
+  target: string,
+): { xml: string; id: string } {
+  const closing = xml.lastIndexOf('</Relationships>');
+  if (closing < 0) throw new Error('Excelize returned a drawing without a relationships list');
+  const id = freeRelationshipId(xml);
+  const relationship = `<Relationship Id="${id}" Type="${type}" Target="${target}"/>`;
+  return { xml: `${xml.slice(0, closing)}${relationship}${xml.slice(closing)}`, id };
+}
+
+/** Brings the `xdr:xfrm` of a restored `graphicFrame` in line with the placeholder's size. */
+function resetGraphicFrameTransform(
+  doc: Document,
+  frame: Element,
+  width: number,
+  height: number,
+): void {
+  let transform = descendants(frame, 'xfrm')[0];
+  if (!transform) {
+    transform = doc.createElementNS(frame.namespaceURI ?? '', `${frame.prefix ?? 'xdr'}:xfrm`);
+    frame.insertBefore(transform, frame.firstChild);
+  }
+  const xfrm = transform;
+  const point = (local: string) => {
+    const existing = children(xfrm, local)[0];
+    if (existing) return existing;
+    const created = doc.createElementNS(DRAWING_NAMESPACE, `a:${local}`);
+    xfrm.appendChild(created);
+    return created;
+  };
+  // Excel keeps the offsets at zero and lets the anchor place the frame.
+  const offset = point('off');
+  offset.setAttribute('x', '0');
+  offset.setAttribute('y', '0');
+  const extent = point('ext');
+  extent.setAttribute('cx', String(Math.max(1, Math.round(width * 9525))));
+  extent.setAttribute('cy', String(Math.max(1, Math.round(height * 9525))));
+}
+
+/**
+ * Writes the SmartArt captured at import back into the package Excelize produced: the diagram parts
+ * are copied under free names, declared in `[Content_Types].xml`, related to the sheet's drawing
+ * part and attached to the anchor of the placeholder shape, which is replaced by the original
+ * `graphicFrame`. A workbook without captured diagrams gains no diagram parts.
+ */
+export function injectSmartArt(data: Uint8Array, sheets: SmartArtExportSheet[]): Uint8Array {
+  const targets = sheets.filter((sheet) => sheet.sources.length > 0);
+  if (!targets.length) return data;
+  const files = unzipSync(data);
+  const paths = sheetPaths(files);
+  let contentTypes = decoder.decode(files[CONTENT_TYPES_PART] ?? new Uint8Array());
+  let contentTypesChanged = false;
+  let diagramIndex = nextDiagramIndex(files);
+  let changed = false;
+  for (const { sheetName, shapes, sources } of targets) {
+    const sheetPath = paths[sheetName];
+    const drawingPath = sheetPath ? drawingPartPath(files, sheetPath) : undefined;
+    const drawingData = drawingPath ? files[drawingPath] : undefined;
+    if (!drawingPath || !drawingData) continue;
+    const relsPath = relationshipPartPath(drawingPath);
+    const originalRelationships = files[relsPath]
+      ? decoder.decode(files[relsPath])
+      : EMPTY_RELATIONSHIPS;
+    let relationships = originalRelationships;
+    const doc = parseXml(decoder.decode(drawingData));
+    const byUuid = new Map(sources.map((source) => [source.uuid, source]));
+    let shapeIndex = 0;
+    let updated = false;
+    for (const anchor of anchorElements(doc)) {
+      const sp = children(anchor, 'sp')[0];
+      if (!sp) continue;
+      const shape = shapes[shapeIndex++];
+      const source = shape ? byUuid.get(shape.uuid) : undefined;
+      if (!shape || !source) continue;
+      const frame = parseXml(source.frame).documentElement;
+      if (!frame || frame.localName !== 'graphicFrame') continue;
+      const index = diagramIndex++;
+      const relationshipIds: Partial<Record<SmartArtRole, string>> = {};
+      for (const part of source.parts) {
+        const path = diagramPartPath(part.name, index);
+        const rels = part.name.endsWith('.rels');
+        files[path] = rels
+          ? encoder.encode(renumberDiagramTargets(decoder.decode(part.bytes), index))
+          : part.bytes.slice();
+        if (rels) continue;
+        const contentType = part.contentType ?? SMART_ART_CONTENT_TYPES[part.kind];
+        const withOverride = addContentTypeOverride(contentTypes, `/${path}`, contentType);
+        if (withOverride !== contentTypes) {
+          contentTypes = withOverride;
+          contentTypesChanged = true;
+        }
+        if (part.kind === 'other' || !source.relationshipIds[part.kind]) continue;
+        const relationship = addDrawingRelationship(
+          relationships,
+          SMART_ART_RELATIONSHIP_TYPES[part.kind],
+          relativePartTarget(drawingPath, path),
+        );
+        relationships = relationship.xml;
+        relationshipIds[part.kind] = relationship.id;
+      }
+      const restored = doc.importNode(frame, true) as Element;
+      resetGraphicFrameTransform(doc, restored, shape.width, shape.height);
+      const relIds = descendants(restored, 'relIds')[0];
+      for (const role of SMART_ART_ROLES) {
+        const id = relationshipIds[role];
+        if (id && relIds)
+          relIds.setAttributeNS(RELATIONSHIPS_NS, `r:${SMART_ART_REL_IDS[role]}`, id);
+      }
+      anchor.replaceChild(restored, sp);
+      updated = true;
+    }
+    if (!updated) continue;
+    changed = true;
+    files[drawingPath] = encoder.encode(new XMLSerializer().serializeToString(doc));
+    if (relationships !== originalRelationships) files[relsPath] = encoder.encode(relationships);
+  }
+  if (!changed) return data;
+  if (contentTypesChanged) files[CONTENT_TYPES_PART] = encoder.encode(contentTypes);
   return zipSync(files);
 }
 

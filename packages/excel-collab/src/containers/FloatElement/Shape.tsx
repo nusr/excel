@@ -13,6 +13,8 @@ type Props = Pick<
   | 'shapeFontSize'
   | 'shapeFontBold'
   | 'shapeFontItalic'
+  | 'shapeTextSpacing'
+  | 'shapeTextRuns'
 >;
 
 const STAR_POINTS = Array.from({ length: 10 }, (_, index) => {
@@ -73,6 +75,8 @@ export const Shape: React.FunctionComponent<Props> = memo((props) => {
     shapeFontSize = 12,
     shapeFontBold,
     shapeFontItalic,
+    shapeTextSpacing,
+    shapeTextRuns,
   } = props;
   const textBox = shapeType === 'textBox';
   const color = shapeTextColor || (shapeFillColor ? '#FFFFFF' : '#000000');
@@ -108,9 +112,16 @@ export const Shape: React.FunctionComponent<Props> = memo((props) => {
             fontSize: Math.max(1, shapeFontSize) * (4 / 3),
             fontWeight: shapeFontBold ? 700 : 400,
             fontStyle: shapeFontItalic ? 'italic' : 'normal',
+            letterSpacing: shapeTextSpacing ? shapeTextSpacing * (4 / 3) : undefined,
           }}
         >
-          {shapeText}
+          {shapeTextRuns && shapeTextRuns.length > 1
+            ? shapeTextRuns.map((run, index) => (
+                <span key={index} style={{ color: run.color || color }}>
+                  {run.text}
+                </span>
+              ))
+            : shapeText}
         </div>
       )}
     </div>

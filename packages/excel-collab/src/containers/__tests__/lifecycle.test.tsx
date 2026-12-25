@@ -5,7 +5,7 @@ import { Theme } from '../MenuBar/Theme';
 import { MultipleLineEditor } from '../FormulaBar/FormulaEditor';
 import { InsertFloatingPicture } from '../FloatElement/Toolbar';
 import { FloatElementContextMenu } from '../FloatElement/ContextMenu';
-import { StateContext, getEditorStores } from '../store';
+import { StateContext, getEditorStores, createTestContextStore } from '../store';
 import FormulaBarContainer from '../FormulaBar';
 import { registerGlobalEvent } from '../../canvas/event';
 import { initHeadlessController } from '../../controller/headless';
@@ -49,12 +49,12 @@ test('scrollbar dragging uses the new controller after its context changes', () 
   const firstScroll = vi.spyOn(first, 'setScroll');
   const secondScroll = vi.spyOn(second, 'setScroll');
   const view = render(
-    <StateContext.Provider value={{ controller: first }}>
+    <StateContext.Provider value={createTestContextStore(first)}>
       <ScrollBar />
     </StateContext.Provider>,
   );
   view.rerender(
-    <StateContext.Provider value={{ controller: second }}>
+    <StateContext.Provider value={createTestContextStore(second)}>
       <ScrollBar />
     </StateContext.Provider>,
   );
@@ -73,13 +73,13 @@ test('collaborator colors stay valid for repeated bytes and update with client i
   const value = controller();
   const range = value.getActiveRange().range;
   const view = render(
-    <StateContext.Provider value={{ controller: value }}>
+    <StateContext.Provider value={createTestContextStore(value)}>
       <CollaborationUser range={range} clientId={255} row={0} col={0} />
     </StateContext.Provider>,
   );
   expect(screen.getByText('User 255')).toHaveStyle({ color: 'rgb(0, 0, 0)' });
   view.rerender(
-    <StateContext.Provider value={{ controller: value }}>
+    <StateContext.Provider value={createTestContextStore(value)}>
       <CollaborationUser range={range} clientId={4294967295} row={0} col={0} />
     </StateContext.Provider>,
   );
@@ -93,7 +93,7 @@ test('obsolete image downloads cannot replace a newer source', async () => {
     .fn()
     .mockReturnValueOnce(first.promise)
     .mockReturnValueOnce(second.promise);
-  const value = { controller: controller(), provider: { downloadFile } };
+  const value = createTestContextStore(controller(), { provider: { downloadFile } });
   const view = render(
     <StateContext.Provider value={value}>
       <Image imageSrc="first" title="picture" uuid="image" />
@@ -119,7 +119,9 @@ test('obsolete image downloads cannot replace a newer source', async () => {
 test('failed image downloads show an error instead of loading forever', async () => {
   const downloadFile = vi.fn().mockRejectedValue(new Error('download unavailable'));
   render(
-    <StateContext.Provider value={{ controller: controller(), provider: { downloadFile } }}>
+    <StateContext.Provider
+      value={createTestContextStore(controller(), { provider: { downloadFile } })}
+    >
       <Image imageSrc="missing" title="picture" uuid="image" />
     </StateContext.Provider>,
   );
@@ -134,7 +136,7 @@ test('image upload failures are handled without inserting a drawing', async () =
   const value = controller();
   const notify = vi.spyOn(getEditorStores(value).toast, 'add');
   render(
-    <StateContext.Provider value={{ controller: value, provider: { uploadFile } }}>
+    <StateContext.Provider value={createTestContextStore(value, { provider: { uploadFile } })}>
       <InsertFloatingPicture />
     </StateContext.Provider>,
   );
@@ -157,7 +159,7 @@ test('a slow image upload retains its original sheet and full file title', async
   const value = controller();
   const first = value.getCurrentSheetId();
   render(
-    <StateContext.Provider value={{ controller: value, provider: { uploadFile } }}>
+    <StateContext.Provider value={createTestContextStore(value, { provider: { uploadFile } })}>
       <InsertFloatingPicture />
     </StateContext.Provider>,
   );
@@ -197,7 +199,7 @@ test('an open drawing menu updates reset-size availability after resizing', () =
     resetResize: vi.fn(),
   };
   const view = render(
-    <StateContext.Provider value={{ controller: value }}>
+    <StateContext.Provider value={createTestContextStore(value)}>
       <FloatElementContextMenu {...props}>
         <button>Drawing</button>
       </FloatElementContextMenu>
@@ -209,7 +211,7 @@ test('an open drawing menu updates reset-size availability after resizing', () =
     'true',
   );
   view.rerender(
-    <StateContext.Provider value={{ controller: value }}>
+    <StateContext.Provider value={createTestContextStore(value)}>
       <FloatElementContextMenu {...props} width={120}>
         <button>Drawing</button>
       </FloatElementContextMenu>
@@ -228,7 +230,7 @@ test('theme removes its system preference listener on unmount', () => {
     vi.fn(() => media),
   );
   const view = render(
-    <StateContext.Provider value={{ controller: controller() }}>
+    <StateContext.Provider value={createTestContextStore(controller())}>
       <Theme />
     </StateContext.Provider>,
   );
@@ -242,7 +244,7 @@ test.each(['Enter', 'Tab'])(
   (key) => {
     const value = controller();
     render(
-      <StateContext.Provider value={{ controller: value }}>
+      <StateContext.Provider value={createTestContextStore(value)}>
         <MultipleLineEditor
           initValue="hello"
           isMergeCell={false}
@@ -263,7 +265,7 @@ test('keyboard activation focuses the editor with its first character before lat
   const cleanup = registerGlobalEvent(value, vi.fn());
   try {
     render(
-      <StateContext.Provider value={{ controller: value }}>
+      <StateContext.Provider value={createTestContextStore(value)}>
         <FormulaBarContainer />
       </StateContext.Provider>,
     );
@@ -293,7 +295,7 @@ test('keyboard activation focuses the editor with its first character before lat
 test('IME composition Enter does not commit a partially composed value', () => {
   const value = controller();
   render(
-    <StateContext.Provider value={{ controller: value }}>
+    <StateContext.Provider value={createTestContextStore(value)}>
       <MultipleLineEditor
         initValue="composing"
         isMergeCell={false}

@@ -11,6 +11,7 @@ import type {
   TypedMap,
   ResultType,
   ModelJSON,
+  StyleType,
 } from '../types';
 import { buildPivotTable } from '../util/pivot';
 
@@ -96,6 +97,9 @@ export class PivotTableManager implements IPivotTable {
       valueFields: options.valueFields ?? [],
       filterFields: options.filterFields,
       showGrandTotals: options.showGrandTotals ?? false,
+      ...(options.sortBy ? { sortBy: options.sortBy } : {}),
+      ...(options.layout ? { layout: options.layout } : {}),
+      ...(options.calculatedFields?.length ? { calculatedFields: options.calculatedFields } : {}),
       refreshOnCalc: options.refreshOnCalc ?? true,
     };
     if (item.valueFields.length === 0) return undefined;
@@ -153,6 +157,9 @@ export class PivotTableManager implements IPivotTable {
     if (value.valueFields !== undefined) map.set('valueFields', value.valueFields);
     if (value.filterFields !== undefined) map.set('filterFields', value.filterFields);
     if (value.showGrandTotals !== undefined) map.set('showGrandTotals', value.showGrandTotals);
+    if (value.sortBy !== undefined) map.set('sortBy', value.sortBy);
+    if (value.layout !== undefined) map.set('layout', value.layout);
+    if (value.calculatedFields !== undefined) map.set('calculatedFields', value.calculatedFields);
     if (value.refreshOnCalc !== undefined) map.set('refreshOnCalc', value.refreshOnCalc);
 
     const newSource = value.source ?? current.source;
@@ -163,7 +170,22 @@ export class PivotTableManager implements IPivotTable {
     const valF = value.valueFields ?? current.valueFields;
     const filters = value.filterFields ?? current.filterFields;
     const grand = value.showGrandTotals ?? current.showGrandTotals ?? false;
-    this.refreshAndWrite(newSource, newTarget, newHeader, rowF, colF, valF, filters, grand);
+    const sortBy = value.sortBy ?? current.sortBy;
+    const layout = value.layout ?? current.layout;
+    const calculated = value.calculatedFields ?? current.calculatedFields;
+    this.refreshAndWrite(
+      newSource,
+      newTarget,
+      newHeader,
+      rowF,
+      colF,
+      valF,
+      filters,
+      grand,
+      sortBy,
+      layout,
+      calculated,
+    );
   }
 
   refreshPivotTablesForRange(range: IRange): string[] {
@@ -189,6 +211,9 @@ export class PivotTableManager implements IPivotTable {
       pt.valueFields,
       pt.filterFields,
       pt.showGrandTotals ?? false,
+      pt.sortBy,
+      pt.layout,
+      pt.calculatedFields,
     );
     return true;
   }
@@ -202,9 +227,12 @@ export class PivotTableManager implements IPivotTable {
     valueFields: PivotValueField[],
     filterFields: PivotFilter[] | undefined,
     showGrandTotals: boolean,
+    sortBy?: PivotTableItem['sortBy'],
+    layout?: PivotTableItem['layout'],
+    calculatedFields?: PivotTableItem['calculatedFields'],
   ) {
     const { headers, rows } = this.readSource(source, headerRow);
-    const { matrix } = buildPivotTable({
+    const { matrix, indents } = buildPivotTable({
       rows,
       headers,
       headerRow,
@@ -213,8 +241,11 @@ export class PivotTableManager implements IPivotTable {
       valueFields,
       filterFields,
       showGrandTotals,
+      sortBy,
+      layout,
+      calculatedFields,
     });
-    this.writeOutput(target, matrix);
+    this.writeOutput(target, matrix, indents);
   }
 
   private readSource(
@@ -244,7 +275,11 @@ export class PivotTableManager implements IPivotTable {
     return { headers, rows };
   }
 
-  private writeOutput(target: IRange, matrix: ResultType[][]): void {
+  private writeOutput(
+    target: IRange,
+    matrix: ResultType[][],
+    indents?: Array<{ row: number; col: number; indent: number }>,
+  ): void {
     for (let r = 0; r < matrix.length; r++) {
       for (let c = 0; c < matrix[r].length; c++) {
         const cell = matrix[r][c];
@@ -256,6 +291,15 @@ export class PivotTableManager implements IPivotTable {
           colCount: 1,
         });
       }
+    }
+    for (const { row, col, indent } of indents ?? []) {
+      this.model.updateCellStyle({ indent } as Partial<StyleType>, {
+        sheetId: target.sheetId,
+        row: target.row + row,
+        col: target.col + col,
+        rowCount: 1,
+        colCount: 1,
+      });
     }
   }
 

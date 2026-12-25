@@ -4,9 +4,13 @@ export type { CellStoreType } from './activeCell';
 export type { StyleStoreType } from './style';
 export type { ScrollStore } from './scroll';
 export type { UserInfo } from './user';
+export type { EditorContextStore } from './editorContext';
 export {
   StateContext,
   useExcel,
+  useExcelStore,
+  createContextStore,
+  createTestContextStore,
   type StateContextValue,
   type CollaborationAwareness,
 } from './context';

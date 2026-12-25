@@ -75,6 +75,38 @@ describe('sheetXml shapes', () => {
     });
   });
 
+  test('reads character spacing from the run properties', () => {
+    const wide = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="5" name="Wide"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="rect"/></xdr:spPr><xdr:txBody><a:p><a:r><a:rPr sz="1100" spc="250"/><a:t>Wide</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+    const tight = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="6" name="Tight"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="rect"/></xdr:spPr><xdr:txBody><a:p><a:r><a:rPr sz="1100" spc="-150"/><a:t>Tight</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+    const plain = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="7" name="Plain"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="rect"/></xdr:spPr><xdr:txBody><a:p><a:r><a:rPr sz="1100"/><a:t>Plain</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+    const data = buildPackage(
+      `<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="${A}">${anchor({ col: 0, row: 0 }, wide)}${anchor({ col: 3, row: 0 }, tight)}${anchor({ col: 6, row: 0 }, plain)}</xdr:wsDr>`,
+    );
+
+    const [wideShape, tightShape, plainShape] = readSheetExtras(data).shapes('Sheet1', 'sheet-1');
+    expect(wideShape).toMatchObject({ shapeText: 'Wide', shapeTextSpacing: 2.5 });
+    expect(tightShape).toMatchObject({ shapeText: 'Tight', shapeTextSpacing: -1.5 });
+    // No `spc` means no spacing at all, so the field stays absent instead of becoming 0.
+    expect(plainShape?.shapeTextSpacing).toBeUndefined();
+  });
+
+  test('parses multi-run rich text into per-run colors', () => {
+    const rich = `<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="8" name="Rich"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:ext cx="952500" cy="476250"/></a:xfrm><a:prstGeom prst="rect"/></xdr:spPr><xdr:txBody><a:p><a:r><a:rPr sz="1100"><a:solidFill><a:srgbClr val="ff0000"/></a:solidFill></a:rPr><a:t>Red </a:t></a:r><a:r><a:rPr sz="1100"><a:solidFill><a:srgbClr val="00ff00"/></a:solidFill></a:rPr><a:t>Green</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+    const data = buildPackage(
+      `<xdr:wsDr xmlns:xdr="${XDR}" xmlns:a="${A}">${anchor({ col: 0, row: 0 }, rich)}</xdr:wsDr>`,
+    );
+
+    const [shape] = readSheetExtras(data).shapes('Sheet1', 'sheet-1');
+    expect(shape).toMatchObject({
+      shapeText: 'Red Green',
+      shapeTextColor: '#FF0000',
+      shapeTextRuns: [
+        { text: 'Red ', color: '#FF0000' },
+        { text: 'Green', color: '#00FF00' },
+      ],
+    });
+  });
+
   test('imports SmartArt as a static placeholder', () => {
     const smartArtBody = `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="4" name="Diagram"/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="1905000" cy="1143000"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame>`;
     const data = buildPackage(

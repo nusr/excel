@@ -249,10 +249,11 @@ export class Parser {
       )
     ) {
       const token = this.previous();
-      return new CellExpression(token, undefined);
+      return new CellExpression(token, undefined, token.workbook);
     }
     if (this.match(TokenType.STRUCTURED_REFERENCE)) {
-      return new StructuredReferenceExpression(this.previous());
+      const token = this.previous();
+      return new StructuredReferenceExpression(token, token.workbook);
     }
     throw getCustomError('#VALUE!');
   }

@@ -5,6 +5,10 @@ export const DEFAULT_WORKBOOK_THEME: WorkbookTheme = {
   colors: {
     text1: '#000000',
     background1: '#FFFFFF',
+    text2: '#44546A',
+    background2: '#E7E6E6',
+    hyperlink: '#0563C1',
+    followedHyperlink: '#954F72',
     accent1: '#4472C4',
     accent2: '#ED7D31',
     accent3: '#A5A5A5',
@@ -71,13 +75,59 @@ export const DEFAULT_NAMED_STYLES: NamedStyle[] = [
   },
 ];
 
+/**
+ * Lightens (`tint > 0`) or darkens (`tint < 0`) a colour, the way Excel applies the `tint`
+ * attribute of an OOXML colour: hue and saturation are kept and only the HLS lightness moves, so
+ * `tint = 1` is white and `tint = -1` is black. Excel spells its six palette levels as
+ * `tint="0.8"` / `"0.6"` / `"0.4"` (lighter 80 / 60 / 40 %) and `"-0.25"` / `"-0.5"`
+ * (darker 25 / 50 %).
+ *
+ * Interpolating per RGB channel instead would misplace saturated colours — Office accent 2
+ * darker 25 % is `#C55A11`, while a channel lerp yields `#B25E25` — so the HLS path is
+ * deliberate, even though Excel peeks at its own 8-bit palette and can land 1–2 steps away.
+ */
+export function applyTint(color: string, tint: number): string {
+  const hex = color.replace(/^#/, '');
+  if (!/^[0-9a-f]{6}$/i.test(hex) || !Number.isFinite(tint) || tint === 0) return color;
+  const amount = Math.max(-1, Math.min(1, tint));
+  const channels = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const max = Math.max(...channels);
+  const min = Math.min(...channels);
+  const lightness = (max + min) / 2;
+  const target = Math.max(
+    0,
+    Math.min(1, amount < 0 ? lightness * (1 + amount) : lightness * (1 - amount) + amount),
+  );
+  if (target === lightness) return `#${hex.toUpperCase()}`;
+  const saturation = max === min ? 0 : (max - min) / (1 - Math.abs(2 * lightness - 1) || 1);
+  let hue = 0;
+  if (max !== min) {
+    if (max === channels[0]) hue = ((channels[1] - channels[2]) / (max - min) + 6) % 6;
+    else if (max === channels[1]) hue = (channels[2] - channels[0]) / (max - min) + 2;
+    else hue = (channels[0] - channels[1]) / (max - min) + 4;
+    hue /= 6;
+  }
+  // Each channel is 120° apart on the hue wheel; HLS → RGB for the new lightness.
+  const toChannel = (offset: number) => {
+    const k = (offset + hue * 12) % 12;
+    const a = saturation * Math.min(target, 1 - target);
+    return Math.round(
+      255 * Math.max(0, Math.min(1, target - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))),
+    );
+  };
+  const rgb = [toChannel(0), toChannel(8), toChannel(4)];
+  return `#${rgb.map((channel) => channel.toString(16).padStart(2, '0').toUpperCase()).join('')}`;
+}
+
 function themeColor(value: string, theme: WorkbookTheme): string {
-  const key = value.slice('theme:'.length);
-  return (
+  const [key, ...options] = value.slice('theme:'.length).split(';');
+  const base =
     theme.colors[key] ??
     Object.entries(theme.colors).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1] ??
-    value
-  );
+    value;
+  const tint = options.find((option) => option.startsWith('tint='))?.slice('tint='.length);
+  const amount = tint === undefined ? Number.NaN : Number(tint);
+  return Number.isFinite(amount) && amount !== 0 ? applyTint(base, amount) : base;
 }
 
 function resolveThemeReferences(style: Partial<StyleType>, theme: WorkbookTheme) {

@@ -1,4 +1,6 @@
 import type {
+  DrawingElement,
+  ICollaborationProvider,
   IController,
   IRange,
   ModelCellType,
@@ -34,8 +36,13 @@ import {
   paginatePageRows,
 } from '../../canvas/pageBreaks';
 export { paginatePageColumns, paginatePageRows, paginateRows } from '../../canvas/pageBreaks';
+export { drawDrawing, drawingPlacement, loadDrawingImages, traceShape } from './pdfDrawings';
+export { chartDataFromModel, drawChart } from './pdfCharts';
+import { drawDrawing, drawingPlacement, loadDrawingImages } from './pdfDrawings';
+import { chartDataFromModel } from './pdfCharts';
 
 type Bounds = { top: number; left: number; bottom: number; right: number };
+export type { Bounds as PdfBounds };
 
 function usedBounds(model: ModelJSON, sheetId: string): Bounds {
   let top = Infinity;
@@ -83,7 +90,11 @@ function getSparklineValues(model: ModelJSON, range: IRange): number[] {
   return values;
 }
 
-function drawPage(
+/**
+ * Rasterizes one printed page. Exported for tests so they can assert the rendered pixels;
+ * production callers go through {@link convertToPDFData}.
+ */
+export function drawPage(
   model: ModelJSON,
   sheetId: string,
   bounds: Bounds,
@@ -92,6 +103,8 @@ function drawPage(
   rowIndices: number[],
   colIndices: number[],
   scale: number,
+  drawings: DrawingElement[] = [],
+  images: Map<string, CanvasImageSource> = new Map(),
 ) {
   const sheet = model.workbook[sheetId];
   if (!sheet) throw new Error(`Unknown worksheet: ${sheetId}`);
@@ -105,6 +118,8 @@ function drawPage(
   if (!ctx) throw new Error('Canvas 2D context is unavailable');
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // Everything below is laid out in CSS pixels, so the raster may scale for print sharpness.
+  ctx.scale(pixelRatio, pixelRatio);
 
   const cells: Record<string, ModelCellType> = {};
   for (const [key, cell] of Object.entries(model.worksheets)) {
@@ -241,6 +256,29 @@ function drawPage(
       }
     }
   }
+  const geometry = { bounds, rowIndices, colIndices, rowHeights, colWidths, scale };
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, pageWidth, pageHeight);
+  ctx.clip();
+  for (const drawing of drawings) {
+    if (drawing.sheetId !== sheetId) continue;
+    const placement = drawingPlacement(drawing, geometry);
+    if (!placement) continue;
+    const chart =
+      drawing.type === 'chart' && drawing.chartRange
+        ? chartDataFromModel(model, drawing.chartRange)
+        : undefined;
+    drawDrawing(
+      ctx,
+      drawing,
+      placement,
+      drawing.imageSrc ? images.get(drawing.imageSrc) : undefined,
+      scale,
+      chart,
+    );
+  }
+  ctx.restore();
   return canvas;
 }
 
@@ -352,9 +390,25 @@ function drawHeaderFooter(
   }
 }
 
-export async function convertToPDFData(controller: IController): Promise<Uint8Array> {
+/**
+ * Builds the PDF raster. `provider` is optional: it resolves picture sources that are stored as
+ * collaboration file keys; when it is missing those pictures are skipped.
+ */
+export async function convertToPDFData(
+  controller: IController,
+  provider?: Partial<Pick<ICollaborationProvider, 'downloadFile'>>,
+): Promise<Uint8Array> {
   const { jsPDF } = await import('jspdf');
   const model = controller.toJSON();
+  const docId = controller.getHooks().doc.guid;
+  const downloadFile = provider?.downloadFile?.bind(provider);
+  const resolveSource = downloadFile
+    ? (source: string): Promise<string | undefined> =>
+        /^(data:|blob:|https?:)/i.test(source)
+          ? Promise.resolve(source)
+          : downloadFile(docId, source)
+    : undefined;
+  const images = await loadDrawingImages(model, resolveSource);
   const sheets = Object.values(model.workbook)
     .filter((sheet) => !sheet.isHide)
     .sort((a, b) => a.sort - b.sort);
@@ -512,6 +566,9 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
       topMargin,
     } = plan;
     let sheetPageNumber = 0;
+    const drawings = Object.values(model.drawings ?? {}).filter(
+      (drawing) => drawing.sheetId === sheet.sheetId,
+    );
     for (const colIndices of colPages) {
       for (const rowIndices of rowPages) {
         sheetPageNumber++;
@@ -528,6 +585,8 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
           rowIndices,
           colIndices,
           scale,
+          drawings,
+          images,
         );
         const imageWidth =
           colIndices.reduce((sum, col) => sum + colWidths[col], 0) * scale * POINTS_PER_PIXEL;
@@ -577,8 +636,12 @@ export async function convertToPDFData(controller: IController): Promise<Uint8Ar
   return new Uint8Array(pdf.output('arraybuffer'));
 }
 
-export async function exportPDF(fileName: string, controller: IController): Promise<void> {
-  const data = await convertToPDFData(controller);
+export async function exportPDF(
+  fileName: string,
+  controller: IController,
+  provider?: Partial<Pick<ICollaborationProvider, 'downloadFile'>>,
+): Promise<void> {
+  const data = await convertToPDFData(controller, provider);
   const buffer = new ArrayBuffer(data.byteLength);
   new Uint8Array(buffer).set(data);
   saveAs(new Blob([buffer], { type: 'application/pdf' }), `${fileName}.pdf`);
