@@ -4751,9 +4751,9 @@ npm-run-path@^6.0.0:
     unicorn-magic "^0.3.0"
 
 numfmt@^4.1.5:
-  version "4.1.5"
-  resolved "https://registry.yarnpkg.com/numfmt/-/numfmt-4.1.5.tgz#4fddba095ec2da360f58202a11fde42bece1ee68"
-  integrity sha512-HyDWFRtOUz0QiBhFJBIJ8y+9VHHSI1cT+zn/f/vctvdGuPX5NMq8G3aaIMoGC932WPzoC4w0CbLQtqpMRBrCWg==
+  version "4.2.0"
+  resolved "https://registry.yarnpkg.com/numfmt/-/numfmt-4.2.0.tgz#e4bd99a4a6ff82e92072cf87620700be2ca58f16"
+  integrity sha512-Ovxv7ekD9aLO1fRiQQBFsadOA/FLGftevRhEDSQK+TScM0khzwjGmbA0En1aiIu9QmQQLu9EgmRbK5UjwhiTyQ==
 
 "nx@>=23.1.0 < 25.0.0":
   version "24.0.6"
